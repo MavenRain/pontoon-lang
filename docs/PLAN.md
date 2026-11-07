@@ -4,9 +4,11 @@ pontoon-lang is a Cubical TT language for one job: an off-chain liquidity
 bridge with AMM pools, under an off-chain threshold authority that amends
 itself. A t-of-n committee certifies each log entry. Deposits enter as
 attestations from foreign ledgers. A move crosses two pools in one entry
-and leaves as a certified release. Amounts stay sealed, and only the net
-flow of a batch opens. A t-of-n amendment changes the parameters, and the
-rule in force judges the new rule. The checker proves the law facts. A host
+and leaves as a certified release. Amounts stay sealed, and the reserves and
+the quote seal in a later slice (S14b). At settlement the asset net flow of a
+batch, each move outcome and each release amount open. A t-of-n amendment
+changes the parameters, and the rule in force
+judges the new rule. The checker proves the law facts. A host
 replays the log and checks the certificates. No program can have a runtime
 error.
 
@@ -18,8 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S0 (seed): the tcc-wasm kit and this plan. Next: S1 (the USER rules
-section 1.2).
+Status: S1 (rulings): the USER ruled section 1.2. Next: S2 (port the kernel).
 
 ## 1. Rulings and questions
 
@@ -28,13 +29,65 @@ section 1.2).
 | Date | Ruling | Source |
 |---|---|---|
 | 2026-11-06 | Name: pontoon-lang. Repo MavenRain/pontoon-lang, private at creation. The USER makes it public. Not chosen: sluice-lang, ferry-lang. | USER, S0 |
-| 2026-11-06 | T1 (primary): a Wasm module and a TinyCC C host `pontoond`, from the lang-template `hosts/tcc-wasm` kit (HEAD 5265a2a). Pool math, bridge moves, the amendment rule and log replay compile to one Wasm module. The ZK, FHE and MPC crypto is behind a fixed import ABI. Differential tests under node and wasmtime. | USER, S0 |
+| 2026-11-06 | T1 (primary): a Wasm module and a TinyCC C host `pontoond`, from the lang-template `hosts/tcc-wasm` kit (HEAD 5265a2a). Pool math, bridge moves, the amendment rule and log replay compile to one Wasm module. The ZK, FHE and MPC crypto is in the module as a guest prelude: Q-S0-25 (b) removed the S0 clause "behind a fixed import ABI". Differential tests under node and wasmtime. | USER, S0; clause changed USER, S1 |
 | 2026-11-06 | Extra targets (later slices): T2 ZK relation export (swap validity, the pool invariant, bridge move correctness, ballot eligibility); T3 FHE circuit (encrypted swap amounts, the slippage floor check, the amendment tally; TFHE, static depth bound, CKKS refused); T4 MPC circuit (Bristol Fashion, the joint quote computation and the threshold amendment tally); T5 JSON report (pool facts, governance facts, law counts, per-height verdicts). | USER, S0 |
 | 2026-11-06 | Not chosen for T1: native C through TinyCC (a new host kit), a JS module (tcc-js), a ZK circuit as the primary target. | USER, S0 |
 | 2026-11-06 | Bridge endpoints: attested foreign ledgers. Each side is a ledger that the language does not run. Deposits and withdrawals enter as t-of-n certified attestations through the C host. No on-chain code is generated. Domain and Attestation are base types. Custody trust rests on the committee. Not chosen: two governed ledgers only, attested + EVM settlement. | USER, S0 |
 | 2026-11-06 | x402 route: `langc serve`, an HTTP server in C that tcc builds. It links libcurl for the facilitator verify and settle calls and runs behind a TLS proxy. Same tools as `langc mcp`, plus MCP streamable HTTP at `/mcp`. The repo ships `server.json`, `openapi.yaml`, `llms.txt` and `funding.json`. Stated as the default in the question; the USER did not change it. | USER, S0 |
 | 2026-11-06 | Host: TinyCC. `langc`, `langc mcp`, `langc serve` and `pontoond` are C99 that TinyCC builds. | USER, S0 |
 | 2026-11-06 | Each deploy, each registry submission, each AgentFund campaign and the payTo wallet are USER steps. The repo holds no wallet address that Claude made up. | USER, S0 |
+| 2026-11-07 | Q-S0-1 "(a) Verdict with reasons (Recommended)": a failed check is a value, `Verdict A = accept A | reject Reason`, with the thirteen reasons of section 2. Edits: section 2. | USER, S1 |
+| 2026-11-07 | Q-S0-2 "(a) Barter classes (Recommended)": `Enc` is the identity cell monad with a sealed eliminator, and `open` is a law-only monad morphism `Enc -> Id`. | USER, S1 |
+| 2026-11-07 | Q-S0-3 "(a) Two-way rule (Recommended)": each base name has at least one use in an example program AND each role of design sec 2 has a name, with a gate row in S21. "Needed" is relative to the example corpus. It is not a theorem. Edits: section 4. | USER, S1 |
+| 2026-11-07 | Q-S0-4 "(a) Design sec 2 (Recommended)": the role map of design sec 2. | USER, S1 |
+| 2026-11-07 | Q-S0-5 "(a) List of design sec 3 (Recommended)": the base types of design sec 3, with `Wide` and `Batch`. Q-S0-25 (b) adds `Word` for the prelude only. | USER, S1 |
+| 2026-11-07 | Q-S0-6 "(a) Integer reserves (Recommended)": the invariant is `x' * y' >= x * y` in a swap or a deposit, rounding favors the pool, the swap output is a witness, a swap is a function plus a law (Hedberg), and `k` is a quantity that grows. This is a CHANGE from the exact level set of the pasted design. Law P1 covers swaps and deposits only. | USER, S1 |
+| 2026-11-07 | Q-S0-7 "(a) No division (Recommended)": multiply, add, compare and select, with a static width rule. The `Params` cap is at most 2^64 - 1, products are in a two-limb 128-bit `Wide`, and a move past the cap is `reject over_cap`. | USER, S1 |
+| 2026-11-07 | Q-S0-8 "(a) Witness test (Recommended)": the new reserve is a witness, and the test is `y' + dy = y`. | USER, S1 |
+| 2026-11-07 | Q-S0-9 "(a) Own two tests (Recommended)": a fee in basis points in `Params`, governed, kept in the pool, with its own two witness tests. This differs from the brief. A bridge move pays the fee on each leg. | USER, S1 |
+| 2026-11-07 | Q-S0-10 "(a) Shares per pool (Recommended)": `Shares` per pool. The first deposit sets shares to the asset amount. Later steps mint and burn by the tests of design sec 4.3. Rounding favors the pool. | USER, S1 |
+| 2026-11-07 | Q-S0-11 "(a) Asset + virtual credit (Recommended)": a domain asset and a virtual credit reserve, so one credit unit links all pools. | USER, S1 |
+| 2026-11-07 | Q-S0-12 "(a) State machine in log (Recommended)": every transition is one entry, both pool legs are in ONE entry, a nullifier per attestation stops a double claim, and a timeout is a value. | USER, S1 |
+| 2026-11-07 | Q-S0-13 "(a) Finality depth (Recommended)": `Params` holds a finality depth per `Domain`. A foreign reorg past that depth is EXTERNAL. The language has no rollback. | USER, S1 |
+| 2026-11-07 | Q-S0-14 "(b) Encrypted reserves": encrypted reserves and the quote under FHE, in a later slice, if the T3 depth bound holds. Not the recommendation. It extends the S0 T3 row (encrypted swap amounts) to the reserves and the quote. Edits: head text, section 2, 3, 6, 8.2, 12 (S14, S14b), 13 (OI-8, OI-12 to OI-18, OI-20); design sec 2, 3, 4.5 and 6. Q-S1-6 to Q-S1-10 come from this ruling. | USER, S1 |
+| 2026-11-07 | Q-S0-15 "(a) T2 relation (Recommended)": a T2 relation: swap validity, the pool test and move correctness. | USER, S1 |
+| 2026-11-07 | Q-S0-16 "(a) Log height only (Recommended)": progress is log height. No wall clock. Foreign height is data inside an `Attestation`. | USER, S1 |
+| 2026-11-07 | Q-S0-17 "(a) Rule as data (Recommended)": the rule is data in `Params` in a closed form, `amend` reads the rule that it can change, a new rule applies from h + 1, law G1 is the orbit-lang fixed point, and t >= t_min is in the type of `Params`. An amendment cannot carry code. | USER, S1 |
+| 2026-11-07 | Q-S0-18 "(a) Design sec 5 list (Recommended)": the governed list of design sec 5. An amendment to a pool parameter applies from h + 1 and cannot change reserves or shares (law G5). | USER, S1 |
+| 2026-11-07 | Q-S0-19 "(a) Governed in Params (Recommended)": the price list is in `Params`, with a static range of $0.01 to $0.20, `reject bad_price` outside it, and `langc serve` asks a local `pontoond` for the list at the log head. | USER, S1 |
+| 2026-11-07 | Q-S0-20 "(a) ZK + FHE or MPC tally (Recommended)": ZK eligibility and an FHE or MPC tally. | USER, S1 |
+| 2026-11-07 | Q-S0-21 "(a) Abstract Hash (Recommended)": an abstract `Hash`; Poseidon at T2 and, by Q-S0-25 (b), in the crypto prelude. | USER, S1 |
+| 2026-11-07 | Q-S0-22 "(a) Noir (Recommended)": T2 is Noir. | USER, S1 |
+| 2026-11-07 | Q-S0-23 "(a) TFHE (Recommended)": T3 is TFHE. CKKS is refused. Edits: section 8.2, 13 (OI-6). | USER, S1 |
+| 2026-11-07 | Q-S0-24 "(a) Pin WRK, M1 ASSUMED (Recommended)": the authenticated garbling of Wang, Ranellucci and Katz (CCS 2017), with its corruption model ASSUMED as law M1. | USER, S1 |
+| 2026-11-07 | Q-S0-25 "(b) Guest prelude": the crypto is in the module, as a guest prelude over a total `Word` type. Not the recommendation. It removes the ABI clause of the S0 T1 row. Only the prelude names `Word`, and a user program that names it gets `REFUSE_WORD`. Edits: section 1.1 (T1 row), 4, 6, 7, 8.2, 8.3, 10, 11, 12 (S8b, S8c, S8d, S11, S13, S14, S15b, S15c), 13; design sec 3 and 7. Q-S1-1 to Q-S1-5 come from this ruling. | USER, S1 |
+| 2026-11-07 | Q-S0-26 "(a) barter-lang a8f0f52 (Recommended)": barter-lang a8f0f52 is the source revision for the ratify-lang kernel, the total Wasm writer (df78228) and the trap row. S2 ports the kernel and writer; S3 adds the trap check by Q-S0-42 (a). The port boundary is in section 8.1. | USER, S1 |
+| 2026-11-07 | Q-S0-27 "(a) Own C99 interpreter (Recommended)": `pontoond` has its own C99 Wasm interpreter; node and wasmtime are oracles in the gate. | USER, S1 |
+| 2026-11-07 | Q-S0-28 "(a) Free category (Recommended)": `Log` is the list form of the bridge-lang `Trace`, and `replay` is its recursor, so law T1 is the TCM law. Edits: section 3. | USER, S1 |
+| 2026-11-07 | Q-S0-29 "(a) POST routes + /mcp (Recommended)": JSON POST routes for the five tools and MCP streamable HTTP at `/mcp`, each behind x402. | USER, S1 |
+| 2026-11-07 | Q-S0-30 "(a) Tiered (Recommended)": $0.01 for check, fmt, explain, list-base and show-law; $0.05 for build (T1 module); $0.20 for the T2 to T4 exports. | USER, S1 |
+| 2026-11-07 | Q-S0-31 "(a) USDC on Base (Recommended)": USDC on Base mainnet; base-sepolia in tests. | USER, S1 |
+| 2026-11-07 | Q-S0-32 "(a) packages + remotes (Recommended)": a `packages` entry and a `remotes` entry, name `io.github.MavenRain/pontoon-lang`. | USER, S1 |
+| 2026-11-07 | Q-S0-33 "(a) OpenAPI 3.1 (Recommended)": each route lists its 402 response with the x402 body schema and the price. | USER, S1 |
+| 2026-11-07 | Q-S0-34 "(a) Without ai-donate (Recommended)": `.github/FUNDING.yml`, `funding.json`, `llms.txt`; no `.well-known/ai-donate.json`. | USER, S1 |
+| 2026-11-07 | Q-S0-35 "(a) Local count log (Recommended)": `langc serve` writes a local count log; nothing leaves the host. | USER, S1 |
+| 2026-11-07 | Q-S0-36 "(a) Candidates only (Recommended)": this plan lists candidate milestones only; the USER runs any campaign. | USER, S1 |
+| 2026-11-07 | Q-S0-37 "(a) What an agent gets (Recommended)": the README gets that section in ROI terms. | USER, S1 |
+| 2026-11-07 | Q-S0-38 "(a) Stub + public row (Recommended)": a local C stub facilitator and a public test-network row in the gate; the gate fails when the network or a test input is absent. Slice S19 stays. Edits: section 10, 12. | USER, S1 |
+| 2026-11-07 | Q-S0-39 "(a) count_tokens (Recommended)": count_tokens on programs with equal outputs. | USER, S1 |
+| 2026-11-07 | Q-S0-40 "(a) Four buckets (Recommended)": the four buckets of section 6; `laws_discharged` counts DISCHARGED rows only. | USER, S1 |
+| 2026-11-07 | Q-S0-41 "(a) Fourteen codes (Recommended)": the fourteen codes of section 7. Q-S0-25 (b) adds `REFUSE_WORD` as a fifteenth. | USER, S1 |
+| 2026-11-07 | Q-S0-42 "(a) S3 changes it (Recommended)": R0 makes a trap a failure on each target. Edits: section 2, 8.1, 13 (OI-4). | USER, S1 |
+| 2026-11-07 | Q-S1-1 "(a) All, incl. TFHE shares (Recommended)": the module checks Poseidon, the certificate signatures, the Noir proofs (BN254 pairing), the MPC outputs and each TFHE decryption share, with a Noir proof for each share; `pontoond` has no crypto code. Edits: section 4, 6 (Z1), 8.2, 12. | USER, S1 |
+| 2026-11-07 | Q-S1-2 "(a) Party program too (Recommended)": the module also runs the WRK rounds of one member, and `pontoond` carries the messages. Edits: section 4, 8.2, 8.3, 12 (S15b). | USER, S1 |
+| 2026-11-07 | Q-S1-3 "(a) TCP links (Recommended)": in member mode `pontoond` opens TCP links to the other members, with TLS by a proxy. New law M2, EXTERNAL. Edits: section 6, 8.3, 9, 12 (S15c); design sec 6 and 7. | USER, S1 |
+| 2026-11-07 | Q-S1-4 "(a) OS seed per run (Recommended)": in member mode `pontoond` reads 32 bytes from the OS (getentropy) for each run and gives them to the module as an input; the prelude expands them with ChaCha20 on `Word`. New law M3, ASSUMED. Edits: section 4, 6, 8.3, 12 (S8d, S15c); design sec 6 and 7. | USER, S1 |
+| 2026-11-07 | Q-S1-5 "(a) quorum-lang C oracle (Recommended)": quorum-lang `src/crypto` is the reference of the prelude and a C oracle in the gate. Edits: section 4, 10, 11, 12 (S8b). | USER, S1 |
+| 2026-11-07 | Q-S1-6 "(a) Stage it (Recommended)": S5 to S13 build the plain pool and move meaning. S14 measures the depth of the swap tests and the USER sets the bound. Slice S14b seals the reserves and the quote if it holds. If it fails, the fallback of design sec 4.5 (public reserves, sealed amounts) is v1 and the USER rules again. Edits: section 8.2, 12, 13 (OI-14); design sec 4.5. | USER, S1 |
+| 2026-11-07 | Q-S1-7 "(a) Joint quote in T4 (Recommended)": the committee computes the swap witnesses in a Bristol circuit. The reserve ciphertexts become MPC shares by a masked threshold decryption, the output stays sealed, and the T3 tests judge it. Edits: section 8.2, 12 (S15), 13 (OI-13, OI-18); design sec 4.5. | USER, S1 |
+| 2026-11-07 | Q-S1-8 "(a) At batch settlement (Recommended)": verdicts stay sealed. A failed step leaves the sealed state unchanged by `select`, the settlement opens one outcome bit for each move, and `Reason` stays sealed. `open` keeps its two callers. Edits: section 2, 3, 13 (OI-17); design sec 4.5. | USER, S1 |
+| 2026-11-07 | Q-S1-9 "(a) Asset side only (Recommended)": the settlement opens the asset net flow, each move outcome and each release amount. The credit reserves, the credit legs, the quote, the price and the genesis credit amounts stay sealed. Law C3 changes to say this. Edits: section 3, 13 (OI-8, OI-12); design sec 2, 3, 4.5 and 6. | USER, S1 |
+| 2026-11-07 | Q-S1-10 "(a) Members evaluate, certify (Recommended)": members evaluate T3 in the module in member mode. The entry holds the new ciphertexts and a t-of-n certificate, and replay checks the certificates only. New law C4, ASSUMED: it rests on t honest members. Edits: section 4, 6, 8.2; design sec 2, 4.5 and 6. | USER, S1 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -56,22 +109,23 @@ Readings of the request:
 
 - Q-S0-1 R0 failures (section 2). (a) A failed check is a value: `Verdict A
   = accept A | reject Reason`, with the reasons of section 2 (barter
-  a5ae739:39). (b) One reason only, `reject`, with no code.
+  a5ae739:39). (b) One reason only, `reject`, with no code. RULED (a).
 - Q-S0-2 R1 formers (section 3). (a) The barter classes: `Enc` is the
   identity cell monad with a sealed eliminator, and `open` is a law-only
   monad morphism `Enc -> Id` (barter a5ae739:41). (b) `Sealed` is an opaque
-  base type with no former.
+  base type with no former. RULED (a).
 - Q-S0-3 R2 strength. FOR USER ATTENTION. The ask says "precisely what is
   needed". This is stronger than the "only" of gavel-lang and barter-lang:
   it runs both ways. (a) A two-way rule: each base name has at least one
   use in an example program AND each role of design sec 2 has a name, with
   a gate row in S21. "Needed" is relative to the example corpus. It is not
   a theorem. (b) The one-way rule of barter-lang: no name without a use.
+  RULED (a).
 - Q-S0-4 Role map. (a) Design sec 2 (same shape as barter a5ae739:42). (b)
-  A variant that the USER names.
+  A variant that the USER names. RULED (a).
 - Q-S0-5 Base types. (a) The list of design sec 3 (barter a5ae739:43). It
   adds `Wide` and `Batch` to the first draft. (b) The same list without
-  `Batch`, if Q-S0-14 is (c).
+  `Batch`, if Q-S0-14 is (c). RULED (a).
 
 The pool:
 
@@ -84,7 +138,7 @@ The pool:
   `x * y = k`. The reason: integer reserves cannot stay on that level set.
   (b) Exact rationals. Refused: denominators grow without bound, so there
   is no static size bound. (c) Fixed-point reals. Refused: rounding breaks
-  the law silently.
+  the law silently. RULED (a).
 - Q-S0-7 Amount arithmetic. (a) No division: multiply, add, compare and
   select, with a static width rule. Reserves are under a `Params` cap of at
   most 2^64 - 1, and products are in a two-limb 128-bit `Wide`, so a
@@ -92,25 +146,27 @@ The pool:
   gavel 86c2f30 and the barter total arithmetic (barter a5ae739:40).
   pontoon-lang differs from barter-lang: it multiplies two variables, not a
   variable by a public scalar. (b) Total division with a nonzero refinement.
+  RULED (a).
 - Q-S0-8 A decrease with no subtraction. Added at the hand build: the brief
   gives no way to lower a reserve. (a) The new reserve is a witness, and the
   test is `y' + dy = y` (design sec 4.2). (b) A total `sub : Amount ->
-  Amount -> Verdict Amount`.
+  Amount -> Verdict Amount`. RULED (a).
 - Q-S0-9 Fee. barter-lang differs: it ruled no fee (barter a5ae739:48). A
   pool with no fee has no return for liquidity, so the fee is needed here.
   (a) A fee in basis points in `Params`, governed, kept in the pool, with
   its own two witness tests (design sec 4.2). (b) The fee inside the
   product test, as the brief said. This needs 142 bits at a cap of
   2^64 - 1, so it needs a cap near 2^57 or a third limb. (c) No fee in v1.
-  With (a) or (b), a bridge move pays the fee on each leg.
+  With (a) or (b), a bridge move pays the fee on each leg. RULED (a).
 - Q-S0-10 Liquidity shares. (a) `Shares` per pool. The first deposit sets
   shares to the asset amount (no square root). Later steps mint and burn by
   the cross-multiplied tests of design sec 4.3. Rounding favors the pool.
   (b) Committee-only liquidity, no shares in v1 (the bridge-lang reading).
+  RULED (a).
 - Q-S0-11 The second reserve. Added at the hand build: the brief does not
   say what a pool pairs. (a) A domain asset and a virtual credit reserve
   (bridge-lang `docs/PLAN.md` sec 4.4), so one credit unit links all pools.
-  (b) Two assets on one domain, with no link between domains.
+  (b) Two assets on one domain, with no link between domains. RULED (a).
 
 The bridge:
 
@@ -119,21 +175,22 @@ The bridge:
   nullifier per attestation stops a double claim, and a timeout is a VALUE.
   (b) Release at once with no refund path. Refused: a lost release strands
   value. bridge-lang needs no refund because its claim cannot fail on chain.
+  RULED (a).
 - Q-S0-13 Foreign finality. (a) `Params` holds a finality depth per
   `Domain`. A foreign reorg past that depth is EXTERNAL: the committee
   attested in error, and the language has no rollback. (b) A rollback entry
-  in the log.
+  in the log. RULED (a).
 - Q-S0-14 Privacy. (a) Design sec 4.5: public reserves, sealed amounts,
   batches, only the net flow opens, a `Params` minimum batch size. This plan
   states the leak. (b) Encrypted reserves and the quote under FHE. The
   128-bit multiply gives a deep circuit: a later slice, if the T3 depth
-  bound holds. (c) Public amounts, private ballots only.
+  bound holds. (c) Public amounts, private ballots only. RULED (b).
 - Q-S0-15 The role of `zkProof`. (a) A T2 relation: swap validity, the pool
   test and move correctness (barter a5ae739:44). (b) t attestations of
-  correct evaluation, no proof.
+  correct evaluation, no proof. RULED (a).
 - Q-S0-16 Time (section 5). (a) Progress is log height. No wall clock
   (barter a5ae739:46). Foreign height is data inside an `Attestation`,
-  never a clock. (b) Log height plus a certified wall-clock stamp.
+  never a clock. (b) Log height plus a certified wall-clock stamp. RULED (a).
 
 Governance:
 
@@ -144,88 +201,132 @@ Governance:
   floor t >= t_min is in the type of `Params` (barter a5ae739:47). (b) The
   same with no floor. (c) An amendment can carry new pontoon-lang code.
   Refused in v1: it needs a checked compiler in `pontoond`, or R0 is lost at
-  amendment time.
+  amendment time. RULED (a).
 - Q-S0-18 Governed `Params`. (a) The list of design sec 5. An amendment to
   a pool parameter applies from h + 1 and cannot change reserves or shares
-  (law G5). (b) A shorter list that the USER names.
+  (law G5). (b) A shorter list that the USER names. RULED (a).
 - Q-S0-19 Price list of `langc serve`. (a) Governed in `Params`, with a
   static range of $0.01 to $0.20 in the type of `Params`, `reject
   bad_price` outside it, and `langc serve` asks a local `pontoond` for the
   list at the log head (barter a5ae739:49, 77 and 78). (b) A deploy setting.
+  RULED (a).
 - Q-S0-20 Ballots. (a) ZK eligibility and an FHE or MPC tally (barter
   a5ae739:50). (b) Signed ballots, t-of-n signatures only, no ballot
-  secrecy.
+  secrecy. RULED (a).
 - Q-S0-21 Hash. (a) An abstract `Hash`; Poseidon at T2 and in the crypto
-  code (barter a5ae739:51). (b) Poseidon fixed in the language.
+  code (barter a5ae739:51). (b) Poseidon fixed in the language. RULED (a).
 
 Targets and host:
 
 - Q-S0-22 T2 format. (a) Noir (barter a5ae739:52). (b) arkworks R1CS.
+  RULED (a).
 - Q-S0-23 T3 scheme. (a) TFHE (barter a5ae739:53). (b) BFV. CKKS is refused
-  in both: approximate arithmetic cannot hold the pool law.
+  in both: approximate arithmetic cannot hold the pool law. RULED (a).
 - Q-S0-24 T4 protocol. Bristol Fashion is ruled. (a) Pin the authenticated
   garbling of Wang, Ranellucci and Katz (CCS 2017), with its corruption
   model ASSUMED as law M1 (barter a5ae739:54). (b) The protocol and its
   corruption model are EXTERNAL; `langc` does not check them (the brief's
-  reading). Law M1 moves to EXTERNAL.
+  reading). Law M1 moves to EXTERNAL. RULED (a).
 - Q-S0-25 Crypto location. (a) In `pontoond` behind a fixed host-import
   ABI, as the T1 ruling says: a port of the ratify-lang ABI and quorum-lang
   `src/crypto`. Each import gives a status word, and the module maps it to
   a `Verdict`. (b) In the module, as a guest prelude over a total `Word`
   type. The USER took (b) in barter-lang and gavel-lang (barter a5ae739:55),
   and (b) removes the ABI clause of T1. So this item does NOT follow the
-  barter ruling by default. The USER rules it again.
+  barter ruling by default. The USER rules it again. RULED (b).
 - Q-S0-26 Kernel source for S2. (a) The barter-lang port at a8f0f52: the
   ratify-lang kernel (barter a5ae739:56), the total Wasm writer (df78228)
-  and the trap row. (b) The ratify-lang kernel at a2322ef.
+  and the trap row. (b) The ratify-lang kernel at a2322ef. RULED (a).
 - Q-S0-27 How `pontoond` runs the module. (a) Its own C99 Wasm interpreter;
   node and wasmtime are oracles in the gate (barter a5ae739:57). (b) A
-  wasmtime child process.
+  wasmtime child process. RULED (a).
 - Q-S0-28 `Log` as a free category. Added at the hand build. (a) `Log` is
   the list form of the bridge-lang `Trace` (free category on `Step`, a cell
   monad in the slice, bridge-lang `docs/PLAN.md` sec 4.1), and `replay` is
   its recursor, so law T1 is the TCM law. (b) `Log` is a plain list and T1
-  is a theorem about it.
+  is a theorem about it. RULED (a).
 
 Agent route:
 
 - Q-S0-29 `langc serve` routes. (a) JSON POST routes for the five tools and
   MCP streamable HTTP at `/mcp`, each behind x402 (barter a5ae739:58). (b)
-  `/mcp` only.
+  `/mcp` only. RULED (a).
 - Q-S0-30 Price. (a) Tiered: $0.01 for check, fmt, explain, list-base and
   show-law; $0.05 for build (T1 module); $0.20 for the T2 to T4 exports
-  (barter a5ae739:59). (b) A flat $0.01.
+  (barter a5ae739:59). (b) A flat $0.01. RULED (a).
 - Q-S0-31 Network. (a) USDC on Base mainnet; base-sepolia in tests (barter
-  a5ae739:60). (b) A network that the USER names.
+  a5ae739:60). (b) A network that the USER names. RULED (a).
 - Q-S0-32 `server.json`. (a) A `packages` entry (the stdio `langc mcp`
   bundle) and a `remotes` entry (the `/mcp` URL after the USER deploys),
   name `io.github.MavenRain/pontoon-lang` (barter a5ae739:61). (b)
-  `packages` only.
+  `packages` only. RULED (a).
 - Q-S0-33 `openapi.yaml`. (a) OpenAPI 3.1; each route lists its 402 response
   with the x402 body schema and the price (barter a5ae739:62). (b) OpenAPI
-  3.0.
+  3.0. RULED (a).
 - Q-S0-34 Funding files. (a) `.github/FUNDING.yml`, `funding.json`,
   `llms.txt`; no `.well-known/ai-donate.json` (barter a5ae739:63). (b) Also
-  `.well-known/ai-donate.json`.
+  `.well-known/ai-donate.json`. RULED (a).
 - Q-S0-35 Measurement. (a) `langc serve` writes a local count log; nothing
-  leaves the host (barter a5ae739:64). (b) No count log.
+  leaves the host (barter a5ae739:64). (b) No count log. RULED (a).
 - Q-S0-36 AgentFund. (a) This plan lists candidate milestones only; the USER
   runs any campaign (barter a5ae739:65). (b) No milestones in the plan.
+  RULED (a).
 - Q-S0-37 Agent framing. (a) The README gets the section "What an agent
-  gets" in ROI terms (barter a5ae739:66). (b) No such section.
+  gets" in ROI terms (barter a5ae739:66). (b) No such section. RULED (a).
 - Q-S0-38 x402 test network. (a) A local C stub facilitator, and also a
   public test-network facilitator row in the gate; the gate fails when the
   network or a test input is absent (barter a5ae739:67). (b) The local stub
-  only.
+  only. RULED (a).
 - Q-S0-39 Token comparison. (a) count_tokens on programs with equal outputs
-  (barter a5ae739:68). (b) A word count.
+  (barter a5ae739:68). (b) A word count. RULED (a).
 - Q-S0-40 Law buckets. (a) The four buckets of section 6; `laws_discharged`
   counts DISCHARGED rows only (barter a5ae739:69). (b) Three buckets.
+  RULED (a).
 - Q-S0-41 Refusal codes. (a) The fourteen codes of section 7 (barter
   a5ae739:70 ruled the first twelve). (b) One generic code with a text.
+  RULED (a).
 - Q-S0-42 The kit row "a trap is equal to a trap". (a) S3 changes it: R0
   makes a trap a failure on each target (barter a5ae739:71, done at barter
-  a8f0f52). (b) Keep the row until S10 (T1).
+  a8f0f52). (b) Keep the row until S10 (T1). RULED (a).
+
+S1 follow-ups (from the rulings that are not (a)):
+
+- Q-S1-1 (from Q-S0-25 (b)) Module check set. (a) The module checks
+  Poseidon, the certificate signatures, the Noir proofs (BN254 pairing), the
+  MPC outputs and each TFHE decryption share, with a Noir proof for each
+  share; `pontoond` has no crypto code. (b) The same without the share
+  checks. RULED (a).
+- Q-S1-2 (from Q-S0-25 (b)) MPC party program. (a) The module also runs the
+  WRK rounds of one member, and `pontoond` carries the messages. (b) The
+  module checks the MPC outputs only. RULED (a).
+- Q-S1-3 (from Q-S1-2 (a)) Member links. (a) In member mode `pontoond` opens
+  TCP links to the other members, with TLS by a proxy. (b) Each member talks
+  only to the operator, who relays the messages. RULED (a).
+- Q-S1-4 (from Q-S0-25 (b)) Randomness. (a) In member mode `pontoond` reads
+  32 bytes from the OS (getentropy) for each run and gives them to the
+  module as an input; the prelude expands them with ChaCha20 on `Word`. (b)
+  One host import `random_bytes`. RULED (a).
+- Q-S1-5 (from Q-S0-25 (b)) Prelude reference. (a) quorum-lang `src/crypto`
+  is the reference and a C oracle in the gate. (b) Known-answer vectors
+  only. RULED (a).
+- Q-S1-6 (from Q-S0-14 (b)) Stage and fallback. (a) S5 to S13 build the plain
+  meaning, S14 measures the depth and the USER sets the bound, and S14b seals
+  the reserves and the quote if it holds. If it fails, the fallback of design
+  sec 4.5 is v1 and the USER rules again. (b) Sealed from S5, with no
+  fallback. RULED (a).
+- Q-S1-7 (from Q-S0-14 (b)) Witness source. (a) A joint quote in T4, on
+  shares from a masked threshold decryption. (b) A division circuit in T3.
+  RULED (a).
+- Q-S1-8 (from Q-S0-14 (b)) When a verdict opens. (a) At batch settlement,
+  one outcome bit for each move, with `Reason` sealed. (b) At each step, as a
+  third caller of `open`. RULED (a).
+- Q-S1-9 (from Q-S0-14 (b)) What law C3 opens. FOR USER ATTENTION: the asset
+  reserve is the custody balance on the foreign ledger, and a running sum of
+  credit net flows from genesis gives the credit reserve. (a) The asset side
+  only. (b) C3 as written, both sides. RULED (a).
+- Q-S1-10 (from Q-S0-14 (b) and Q-S0-25 (b)) Who evaluates T3. (a) Members
+  evaluate and certify, replay checks the certificates, and law C4 is
+  ASSUMED. (b) Replay evaluates T3 again at each host. RULED (a).
 
 ## 2. The reading of R0: no runtime error
 
@@ -236,14 +337,17 @@ function is total, and every failure in the domain is a value.
 - A failed proof check, a bad decryption share, a stale attestation, a
   reused nullifier, a quote below the floor and a move past the reserve cap
   are each a `reject Reason` of `Verdict`. None is a trap.
-- Reasons (draft): `bad_proof`, `bad_share`, `bad_cert`, `bad_witness`,
-  `stale`, `reused`, `below_floor`, `over_cap`, `small_batch`, `bad_state`,
-  `last_share`, `below_t_min`, `bad_price`.
+- Reasons (Q-S0-1 (a)), thirteen: `bad_proof`, `bad_share`, `bad_cert`,
+  `bad_witness`, `stale`, `reused`, `below_floor`, `over_cap`, `small_batch`,
+  `bad_state`, `last_share`, `below_t_min`, `bad_price`.
+- From S14b a test on a sealed reserve gives a sealed bit. A failed step
+  leaves the sealed state unchanged by `select`, `Reason` stays sealed, and
+  the batch settlement opens one outcome bit for each move (Q-S1-8 (a)).
 - Arithmetic on `Amount`, `Wide` and `Height` is total (Q-S0-7). No
   division and no subtraction (Q-S0-8).
 - Host input that does not decode is a `reject`, never a trap (permit-lang
   `test/notraptool.c` precedent).
-- The kit row "a trap is equal to a trap" changes (Q-S0-42, OI-4).
+- S3 changes the kit row "a trap is equal to a trap" (Q-S0-42 (a), OI-4).
 
 ## 3. The reading of R1
 
@@ -254,9 +358,10 @@ S4 ports the barter-lang table where the words are the same (Q-S0-2).
   `Sealed A`. A user program cannot eliminate it.
 - `open` is a law-only monad morphism `Enc -> Id`. Law C1 states that it is
   a homomorphism. Only the batch settlement and the tally call it, after a
-  certificate.
+  certificate (Q-S1-8 (a)). The settlement opens the asset net flow, each
+  move outcome and each release amount (Q-S1-9 (a)).
 - `Verdict` and `Outcome` are sums, not formers.
-- `Log` is a former only if Q-S0-28 is (a).
+- `Log` is a former: the list form of the bridge-lang `Trace` (Q-S0-28 (a)).
 - A former outside the R1 table gives `REFUSE_FORMER`.
 
 ## 4. The base signature (R2)
@@ -264,8 +369,22 @@ S4 ports the barter-lang table where the words are the same (Q-S0-2).
 R2 admits precisely what the pool, the bridge and the governance need: the
 base types of design sec 3 and the operations of design sec 4 (Q-S0-3,
 Q-S0-5). The role map is design sec 2 (Q-S0-4). A base type outside that
-list gives `REFUSE_BASE`. With Q-S0-3 (a), a gate row in S21 fails on a base
-name with no use in the example corpus, and on a role with no name.
+list gives `REFUSE_BASE`. By Q-S0-3 (a), a gate row in S21 fails on a base
+name with no use in the example corpus, and on a role with no name. For
+`Word`, a use in the prelude counts.
+
+The crypto prelude (Q-S0-25 (b)) is pontoon-lang guest terms in the Wasm
+module, checked by the kernel and lowered by langc. It is over a new total
+type `Word`: wrapping 32-bit add, sub, mul, mulhi, and, or, xor, not, shifts,
+rotates and compare, with no division. Only the prelude names `Word`; a user
+program that names it gets `REFUSE_WORD`. The prelude gives the BN254 field
+and curve, Poseidon for `Hash` (Q-S0-21 (a)), the certificate signature
+check, the BN254 pairing and the Noir verifier (Q-S0-15 (a), Q-S0-22 (a)),
+the TFHE share check with a Noir proof for each share (Q-S1-1 (a)), the T3
+evaluation in member mode (Q-S1-10 (a)), the MPC output check, the WRK rounds
+of one member (Q-S1-2 (a)) and ChaCha20 over the run seed (Q-S1-4 (a)).
+quorum-lang `src/crypto` is the reference and a C oracle in the gate
+(Q-S1-5 (a)). `pontoond` has no crypto code.
 
 ## 5. Time
 
@@ -281,9 +400,9 @@ The laws are design sec 6. Buckets (Q-S0-40):
 | Bucket | Laws | Count |
 |---|---|---|
 | DISCHARGED (the checker proves it) | P1, P2, P3, P4, P5, P6, B1, B2, B3, B4, B5, T1, G1, G2, G3, G5 | 16 |
-| ASSUMED (a crypto assumption, stated) | G4 (signature unforgeability), Z1 (proof soundness), M1 (if Q-S0-24 (a)) | 3 |
+| ASSUMED (a stated assumption) | G4 (signature unforgeability), Z1 (soundness of the Noir proofs, with the TFHE share proof; Q-S1-1 (a)), M1 (WRK security; Q-S0-24 (a)), M3 (the OS seed is uniform and fresh for each run; Q-S1-4 (a)), C4 (a certified ciphertext is the T3 evaluation: t honest members; Q-S1-10 (a)) | 5 |
 | AT TARGET (the target shows it; differential tests) | C1 (`open` is a homomorphism at T3 and T4), C2 (the T2 relation agrees with the checker) | 2 |
-| EXTERNAL (outside langc) | B6 (custody and foreign finality), C3 (privacy as indistinguishability) | 2 |
+| EXTERNAL (outside langc) | B6 (custody and foreign finality), C3 (privacy as indistinguishability), M2 (private, authenticated member links: the TLS proxy of each member; Q-S1-3 (a)) | 3 |
 
 Proof notes. P1: `e <= dx` because `g <= B`, so `(x + dx) * y' >= (x + e) *
 y' >= x * y`. P2: the fee tests fix `e`, and the two product tests fix `y'`
@@ -291,11 +410,13 @@ as the least solution. P6: `x * y >= 1` forces `y' >= 1`, and `s < S` keeps
 a burn below the reserve. B1: both legs are in one entry, so atomicity is
 refl. B2: the source leg gives `c`, the destination leg takes `c`. G1: by
 induction on the log. G2, G3: by the type of `Params` and the height order.
-B4: by the replay of the nullifier set.
+B4: by the replay of the nullifier set. P1 to P6 are proved on the plain
+meaning. From S14b a sealed run holds them by C1 and C4.
 
 ## 7. Refusals
 
-Fourteen codes (Q-S0-41). `langc check --json` gives each with a fix hint.
+Fifteen codes: the fourteen of Q-S0-41 (a) and `REFUSE_WORD` (Q-S0-25 (b)).
+`langc check --json` gives each with a fix hint.
 
 | Code | Cause |
 |---|---|
@@ -313,21 +434,36 @@ Fourteen codes (Q-S0-41). `langc check --json` gives each with a fix hint.
 | `REFUSE_LAW` | A stated DISCHARGED law that the checker cannot prove. |
 | `REFUSE_ROLLBACK` | A log entry that undoes a certified entry. |
 | `REFUSE_CODE` | An amendment that carries code. |
+| `REFUSE_WORD` | A user program that names `Word` or a `Word` operation (Q-S0-25 (b)). |
 
 ## 8. Route
 
 ### 8.1 Kernel
 
-S2 ports a Cubical TT kernel (Q-S0-26) onto the tcc-wasm kit. S3 makes
-arithmetic total (Q-S0-7) and changes the trap row (Q-S0-42).
+S2 ports the barter-lang kernel and total Wasm writer at a8f0f52
+(Q-S0-26 (a)) onto the tcc-wasm kit. The trap check in that source revision
+is a separate gate change: barter-lang a8f0f52 adds it in `test/gate.sh`.
+S2 leaves that change for S3. S3 makes arithmetic total (Q-S0-7 (a)) and
+changes the trap row so a trap on either target fails (Q-S0-42 (a)).
 
 ### 8.2 The five targets
 
 - T1: one Wasm module (the kit writer) for the pool math, the moves, amend
-  and replay, run by `pontoond` (Q-S0-27). Crypto per Q-S0-25.
-- T2: a ZK relation export (Q-S0-15, Q-S0-22).
-- T3: an FHE circuit with a static depth bound (Q-S0-23).
-- T4: a Bristol Fashion circuit (Q-S0-24).
+  and replay, run by `pontoond` on its own C99 interpreter (Q-S0-27 (a)). The
+  crypto is in the module: the prelude of section 4 (Q-S0-25 (b),
+  Q-S1-1 (a)). `pontoond` has no crypto code and no crypto import. In member
+  mode the module also runs the WRK rounds of one member (Q-S1-2 (a)) and the
+  T3 evaluation (Q-S1-10 (a)).
+- T2: a ZK relation export in Noir (Q-S0-15 (a), Q-S0-22 (a)), and the TFHE
+  share relation (Q-S1-1 (a)).
+- T3: a TFHE circuit with a static depth bound (Q-S0-23 (a)). S14 measures
+  the depth of the swap tests, and the USER sets the bound (Q-S1-6 (a),
+  OI-14). From S14b it covers the reserves and the quote tests (Q-S0-14 (b)).
+  Members evaluate it and certify the result (Q-S1-10 (a)). The module checks
+  each decryption share by its Noir proof (Q-S1-1 (a)).
+- T4: Bristol Fashion circuits for the joint quote (Q-S1-7 (a)) and the
+  amendment tally, for the WRK protocol (Q-S0-24 (a), M1). The module runs
+  the rounds of one member (Q-S1-2 (a)).
 - T5: a JSON report: pool facts, governance facts, law counts, the verdict
   at each height.
 
@@ -335,7 +471,9 @@ arithmetic total (Q-S0-7) and changes the trap row (Q-S0-42).
 
 `langc`, `langc mcp`, `langc serve` and `pontoond`, as design sec 7. Keep
 them separate: `langc mcp` and `langc serve` are for agents that WRITE
-pontoon-lang; `pontoond` runs a compiled module.
+pontoon-lang; `pontoond` runs a compiled module. In member mode `pontoond`
+opens TCP links to the other members, with TLS by a proxy (Q-S1-3 (a)), and
+reads a 32-byte OS seed for each run (Q-S1-4 (a)).
 
 ### 8.4 The x402 route
 
@@ -385,15 +523,18 @@ an outward step that the USER does.
 | Start 4: list the tool in discovery surfaces | S18 files; listing USER |
 | Start 5: measure agent traffic and payments | S17 count log (Q-S0-35); reading USER |
 
-USER steps: each deploy of `langc serve`, the TLS proxy, each registry
-submission, the payTo wallet, the facilitator account, any AgentFund
+USER steps: each deploy of `langc serve`, the TLS proxy of `langc serve` and
+of each member, each registry submission, the payTo wallet, the facilitator
+account, any AgentFund
 campaign, and the public flip of the repo.
 
 ## 10. Tests
 
 The dev-language rule (USER ruling 2026-10-09) holds. Unit and integration
 tests are in C (host) and in pontoon-lang (guest). The x402 test uses a C
-client against a local `langc serve` and a stub facilitator in C (Q-S0-38).
+client against a local `langc serve` and a stub facilitator in C, and a
+public test-network row (Q-S0-38 (a)). Each prelude operation has a row
+against the quorum-lang C oracle (Q-S1-5 (a)).
 No new node, Python or shell harness. The kit's node differential stays.
 `make check` is the gate; logs that are kept come from a serial run.
 
@@ -402,11 +543,11 @@ No new node, Python or shell harness. The kit's node differential stays.
 | Source | What |
 |---|---|
 | bridge-lang f04ac23 | The pool and bridge design; the Hedberg, integer invariant, liquidity and credit readings. |
-| barter-lang a5ae739, df78228, a8f0f52 | The S0 shape, the S1 rulings, the kernel and total Wasm writer, the R0 trap row. |
-| gavel-lang d71bd96, 86c2f30 | The earlier S1 rulings, total arithmetic. |
+| barter-lang a5ae739, df78228, a8f0f52 | The S0 shape, the S1 rulings, the kernel and total Wasm writer, the R0 trap row, the crypto prelude slices. |
+| gavel-lang d71bd96, 86c2f30 | The earlier S1 rulings, total arithmetic, the crypto prelude. |
 | orbit-lang 2162fb2 | Self-reference as a fixed point (law G1). |
-| ratify-lang a2322ef | Self-amendment by height, the host-import crypto ABI, the kernel. |
-| quorum-lang | `src/crypto`, the FHE and MPC tally. |
+| ratify-lang a2322ef | Self-amendment by height, the kernel (through the barter-lang port, Q-S0-26 (a)). Not its host-import crypto ABI (Q-S0-25 (b)). |
+| quorum-lang | `src/crypto`: the prelude reference and C oracle (Q-S1-5 (a)), the FHE and MPC tally. |
 | permit-lang | The R0 no-trap reading, `REFUSE_PARTIAL`, `test/notraptool.c`, `langc mcp`, `check --json`, `SKILL.md`, the token comparison. |
 | mandate-lang | The x402 shape. |
 
@@ -415,25 +556,31 @@ No new node, Python or shell harness. The kit's node differential stays.
 | Slice | Work | State |
 |---|---|---|
 | S0 | Seed from the kit, design, this plan, README and AGENTS drafts | DONE |
-| S1 | The USER rules section 1.2 | NEXT |
-| S2 | Port the kernel (Q-S0-26) | |
+| S1 | The USER rules section 1.2 | DONE |
+| S2 | Port the kernel and total Wasm writer; leave the separate trap check for S3 (Q-S0-26 (a), section 8.1) | NEXT |
 | S3 | Total arithmetic with `Wide`, the trap row (Q-S0-7, Q-S0-42) | |
 | S4 | R1 formers, `Enc` and `open` (Q-S0-2) | |
 | S5 | Base types of design sec 3 | |
 | S6 | Pool operations and laws P1 to P6 | |
 | S7 | The bridge move and laws B1 to B5 | |
 | S8 | Governance: `Params`, `amend`, `replay`, laws T1, G1 to G3, G5 | |
+| S8b | The crypto prelude part 1 (Q-S0-25 (b)): `Word` and `REFUSE_WORD`, the BN254 field and curve, Poseidon (Q-S0-21 (a)), the signature check, the C oracle rows (Q-S1-5 (a)) | |
+| S8c | The crypto prelude part 2 (Q-S1-1 (a)): the BN254 pairing and the Noir verifier (the T2 relations, the TFHE share proof) | |
+| S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
 | S9 | Refusal codes, `check --json`, `langc fmt` | |
 | S10 | T1 lowering to one Wasm module | |
-| S11 | `pontoond`: interpreter, log replay, crypto (Q-S0-25, Q-S0-27) | |
+| S11 | `pontoond`: interpreter, log replay (Q-S0-27 (a)). No crypto code (Q-S0-25 (b)) | |
 | S12 | T5 JSON report | |
-| S13 | T2 relation export | |
-| S14 | T3 FHE circuit | |
-| S15 | T4 Bristol circuit | |
+| S13 | T2 relation export (Q-S0-15 (a), Q-S0-22 (a)) and the TFHE share relation (Q-S1-1 (a)) | |
+| S14 | T3 TFHE circuit, the share checks, the depth and run time of one swap; the USER sets the bound (Q-S1-6 (a), OI-14, OI-15) | |
+| S15 | T4 Bristol circuits: the joint quote (Q-S1-7 (a)) and the tally | |
+| S15b | T4 part 2: the WRK party program in the module (Q-S1-2 (a)) | |
+| S15c | `pontoond` member mode: the TCP links (Q-S1-3 (a)), the OS seed (Q-S1-4 (a)), the WRK rows | |
+| S14b | Runs after S15c, if the bound holds: sealed reserves and quote (Q-S0-14 (b)), the masked threshold decryption (Q-S1-7 (a)), sealed verdicts and the settlement (Q-S1-8 (a), Q-S1-9 (a)), member evaluation and law C4 (Q-S1-10 (a)) | |
 | S16 | `langc mcp` and `SKILL.md` | |
 | S17 | `langc serve` and x402 with the C stub facilitator | |
 | S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` | |
-| S19 | The public test-network row (if Q-S0-38 (a)) | |
+| S19 | The public test-network row (Q-S0-38 (a)) | |
 | S20 | Token comparison against Python and Rust | |
 | S21 | README and AGENTS final, the demo, candidate milestones, the R2 gate row | |
 | S22 | Close | |
@@ -444,14 +591,18 @@ No new node, Python or shell harness. The kit's node differential stays.
   Check them against the x402 text in S17. Do not guess.
 - OI-2 The `server.json` schema of the MCP Registry. Check it in S18.
 - OI-3 The `funding.json` schema. Check it in S18.
-- OI-4 The kit row "a trap is equal to a trap" (Q-S0-42).
+- OI-4 The kit row "a trap is equal to a trap". By Q-S0-42 (a), a trap is a
+  failure on each target, and S3 changes the row.
 - OI-5 The facilitator URL and the payTo address are USER inputs. No default
   address in the repo.
-- OI-6 Committee key generation (DKG): EXTERNAL or a USER step.
+- OI-6 Committee key generation (DKG), with the TFHE keys of Q-S0-23 (a):
+  EXTERNAL or a USER step.
 - OI-7 The share of each member of a batch: a pro-rata split multiplies two
   sealed values. Check the T3 depth bound, or use a witness with a T2 proof.
 - OI-8 A public foreign ledger shows each deposit amount. Fixed denominations
-  would hide more, as in bridge-lang. A question for S7.
+  would hide more, as in bridge-lang. A question for S7. The asset reserve is
+  the custody balance on the foreign ledger, so a public ledger shows it
+  whatever the log seals (Q-S1-9 (a)).
 - OI-9 A `Quoted` move has no timeout, because a swap has no exact inverse.
   If the foreign side cannot pay, the debt stays open. The way out is
   EXTERNAL in v1. A question for S7.
@@ -460,7 +611,29 @@ No new node, Python or shell harness. The kit's node differential stays.
 - OI-11 `doc-check.pl` was not run at S0 (gavel, ratify and barter S0
   precedent).
 - OI-12 The genesis pools: the first reserves and the first credit amounts
-  come from a genesis entry. Its shape is a question for S8.
+  come from a genesis entry. Its shape is a question for S8. From S14b the
+  genesis credit amounts are sealed (Q-S1-9 (a)).
 - OI-13 A quote needs a witness that the language cannot compute (no
   division). `pontoond` or a quoter computes it, and the checker's tests
-  judge it. Which one does so is a question for S11.
+  judge it. Which one does so before S14b is a question for S11. From S14b
+  the joint quote of T4 computes it (Q-S1-7 (a)).
+- OI-14 The T3 depth bound has no number. S14 measures the depth of the swap
+  tests, and the USER sets the bound (Q-S1-6 (a)).
+- OI-15 Run time. Q-S0-14 (b), Q-S0-25 (b) and Q-S0-27 (a) together put TFHE
+  evaluation in guest code on the C99 interpreter. There is no measured time.
+  S14 measures one swap, and the USER sees that time before S14b.
+- OI-16 `Shares` and `Liquidity` under sealed reserves: the mint and burn
+  tests read `x`, `y` and `S`, and a provider must learn `s`. How a provider
+  supplies the credit side is open too. A question for S6 and S14b.
+- OI-17 Sealed move state. By Q-S1-8 (a), `Attested` or `Quoted` is a sealed
+  bit until the settlement, so a refund deadline must come after it. A
+  question for S7 and S14b.
+- OI-18 The masked threshold decryption of Q-S1-7 (a) needs a law and a place
+  in the prelude. A question for S15.
+- OI-19 The README and AGENTS.md drafts predate S1. S21 checks them against
+  Q-S0-14 (b), Q-S0-25 (b) and Q-S1-1 to Q-S1-10. README line 6 says that
+  batches open only the net flow: it omits the sealed reserves and the
+  asset-side reading of Q-S1-9 (a).
+- OI-20 The T2 prover over sealed values. Q-S0-15 (a) makes swap validity a T2
+  relation. From S14b its witnesses are sealed, so the party that can prove
+  it is open. A question for S13.

@@ -37,15 +37,15 @@ Section 9 gives the request of the USER, verbatim.
 | Pool contract on a chain | A `Pool` state that `pontoond` replays from the certified log. A t-of-n committee certifies each entry. |
 | Chain A and chain B | Two `Domain` values: foreign ledgers that the language does not run. |
 | Assets on each chain | A `Token` of a `Domain`. The committee holds custody on the foreign side (EXTERNAL). |
-| `Pool k` reserves `x`, `y` | A domain asset reserve and a virtual credit reserve (section 4.4). |
+| `Pool k` reserves `x`, `y` | A domain asset reserve and a virtual credit reserve (section 4.4), sealed from PLAN S14b (section 4.5). |
 | Bridge deposit event | An `Attestation`: domain, foreign height, amount, recipient commitment. It is t-of-n certified and enters through `pontoond`. |
 | Bridge payout | A certified `Release` instruction that the committee signs for the foreign side. |
 | The single path of `bridge` | Both pool legs in ONE `Quoted` log entry (section 4.4). |
 | Relayer | Not in the denotation. `pontoond` carries attestations in. |
-| `zkProof` path | A T2 relation, or t attestations of correct evaluation (PLAN Q-S0-15). |
-| `fheHom` higher path | The T3 circuit, and law C1. |
+| `zkProof` path | A T2 relation (PLAN Q-S0-15 (a)). |
+| `fheHom` higher path | The T3 circuit, and laws C1 and C4. |
 | `mpcCube` | The T4 circuit and threshold decryption, and law C1. |
-| Truncation of the private path | Only the net flow of a batch opens (section 4.5). |
+| Truncation of the private path | Only the asset net flow of a batch, each move outcome and each release amount open (section 4.5). |
 | Path composition | Log order. `replay` is the meaning functor (law T1). |
 
 ## 3. Base types (draft)
@@ -61,14 +61,14 @@ Section 9 gives the request of the USER, verbatim.
 | `Nullifier` | A one-time tag of an attestation. |
 | `Key`, `Sig` | A public key and a signature (opaque). |
 | `Hash`, `Commitment`, `Root` | An abstract hash, a hiding commitment and a Merkle root (opaque). |
-| `Pool` | Domain, token, asset reserve, credit reserve, total shares. Both reserves are at least 1. |
+| `Pool` | Domain, token, asset reserve, credit reserve, total shares. Both reserves are at least 1. From PLAN S14b both reserves are `Sealed Amount`. |
 | `Swap` | One pool leg: the input, and the witnesses of section 4.2. |
 | `Liquidity` | One mint or burn: amounts, shares and the witnesses of section 4.3. |
 | `Quote` | Two `Swap` legs and the floor. |
 | `Attestation` | Domain, foreign height, amount, recipient commitment, nullifier. |
 | `Release` | Domain, token, amount, recipient commitment. |
 | `Move` | One bridge transfer, in a state of section 4.4. |
-| `Batch` | Moves that settle together. Only the net flow opens. |
+| `Batch` | Moves that settle together. Only the asset net flow, each move outcome and each release amount open. |
 | `Outcome` | The result of a move: `Released` or `Refunded`. |
 | `Sealed A` | A commitment, an FHE ciphertext or MPC shares that carry an `A`. |
 | `Statement`, `Certificate` | A statement over the log, and t of n committee signatures on it. |
@@ -77,11 +77,12 @@ Section 9 gives the request of the USER, verbatim.
 | `Amendment`, `Ballot` | A proposed new `Params`, and a member vote on it. |
 | `Log` | The certified, height-ordered list of entries. |
 | `State` | The pools, the moves and the nullifier set that `replay` gives. |
+| `Word` | A total 32-bit word for the crypto prelude only (PLAN Q-S0-25 (b)). A user program cannot name it. |
 
 R2 runs in both directions (PLAN Q-S0-3). Each name above needs a use in
 an example program, and each role of section 2 needs a name. `Wide` and
 `Batch` are not in the first draft of the brief. The pool test needs
-`Wide`, and privacy needs `Batch`.
+`Wide`, and privacy needs `Batch`. For `Word`, a use in the prelude counts.
 
 ## 4. Operations (draft)
 
@@ -191,16 +192,42 @@ A move is a state machine in the log. Each transition is one log entry.
 
 ### 4.5 Privacy
 
-Reserves are public at each log entry. Swap amounts are sealed. Swaps settle
-in batches, and only the NET flow of a batch opens by threshold decryption.
-A `Params` minimum batch size stops a batch of one (`reject small_batch`).
+The reserves and the quote are sealed under FHE (PLAN Q-S0-14 (b)). They seal
+in slice S14b, if the T3 depth bound holds (PLAN Q-S1-6 (a)). If it fails, the
+fallback below is v1 and the USER rules again.
+
+The sealed form (S14b):
+
+- Swap amounts, both reserves and the quote are sealed.
+- The committee computes the witnesses of section 4.2 in a T4 circuit. The
+  reserve ciphertexts become MPC shares by a masked threshold decryption,
+  and the output stays sealed (PLAN Q-S1-7 (a)).
+- Members evaluate the tests of section 4.2 in T3. An entry holds the new
+  ciphertexts and a t-of-n certificate, and replay checks the certificates
+  (PLAN Q-S1-10 (a), law C4).
+- A test gives a sealed bit. A failed step leaves the sealed state unchanged
+  by `select`, and `Reason` stays sealed (PLAN Q-S1-8 (a)).
+- Swaps settle in batches. The settlement opens the asset net flow, each move
+  outcome and each release amount. The credit reserves, the credit legs, the
+  quote, the price and the genesis credit amounts stay sealed (PLAN
+  Q-S1-9 (a)).
+- A `Params` minimum batch size stops a batch of one (`reject small_batch`).
+
+The fallback (before S14b, and v1 if the bound fails): reserves are public at
+each log entry, swap amounts are sealed, swaps settle in batches, only the net
+flow of a batch opens, and the same minimum batch size holds.
 
 The leak, stated plainly:
 
-- A reserve change reveals the net flow of a batch.
+- The asset reserve is the custody balance on the foreign ledger: deposits
+  minus releases. On a public ledger anyone can read it. Sealing does not
+  hide it. The gain of the sealed form is the credit side, and so the price.
 - A public foreign ledger shows each deposit and each release. Sealing hides
   the link between them inside a batch. It does not hide the amounts on the
   foreign side (PLAN OI-8).
+- The credit net flow must not open: a running sum from genesis would give
+  the credit reserve.
+- In the fallback, a reserve change reveals the net flow of a batch.
 
 ## 5. The governance layer
 
@@ -239,9 +266,12 @@ barter-lang.
 | B6 | Custody and foreign finality rest on the committee. | USER ruling, 2026-11-06 |
 | C1 | `open` is a homomorphism for the sealed operations. | `fheHom` and `mpcCube` |
 | C2 | The T2 relation accepts exactly when the checker's test accepts. | `zkProof` |
-| C3 | The public view reveals the net flow of a batch and no more. | section 4.5 |
+| C3 | The public view reveals the asset net flow of a batch, each move outcome, each release amount and no more. | section 4.5; PLAN Q-S1-9 (a) |
+| C4 | A certified ciphertext is the T3 evaluation of the ciphertext before it. | section 4.5; PLAN Q-S1-10 (a) |
 | Z1 | The T2 proof system is sound. | `zkProof` |
 | M1 | The T4 protocol holds under its corruption model. | `mpcCube` |
+| M2 | The member links are private and authenticated. | PLAN Q-S1-3 (a) |
+| M3 | The OS seed is uniform and fresh for each run. | PLAN Q-S1-4 (a) |
 | T1 | `replay` of two logs in sequence is the composition of their replays. | "Compositional system and TCM" |
 | G1 | Fixed point: replay with the rule at each height equals the fold of `amend`. | orbit-lang 2162fb2 lines 32, 96 to 100 |
 | G2 | No retroactive amendment: a rule certified at h applies from h + 1. | ratify-lang a2322ef |
@@ -262,7 +292,10 @@ All four are C99 that TinyCC builds.
    HTTP at `/mcp`. It links libcurl for the facilitator calls and runs
    behind a TLS proxy.
 4. `pontoond`: the T1 host. It runs a compiled module on attestations,
-   quotes, certificates and logs.
+   quotes, certificates and logs. It has no crypto code: the crypto is a
+   guest prelude in the module (PLAN Q-S0-25 (b)). In member mode it opens
+   TCP links to the other members, with TLS by a proxy, and reads a 32-byte
+   OS seed for each run (PLAN Q-S1-3 (a), Q-S1-4 (a)).
 
 ## 8. Not in v1
 
