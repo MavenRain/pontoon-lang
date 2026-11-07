@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S1 (rulings): the USER ruled section 1.2. Next: S2 (port the kernel).
+Status: S2 DONE (2026-11-07): the kernel and total Wasm writer are in the repo (section 8.1). Next: S3 (`Wide`, the trap row).
 
 ## 1. Rulings and questions
 
@@ -88,6 +88,10 @@ Status: S1 (rulings): the USER ruled section 1.2. Next: S2 (port the kernel).
 | 2026-11-07 | Q-S1-8 "(a) At batch settlement (Recommended)": verdicts stay sealed. A failed step leaves the sealed state unchanged by `select`, the settlement opens one outcome bit for each move, and `Reason` stays sealed. `open` keeps its two callers. Edits: section 2, 3, 13 (OI-17); design sec 4.5. | USER, S1 |
 | 2026-11-07 | Q-S1-9 "(a) Asset side only (Recommended)": the settlement opens the asset net flow, each move outcome and each release amount. The credit reserves, the credit legs, the quote, the price and the genesis credit amounts stay sealed. Law C3 changes to say this. Edits: section 3, 13 (OI-8, OI-12); design sec 2, 3, 4.5 and 6. | USER, S1 |
 | 2026-11-07 | Q-S1-10 "(a) Members evaluate, certify (Recommended)": members evaluate T3 in the module in member mode. The entry holds the new ciphertexts and a t-of-n certificate, and replay checks the certificates only. New law C4, ASSUMED: it rests on t honest members. Edits: section 4, 6, 8.2; design sec 2, 4.5 and 6. | USER, S1 |
+| 2026-11-07 | Q-S2-1 "(a) Keep ported row (Recommended)": the kit row `pick 2 4 9` wants 4, and `flag_norm` stays. | USER, S2 |
+| 2026-11-07 | Q-S2-2 "(a) Rename to SwapWord now (Recommended)": the kernel prelude family `Word` is now `SwapWord`, so `Word` stays free for S8b. | USER, S2 |
+| 2026-11-07 | Q-S2-3 "(a) Rewrite named items in S2 (Recommended)": ported text names no plan item of another repo. The bare slice tags stay as source history. | USER, S2 |
+| 2026-11-07 | Q-S2-4 "(a) Keep until S5 and S8 (Recommended)": the orbit-lang test signature and the QIIT family stay as kernel test data. OI-21 records `Outcome` and `amend`. | USER, S2 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -446,6 +450,14 @@ is a separate gate change: barter-lang a8f0f52 adds it in `test/gate.sh`.
 S2 leaves that change for S3. S3 makes arithmetic total (Q-S0-7 (a)) and
 changes the trap row so a trap on either target fails (Q-S0-42 (a)).
 
+S2 (DONE) took the a8f0f52 tree on the kernel paths: `src/`, `test/`,
+`domain/`, `examples/`, `formers/`, `docs/host/` and the Makefile. The gate
+keeps the kit row "a trap is equal to a trap". The total kernel arithmetic
+comes with the port, so S3 adds `Wide` and the trap row. The kernel has 16
+refusal codes of its own. Section 7 lists the 15 domain codes, and
+`REFUSE_LAW` and `REFUSE_PARTIAL` are in both. The kernel family of adjacent
+swaps is `SwapWord` (Q-S2-2 (a)).
+
 ### 8.2 The five targets
 
 - T1: one Wasm module (the kit writer) for the pool math, the moves, amend
@@ -557,8 +569,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 |---|---|---|
 | S0 | Seed from the kit, design, this plan, README and AGENTS drafts | DONE |
 | S1 | The USER rules section 1.2 | DONE |
-| S2 | Port the kernel and total Wasm writer; leave the separate trap check for S3 (Q-S0-26 (a), section 8.1) | NEXT |
-| S3 | Total arithmetic with `Wide`, the trap row (Q-S0-7, Q-S0-42) | |
+| S2 | Port the kernel and total Wasm writer; leave the separate trap check for S3 (Q-S0-26 (a), section 8.1) | DONE |
+| S3 | Total arithmetic with `Wide`, the trap row (Q-S0-7, Q-S0-42) | NEXT |
 | S4 | R1 formers, `Enc` and `open` (Q-S0-2) | |
 | S5 | Base types of design sec 3 | |
 | S6 | Pool operations and laws P1 to P6 | |
@@ -637,3 +649,6 @@ No new node, Python or shell harness. The kit's node differential stays.
 - OI-20 The T2 prover over sealed values. Q-S0-15 (a) makes swap validity a T2
   relation. From S14b its witnesses are sealed, so the party that can prove
   it is open. A question for S13.
+- OI-21 Kernel test names. The orbit-lang test signature has `Outcome` and
+  `amend`, and the design has both names (design sec 3, S8). S5 and S8 settle
+  them when they add those names (Q-S2-4 (a)).
