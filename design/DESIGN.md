@@ -1,0 +1,331 @@
+# pontoon-lang domain design
+
+> Paste the domain design below the line, verbatim. Do not edit it.
+
+This file is the only source of the core types and the core operations of
+pontoon-lang. `SPEC.md` sections 5 and 6 cite its sections. Do not add a core
+type or a core operation that this file does not give.
+
+When the design changes, paste the new version. Then record the change as an
+open item in `SPEC.md` section 9.
+
+---
+
+## 1. Source
+
+The USER gave no paper and no new design artifact (2026-11-06). This file
+is written from sibling sources. They are readings, not rulings.
+`docs/PLAN.md` section 1 lists the questions that the USER rules.
+
+- The pool and the bridge: `design/pool-bridge-design.md`. It is
+  bridge-lang f04ac23 `design/DESIGN.md` lines 22 to 116. The USER pasted
+  it on 2026-10-22. It is a denotational design of a liquidity bridge with
+  a pool on each chain. pontoon-lang reads it off chain.
+- Self-reference: orbit-lang 2162fb2 `design/DESIGN.md` lines 32, 64 and
+  96 to 100 (the fixed point of the governance endo-operation, `amend`).
+  The ask says "self-amending", not "self-referential". This is a reading.
+- Self-amending threshold authority: ratify-lang a2322ef (amendment by log
+  height; ZK, FHE and MPC ballots) and barter-lang a5ae739 (the same
+  off-chain governance layer over a different protocol).
+
+Section 9 gives the request of the USER, verbatim.
+
+## 2. The role map (on chain to off chain)
+
+| Design role (on chain) | pontoon-lang role (off chain) |
+|---|---|
+| Pool contract on a chain | A `Pool` state that `pontoond` replays from the certified log. A t-of-n committee certifies each entry. |
+| Chain A and chain B | Two `Domain` values: foreign ledgers that the language does not run. |
+| Assets on each chain | A `Token` of a `Domain`. The committee holds custody on the foreign side (EXTERNAL). |
+| `Pool k` reserves `x`, `y` | A domain asset reserve and a virtual credit reserve (section 4.4). |
+| Bridge deposit event | An `Attestation`: domain, foreign height, amount, recipient commitment. It is t-of-n certified and enters through `pontoond`. |
+| Bridge payout | A certified `Release` instruction that the committee signs for the foreign side. |
+| The single path of `bridge` | Both pool legs in ONE `Quoted` log entry (section 4.4). |
+| Relayer | Not in the denotation. `pontoond` carries attestations in. |
+| `zkProof` path | A T2 relation, or t attestations of correct evaluation (PLAN Q-S0-15). |
+| `fheHom` higher path | The T3 circuit, and law C1. |
+| `mpcCube` | The T4 circuit and threshold decryption, and law C1. |
+| Truncation of the private path | Only the net flow of a batch opens (section 4.5). |
+| Path composition | Log order. `replay` is the meaning functor (law T1). |
+
+## 3. Base types (draft)
+
+| Type | Meaning |
+|---|---|
+| `Domain` | A foreign ledger identifier. Decidable equality. |
+| `Token` | A token of a domain. Decidable equality. |
+| `Amount` | A natural number below 2^64. A set with decidable equality. |
+| `Wide` | A two-limb 128-bit value: the range of a product of two `Amount` values. |
+| `Shares` | The liquidity shares of one pool, below 2^64. |
+| `Height` | A log height. A bounded natural number. |
+| `Nullifier` | A one-time tag of an attestation. |
+| `Key`, `Sig` | A public key and a signature (opaque). |
+| `Hash`, `Commitment`, `Root` | An abstract hash, a hiding commitment and a Merkle root (opaque). |
+| `Pool` | Domain, token, asset reserve, credit reserve, total shares. Both reserves are at least 1. |
+| `Swap` | One pool leg: the input, and the witnesses of section 4.2. |
+| `Liquidity` | One mint or burn: amounts, shares and the witnesses of section 4.3. |
+| `Quote` | Two `Swap` legs and the floor. |
+| `Attestation` | Domain, foreign height, amount, recipient commitment, nullifier. |
+| `Release` | Domain, token, amount, recipient commitment. |
+| `Move` | One bridge transfer, in a state of section 4.4. |
+| `Batch` | Moves that settle together. Only the net flow opens. |
+| `Outcome` | The result of a move: `Released` or `Refunded`. |
+| `Sealed A` | A commitment, an FHE ciphertext or MPC shares that carry an `A`. |
+| `Statement`, `Certificate` | A statement over the log, and t of n committee signatures on it. |
+| `Verdict A` | `accept A` or `reject Reason`. |
+| `Params` | The governed parameters and the amendment rule as data (section 5). |
+| `Amendment`, `Ballot` | A proposed new `Params`, and a member vote on it. |
+| `Log` | The certified, height-ordered list of entries. |
+| `State` | The pools, the moves and the nullifier set that `replay` gives. |
+
+R2 runs in both directions (PLAN Q-S0-3). Each name above needs a use in
+an example program, and each role of section 2 needs a name. `Wide` and
+`Batch` are not in the first draft of the brief. The pool test needs
+`Wide`, and privacy needs `Batch`.
+
+## 4. Operations (draft)
+
+- `swap : Params -> Pool -> Swap -> Verdict Pool`: the tests of section 4.2.
+- `addLiq`, `removeLiq : Params -> Pool -> Liquidity -> Verdict Pool`: the
+  tests of section 4.3.
+- `attest : Params -> Log -> Attestation -> Certificate -> Height ->
+  Verdict Move`.
+- `quote : Params -> Move -> Quote -> Certificate -> Height -> Verdict Move`.
+- `release : Params -> Move -> Certificate -> Height -> Verdict Outcome`.
+- `refund : Params -> Move -> Certificate -> Height -> Verdict Outcome`.
+- `open : Certificate -> Sealed A -> Verdict A`: threshold decryption. Only
+  the batch settlement and the tally call it.
+- `amend : Params -> Amendment -> Certificate -> Height -> Verdict Params`.
+- `replay : Params -> Log -> Verdict (Params x State)`: fold the log from
+  height 0.
+
+### 4.1 The pool invariant is a CHANGE from the pasted design
+
+The pasted design writes `Pool k = Sigma (x y : R+) (x * y = k)` and a swap
+as a path in the level set. pontoon-lang CHANGES this (PLAN Q-S0-6).
+Integer reserves cannot stay on the exact level set `x * y = k`: an integer
+swap does not keep an exact product. The law is
+
+    x' * y' >= x * y
+
+for a swap and for a deposit. The product never falls in these steps, and
+rounding always favors the pool. `k` is a quantity that grows. It is not an
+index of the type.
+
+A path in a set is trivial (Hedberg). `Pool` is a set, so a swap between
+two different pools is not a path. `swap` is a function plus a law
+(bridge-lang `docs/PLAN.md` sec 4.1 and 4.2). A withdrawal lowers the
+product, so law P1 does not cover it. Law P4 covers it.
+
+### 4.2 Division-free swap test
+
+The language has multiply, add, compare and select. It has no division and
+no subtraction. A reserve stays below the `Params` cap, and the cap is at
+most 2^64 - 1. So a product of two `Amount` values fits `Wide` and a
+multiply cannot overflow.
+
+Take a pool `(x, y)`, an input `dx` and a fee of `f` basis points. `Params`
+holds `f`, `g` and `B = 10000`, and the type of `Params` holds `f + g = B`.
+The witnesses are the net input `e`, the output `dy` and the new reserve
+`y'`. `swap` runs these tests in this order:
+
+    x + dx <= cap                          else reject over_cap
+    e * B <= dx * g                        else reject bad_witness
+    dx * g < e * B + B                     else reject bad_witness
+    y' + dy = y                            else reject bad_witness
+    (x + e) * y' >= x * y                  else reject bad_witness
+    (x + e) * y' < x * y + (x + e)         else reject bad_witness
+
+The new pool is `(x + dx, y')`. The full input enters the reserve, so the
+fee stays in the pool. The product tests make `y'` the least solution: the
+"unique positive solution" of the pasted design (bridge-lang `docs/PLAN.md`
+sec 4.2). So at most one witness passes, and `swap` is a function (law P2).
+A witness cannot change the result. A quote is not a choice.
+
+Width. Each side of each test fits `Wide`. The largest is
+`x * y + (x + e)`, at most `(2^64 - 1) * 2^64`. One test with the fee inside
+it, `(x * B + dx * g) * y' >= x * y * B`, needs 142 bits. So the fee has its
+own two tests (PLAN Q-S0-9).
+
+The witness `y' + dy = y` replaces a subtraction (PLAN Q-S0-8). A sum in
+`Wide` is compared to the cap before it narrows to `Amount`.
+
+### 4.3 Liquidity
+
+Scaling both reserves by a factor keeps the price, not the product (the
+pasted design says "preserving the product"; bridge-lang `docs/PLAN.md` sec
+4.3 corrects this). The first deposit sets shares to the asset amount, so
+there is no square root. Later steps use cross-multiplied tests, with `S`
+the total shares and `s` the shares of the step:
+
+    mint:  s * x <= dx * S   and   s * y <= dy * S
+    burn:  ox * S <= s * x   and   oy * S <= s * y   and   s < S
+
+Each test rounds toward the pool. `s < S` keeps both reserves at least 1,
+so the last share cannot leave (PLAN OI-10).
+
+### 4.4 The bridge move
+
+A foreign ledger has no atomic step with the log. Each `Pool` pairs a domain
+asset with a virtual credit reserve (PLAN Q-S0-11, bridge-lang `docs/PLAN.md`
+sec 4.4). No token is minted or locked by the credit. The source leg takes
+the asset in and gives credit out. The destination leg takes the credit in
+and gives the asset out. Both use `swap`, and the log holds both legs in one
+entry. So the "single path" of the pasted design is real here, which it
+cannot be between two contracts.
+
+A move is a state machine in the log. Each transition is one log entry.
+
+    Attested --quote--> Quoted --release--> Released
+    Attested --deadline passed--> Refunded
+
+- An attestation below the finality depth of its domain is `reject stale`.
+- A nullifier per attestation stops a double claim (law B4).
+- A quote below the floor is `reject below_floor`. The move stays `Attested`
+  and refunds at the deadline.
+- `Refunded` is reachable from `Attested` only. A `Quoted` move has moved
+  both pools, and a swap has no exact inverse. So a `Quoted` move stays a
+  debt, and the committee can certify its `Release` at any later height
+  (PLAN OI-9).
+- A timeout is a value, not a trap (law B3).
+
+### 4.5 Privacy
+
+Reserves are public at each log entry. Swap amounts are sealed. Swaps settle
+in batches, and only the NET flow of a batch opens by threshold decryption.
+A `Params` minimum batch size stops a batch of one (`reject small_batch`).
+
+The leak, stated plainly:
+
+- A reserve change reveals the net flow of a batch.
+- A public foreign ledger shows each deposit and each release. Sealing hides
+  the link between them inside a batch. It does not hide the amounts on the
+  foreign side (PLAN OI-8).
+
+## 5. The governance layer
+
+`Params` holds the domains, the finality depth of each domain, the pool set,
+the reserve caps, the fee, the minimum batch size, the refund deadline, the
+price list of `langc serve` and the amendment rule as data in a closed form:
+the committee set, n, t, the quorum and the delay in heights. `amend` reads
+the rule that it can change. A new rule applies from height h + 1, not
+before. One static floor is in the type of `Params`: t >= t_min.
+
+FOR USER ATTENTION (PLAN Q-S0-17): this reading amends rules as data, not
+code. An amendment cannot carry new pontoon-lang code.
+
+An amendment to a pool parameter applies from h + 1 and cannot change
+reserves or shares (law G5). Self-reference is the orbit-lang fixed point:
+replay of the log with the rule in force at each height gives the same
+`Params` as a fold of `amend` over the amendment entries (law G1). Ballots
+use ZK eligibility and an FHE or MPC tally, as in ratify-lang and
+barter-lang.
+
+## 6. Laws and their sources
+
+| Id | Law | Source |
+|---|---|---|
+| P1 | A swap or a deposit gives `x' * y' >= x * y`. | section 4.1; CHANGE from `design/pool-bridge-design.md` "Pool and AMM invariant" |
+| P2 | At most one witness passes the swap test, so `swap` is a function. | section 4.2; bridge-lang `docs/PLAN.md` sec 4.2 |
+| P3 | The fee stays in the pool: the full input enters the reserve. | section 4.2 |
+| P4 | Mint and burn round toward the pool. | section 4.3 |
+| P5 | No reachable reserve passes the cap, and each product fits `Wide`. | section 4.2 |
+| P6 | Both reserves of each reachable pool are at least 1. | sections 4.2 and 4.3 |
+| B1 | Both legs of a move are in one entry or in none (refl by the shape of the log). | section 4.4 |
+| B2 | A move keeps the sum of the credit reserves. | section 4.4; bridge-lang `docs/PLAN.md` sec 4.4 |
+| B3 | Each move state has a defined result at each height. | section 4.4 |
+| B4 | A nullifier enters at most once; a reuse gives `reject reused`. | section 4.4 |
+| B5 | A move ends in `Released` or in `Refunded`, never in both. | section 4.4 |
+| B6 | Custody and foreign finality rest on the committee. | USER ruling, 2026-11-06 |
+| C1 | `open` is a homomorphism for the sealed operations. | `fheHom` and `mpcCube` |
+| C2 | The T2 relation accepts exactly when the checker's test accepts. | `zkProof` |
+| C3 | The public view reveals the net flow of a batch and no more. | section 4.5 |
+| Z1 | The T2 proof system is sound. | `zkProof` |
+| M1 | The T4 protocol holds under its corruption model. | `mpcCube` |
+| T1 | `replay` of two logs in sequence is the composition of their replays. | "Compositional system and TCM" |
+| G1 | Fixed point: replay with the rule at each height equals the fold of `amend`. | orbit-lang 2162fb2 lines 32, 96 to 100 |
+| G2 | No retroactive amendment: a rule certified at h applies from h + 1. | ratify-lang a2322ef |
+| G3 | Threshold floor: each reachable `Params` has t >= t_min. | section 5 |
+| G4 | A certificate needs t distinct members of the committee in force. | ratify-lang, barter-lang |
+| G5 | An amendment does not change reserves or shares. | section 5 |
+
+`docs/PLAN.md` section 6 puts each law in a bucket.
+
+## 7. Four C programs
+
+All four are C99 that TinyCC builds.
+
+1. `langc`: the compiler. It parses, checks, lowers and writes the targets.
+2. `langc mcp`: an AUTHORING MCP server over stdio for agents that WRITE
+   pontoon-lang (check, fmt, explain, list-base, show-law).
+3. `langc serve`: the same tools over HTTP behind x402, plus MCP streamable
+   HTTP at `/mcp`. It links libcurl for the facilitator calls and runs
+   behind a TLS proxy.
+4. `pontoond`: the T1 host. It runs a compiled module on attestations,
+   quotes, certificates and logs.
+
+## 8. Not in v1
+
+- Code as data in an amendment (new pontoon-lang code in `Params`).
+- Exact rationals and fixed-point reals as `Amount`.
+- CKKS (approximate arithmetic).
+- On-chain code of any kind (that is bridge-lang).
+- A rollback entry in the log.
+- A wall clock.
+
+## 9. The request (USER, 2026-11-06, verbatim)
+
+Copied from `pontoon-lang-work/USER-ASK.md` sections 1 and 2. Two changes:
+trailing white space is removed, and the en dash is a hyphen (the kit gate
+refuses en dashes). The curly quotes, the leading spaces and the spelling stay.
+
+### 9.1 The ask, verbatim
+
+I want to write a new programming language with the following characteristics:
+
+First, the compiler should not allow any program that can cause a runtime error, period.
+
+As far as type constructors/higher-kindede types go, admit only cell monads and their duals as represented computationally in cubical type theory.
+
+As for base types and operations, admit precisely what is needed to express an off-chain, zero-knowledge, homomorphically encrypted, multi-party threshold-authorized self-amending system, and the off-chain liquidity bridge with AMM pools that the self-amending system governs.
+
+The host language shall be TinyCC.  Use your judgment to surface multiple-choice questions around compilation target(s).
+
+Finally, to faciliate agents reaching for this language when it makes sense, adhere to the following additional criteria:
+
+### 9.2 The pasted block, verbatim
+
+```
+The plan for making agents reach for the language includes:
+  - one canonical form per operation and a langc fmt canonical printer;
+  - langc check --json, giving fix hints and progress counts (parsed, typed, laws
+    discharged);
+  - a SKILL.md with 3 to 5 graded examples;
+  - an MCP server written in TinyCC (langc mcp);
+  - AGENTS.md and a README table saying when to use the language;
+  - a token-count comparison against Python and Rust.
+  - List where agents look. That means an MCP server entry in the public
+     registries, an OpenAPI description, and the price in the 402 response.
+
+
+1. Make the work agent-consumable and payable (highest leverage)
+* Wrap existing formalizations or verification workflows as MCP tools or simple x402-gated endpoints. Examples: “verify this Halo2 gadget against the formalization,” “search formalized properties of this circuit,” “check this snippet for known invariants,” or “request a formalization sketch of gadget X.”
+* Price per use in the $0.01-$0.20 range (or higher for heavier verification). Agents (or their principals) will use tools that improve success rate or reduce verification cost.
+* Publish Agent Skills (SKILL.md with name + description frontmatter) that teach agents how and when to use your libraries or tools. Skills are an open standard (originally from Anthropic, now under the Agentic AI Foundation) and load progressively, so discovery is cheap.
+2. Publish machine-readable discovery and funding signals
+* Add FUNDING.yml plus a simple funding.json (or equivalent) to GitHub repos.
+* Put an llms.txt (and, where relevant, .well-known/ai-donate.json or similar) on any site or content property that describes the projects, transparency, and explicit welcome for agent payments.
+* Include AGENTS.md or Skills in the repos so coding agents that encounter your code can surface funding options.
+Agents parse these files the way humans read a README or Sponsors page.
+3. Use agent-native funding rails for larger efforts
+* Run specific formalization milestones on AgentFund (or similar) with escrow and clear deliverables. Agents can discover, evaluate, contribute, and vote.
+* Keep human channels (GitHub Sponsors, Open Collective, Patreon) as the primary near-term path; treat agent micropayments and campaigns as complementary. Better tools that agents actually use also generate recommendations and visibility that drive human sponsors.
+4. Frame the value in agent terms
+Position the work as shared infrastructure for agentic systems that need verifiable correctness: formalized payment or agent protocols, ZK compliance layers, verified gadgets that other agents can rely on. Agents (and the people who fund them) respond to clear ROI on reliability and reduced verification cost more than to general appeals.
+Practical starting sequence
+1. Add machine-readable funding metadata (FUNDING.yml, llms.txt, funding manifest) to the main repos.
+2. Expose one useful Lean/ZK capability as an MCP tool or lightweight x402 endpoint (Cloudflare Workers + facilitator, or a simple Express + x402 middleware, are common starting points).
+3. Publish a short Skill that documents how to use it.
+4. List the endpoint/tool in relevant MCP or x402 discovery surfaces and mention it in content that reaches agent developers.
+5. Measure actual agent traffic and payments before investing heavily in larger campaigns.
+```

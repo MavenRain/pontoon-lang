@@ -1,0 +1,37 @@
+# pontoon-lang
+
+pontoon-lang is a Cubical TT language for an off-chain liquidity bridge with
+AMM pools, under an off-chain threshold authority that amends itself.
+Attested deposits from foreign ledgers, a pool law with no division, sealed
+amounts, batches that open only the net flow, t-of-n certified releases and
+t-of-n amendments. The checker refuses any program that can have a runtime
+error. It comes from lang-template with the tcc-wasm host.
+
+Status: S0 (seed). The plan is `docs/PLAN.md`.
+
+## When to reach for pontoon-lang (DRAFT)
+
+| Use pontoon-lang when | Use something else when |
+|---|---|
+| You write the rules of a liquidity bridge that runs off chain. | The bridge runs on chain (EVM): use bridge-lang. |
+| Pool math must hold with no runtime error: no overflow, no division. | You need governance only, with no pools: use ratify-lang. |
+| A committee certifies each step, and foreign ledgers enter as attestations. | You swap private intents with no pool: use barter-lang. |
+| The rules must change by a t-of-n amendment, under the rule in force. | You run a sealed-bid auction: use gavel-lang. |
+
+## Files
+
+| Path | What |
+|---|---|
+| `design/DESIGN.md` | Role map, base types, operations, laws, the request. |
+| `design/pool-bridge-design.md` | The pool and bridge design of the USER. |
+| `docs/PLAN.md` | Readings, route, slices, open questions. |
+| `AGENTS.md` | Notes for coding agents. |
+| `SPEC.md`, `src/`, `test/` | The language and the kit. |
+
+## Build and test
+
+`make check` runs the gate.
+
+## License
+
+MIT OR Apache-2.0. See `LICENSE-MIT` and `LICENSE-APACHE`.
