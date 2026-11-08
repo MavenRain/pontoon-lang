@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S2 DONE (2026-11-07): the kernel and total Wasm writer are in the repo (section 8.1). Next: S3 (`Wide`, the trap row).
+Status: S3 DONE (2026-11-07): total arithmetic with `Wide` and the trap row are in the repo (section 8.1). Next: S4 (R1 formers, `Enc` and `open`).
 
 ## 1. Rulings and questions
 
@@ -92,6 +92,8 @@ Status: S2 DONE (2026-11-07): the kernel and total Wasm writer are in the repo (
 | 2026-11-07 | Q-S2-2 "(a) Rename to SwapWord now (Recommended)": the kernel prelude family `Word` is now `SwapWord`, so `Word` stays free for S8b. | USER, S2 |
 | 2026-11-07 | Q-S2-3 "(a) Rewrite named items in S2 (Recommended)": ported text names no plan item of another repo. The bare slice tags stay as source history. | USER, S2 |
 | 2026-11-07 | Q-S2-4 "(a) Keep until S5 and S8 (Recommended)": the orbit-lang test signature and the QIIT family stay as kernel test data. OI-21 records `Outcome` and `amend`. | USER, S2 |
+| 2026-11-07 | Q-S3-1 "(a) Kernel Wide in S3 (Recommended)": S3 builds the kernel type `Wide` (two 64-bit limbs) and its total kit words: `wideMul : Nat -> Nat -> Wide`, `wideOf : Nat -> Wide`, `wideAdd : Wide -> Wide -> Option Wide` (none past 2^128 - 1), `wideLe` and `wideEq : Wide -> Wide -> Flag`, and `wideNarrow : Wide -> Option Nat` (none when the high limb is not 0). The IR gets the op MUL_HI, and `Wide` lowers as a 2-word heap block. S5 maps `Amount` and `Height` onto these words and adds the static width rule. Edits: section 2, 8.1, 12. | USER, S3 |
+| 2026-11-07 | Q-S3-2 "(a) Nat words stay kit-only (Recommended)": `natSub`, `natDiv` and `natMod` stay internal kernel words for the prelude and the tests. A program never names them. `Wide` has no subtraction and no division. From S5, `REFUSE_DIV` refuses division or subtraction on `Amount`, `Wide` or `Height`. Edits: section 2. | USER, S3 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -351,7 +353,12 @@ function is total, and every failure in the domain is a value.
   division and no subtraction (Q-S0-8).
 - Host input that does not decode is a `reject`, never a trap (permit-lang
   `test/notraptool.c` precedent).
-- S3 changes the kit row "a trap is equal to a trap" (Q-S0-42 (a), OI-4).
+- The kernel words of `Wide` are total: a product of two 64-bit values
+  always fits, and `wideAdd` and `wideNarrow` give `none` past their range
+  (Q-S3-1 (a)). The Nat words `natSub`, `natDiv` and `natMod` are kit words
+  only. A program never names them (Q-S3-2 (a)).
+- The gate has no trap row "a trap is equal to a trap". A `trap` line on
+  either side of the differential is a failure (S3, Q-S0-42 (a)).
 
 ## 3. The reading of R1
 
@@ -447,13 +454,14 @@ Fifteen codes: the fourteen of Q-S0-41 (a) and `REFUSE_WORD` (Q-S0-25 (b)).
 S2 ports the barter-lang kernel and total Wasm writer at a8f0f52
 (Q-S0-26 (a)) onto the tcc-wasm kit. The trap check in that source revision
 is a separate gate change: barter-lang a8f0f52 adds it in `test/gate.sh`.
-S2 leaves that change for S3. S3 makes arithmetic total (Q-S0-7 (a)) and
-changes the trap row so a trap on either target fails (Q-S0-42 (a)).
+S3 (DONE) makes arithmetic total (Q-S0-7 (a)) and changes the trap row so a
+trap on either target fails (Q-S0-42 (a)).
 
 S2 (DONE) took the a8f0f52 tree on the kernel paths: `src/`, `test/`,
-`domain/`, `examples/`, `formers/`, `docs/host/` and the Makefile. The gate
-keeps the kit row "a trap is equal to a trap". The total kernel arithmetic
-comes with the port, so S3 adds `Wide` and the trap row. The kernel has 16
+`domain/`, `examples/`, `formers/`, `docs/host/` and the Makefile. The total
+kernel arithmetic comes with the port. S3 (DONE) added the kernel type `Wide`
+and its kit words (Q-S3-1 (a)), the IR op `MUL_HI` and the trap row. The kit
+row "a trap is equal to a trap" is gone (OI-4). The kernel has 16
 refusal codes of its own. Section 7 lists the 15 domain codes, and
 `REFUSE_LAW` and `REFUSE_PARTIAL` are in both. The kernel family of adjacent
 swaps is `SwapWord` (Q-S2-2 (a)).
@@ -570,8 +578,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S0 | Seed from the kit, design, this plan, README and AGENTS drafts | DONE |
 | S1 | The USER rules section 1.2 | DONE |
 | S2 | Port the kernel and total Wasm writer; leave the separate trap check for S3 (Q-S0-26 (a), section 8.1) | DONE |
-| S3 | Total arithmetic with `Wide`, the trap row (Q-S0-7, Q-S0-42) | NEXT |
-| S4 | R1 formers, `Enc` and `open` (Q-S0-2) | |
+| S3 | Total arithmetic with `Wide`, the trap row (Q-S0-7, Q-S0-42) | DONE |
+| S4 | R1 formers, `Enc` and `open` (Q-S0-2) | NEXT |
 | S5 | Base types of design sec 3 | |
 | S6 | Pool operations and laws P1 to P6 | |
 | S7 | The bridge move and laws B1 to B5 | |
@@ -603,8 +611,8 @@ No new node, Python or shell harness. The kit's node differential stays.
   Check them against the x402 text in S17. Do not guess.
 - OI-2 The `server.json` schema of the MCP Registry. Check it in S18.
 - OI-3 The `funding.json` schema. Check it in S18.
-- OI-4 The kit row "a trap is equal to a trap". By Q-S0-42 (a), a trap is a
-  failure on each target, and S3 changes the row.
+- OI-4 CLOSED (S3). The kit row "a trap is equal to a trap" is gone. By
+  Q-S0-42 (a), a trap line on either side of the differential is a failure.
 - OI-5 The facilitator URL and the payTo address are USER inputs. No default
   address in the repo.
 - OI-6 Committee key generation (DKG), with the TFHE keys of Q-S0-23 (a):
