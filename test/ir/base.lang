@@ -1,0 +1,15 @@
+-- The S5 base words in kit mode (Q-S5-1 (a)). Each entry has Nat
+-- parameters, wraps them by the family constructor and gives a Nat, so the
+-- differential row runs each entry on the grid of test/grid.awk. This file
+-- has no compare entry: the Wasm host does not lower an elim on Sum Unit
+-- Unit (Q-S5-8 (a)), so test/eval/base.lang holds them. An Option entry
+-- ending in None gives 1 for none, else 0; an entry ending in Val gives
+-- the value, or 0 for none.
+def amSumNone : (a b : Nat) -> Nat := fun (a b : Nat) => option 1 (fun (s : Amount) => 0) (amAdd (amountOf a) (amountOf b))
+def amSumVal : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (s : Amount) => amountNat s) (amAdd (amountOf a) (amountOf b))
+def amProdVal : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (s : Amount) => amountNat s) (amNarrow (amMul (amountOf a) (amountOf b)))
+def amNarrowNone : (h l : Nat) -> Nat := fun (h l : Nat) => option 1 (fun (s : Amount) => 0) (amNarrow (pair h l))
+def amNarrowVal : (h l : Nat) -> Nat := fun (h l : Nat) => option 0 (fun (s : Amount) => amountNat s) (amNarrow (pair h l))
+def wdSumNone : (a b : Nat) -> Nat := fun (a b : Nat) => option 1 (fun (w : Wide) => 0) (wdAdd (amMul (amountOf a) (amountOf a)) (amWide (amountOf b)))
+def shSumVal : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (s : Shares) => sharesNat s) (shAdd (sharesOf a) (sharesOf b))
+def htSumVal : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (s : Height) => heightNat s) (htAdd (heightOf a) (heightOf b))

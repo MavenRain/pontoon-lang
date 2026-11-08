@@ -1,0 +1,9 @@
+-- A kit file for eval rows only (test/eval/expect.txt). A compare word
+-- gives Sum Unit Unit, and the Wasm host does not lower an elim on it
+-- (Q-S5-8 (a)); S6 lowers it. Each entry gives 1 for inr unit (yes) and
+-- 0 for inl unit.
+def amCheck : (a b : Nat) -> Nat := fun (a b : Nat) => elim (fun (x : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) (amLe (amountOf a) (amountOf b))
+-- (2^64 - 1)^2 = 2^128 - 2^65 + 1 = pair (2^64 - 2) 1: the full Wide.
+def amMulFull : (a b : Nat) -> Nat := fun (a b : Nat) => elim (fun (x : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) (wdEq (amMul (amountOf a) (amountOf b)) (pair 18446744073709551614 1))
+def tkSame : (a b : Nat) -> Nat := fun (a b : Nat) => elim (fun (x : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) (tkEq (tokenOf a) (tokenOf b))
+def nfSame : (a b : Nat) -> Nat := fun (a b : Nat) => elim (fun (x : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) (nfEq (nullifierOf a) (nullifierOf b))

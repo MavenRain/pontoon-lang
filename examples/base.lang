@@ -1,0 +1,32 @@
+-- The base types of design sec 3 (S5). A guest program names each type
+-- and uses each word. It reads no family by an elim, a fold or a
+-- projection (Q-S5-2 (a)). A compare word gives Sum Unit Unit, with inr
+-- unit for yes (Q-S5-5 (a)). Wide is a kit type, so it shows only inside
+-- a term (Q-S5-6 (a)). A guest has no Nat literal: each def takes its
+-- values as parameters.
+def amCheck : (a b : Amount) -> Sum Unit Unit := fun (a b : Amount) => amLe a b
+def amSame : (a b : Amount) -> Sum Unit Unit := fun (a b : Amount) => amEq a b
+def amSum : (a b : Amount) -> Option Amount := fun (a b : Amount) => amAdd a b
+def amProd : (a b : Amount) -> Option Amount := fun (a b : Amount) => amNarrow (amMul a b)
+def amWideLe : (a b : Amount) -> Sum Unit Unit := fun (a b : Amount) => wdLe (amMul a a) (amWide b)
+def amWideEq : (a b : Amount) -> Sum Unit Unit := fun (a b : Amount) => wdEq (amMul a b) (amMul b a)
+def amWideSum : (a b : Amount) -> Option Amount := fun (a b : Amount) => bind (wdAdd (amMul a a) (amWide b)) amNarrow
+def shCheck : (a b : Shares) -> Sum Unit Unit := fun (a b : Shares) => shLe a b
+def shSame : (a b : Shares) -> Sum Unit Unit := fun (a b : Shares) => shEq a b
+def shSum : (a b : Shares) -> Option Shares := fun (a b : Shares) => shAdd a b
+def shWideLe : (a : Shares) -> (b : Amount) -> Sum Unit Unit := fun (a : Shares) (b : Amount) => wdLe (shWide a) (amWide b)
+def htCheck : (a b : Height) -> Sum Unit Unit := fun (a b : Height) => htLe a b
+def htSame : (a b : Height) -> Sum Unit Unit := fun (a b : Height) => htEq a b
+def htSum : (a b : Height) -> Option Height := fun (a b : Height) => htAdd a b
+def dmSame : (a b : Domain) -> Sum Unit Unit := fun (a b : Domain) => dmEq a b
+def tkSame : (a b : Token) -> Sum Unit Unit := fun (a b : Token) => tkEq a b
+def nfSame : (a b : Nullifier) -> Sum Unit Unit := fun (a b : Nullifier) => nfEq a b
+-- Key, Sig, Hash, Commitment and Root are opaque: a program only passes them on.
+def keyPass : (k : Key) -> Key := fun (k : Key) => k
+def sigPass : (s : Sig) -> Sig := fun (s : Sig) => s
+def hashPass : (h : Hash) -> Hash := fun (h : Hash) => h
+def commitmentPass : (c : Commitment) -> Commitment := fun (c : Commitment) => c
+def rootPass : (r : Root) -> Root := fun (r : Root) => r
+-- Sealed takes a base type (Q-S5-3 (a)).
+def sealAmount : (a : Amount) -> Sealed Amount := fun (a : Amount) => seal Amount a
+def sealRoot : (r : Root) -> Sealed Root := fun (r : Root) => seal Root r

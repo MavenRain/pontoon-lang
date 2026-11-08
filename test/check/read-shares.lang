@@ -1,0 +1,2 @@
+-- S5 (Q-S5-2 (a)): a guest program reads Shares by a fold.
+def f : (s : Shares) -> Shares := fun (s : Shares) => fold sharesOf s

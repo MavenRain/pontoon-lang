@@ -1,0 +1,2 @@
+-- S5 (Q-S5-3 (a)): seal of a Size, not a base type of design sec 3.
+def f : Sealed Size := seal Size sz0

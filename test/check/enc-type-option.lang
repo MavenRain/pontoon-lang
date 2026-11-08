@@ -1,0 +1,2 @@
+-- S5 (Q-S5-3 (a)): Sealed of Option Amount, not a base type of design sec 3.
+def f : (x : Sealed (Option Amount)) -> Sealed (Option Amount) := fun (x : Sealed (Option Amount)) => x

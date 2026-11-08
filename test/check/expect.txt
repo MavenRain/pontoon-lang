@@ -163,3 +163,10 @@ wide-partial.lang REFUSE_PARTIAL
 kit-type-wide.lang REFUSE_KIT
 unseal-wrong.lang REFUSE_LAW
 open-wrong.lang REFUSE_LAW
+read-amount.lang REFUSE_DIV
+read-height.lang REFUSE_DIV
+read-shares.lang REFUSE_DIV
+read-token.lang REFUSE_BASE
+read-key.lang REFUSE_BASE
+enc-type-option.lang REFUSE_CELL
+enc-seal-size.lang REFUSE_CELL

@@ -89,5 +89,14 @@ test/ir/wide addSq 18446744073709551615 18446744073709551615 => 2
 test/ir/wide addTop 18446744073709551615 18446744073709551615 => 2
 test/ir/wide addTop 1 1 => 1
 test/ir/wide swapLt 1 1 => 1
-enc sealedTwo => seal Size (szS (szS sz0))
-enc boundTwo => seal Size (szS (szS sz0))
+test/ir/base amSumNone 18446744073709551615 1 => 1
+test/ir/base amSumVal 2 3 => 5
+test/eval/base amMulFull 18446744073709551615 18446744073709551615 => 1
+test/ir/base amNarrowNone 1 0 => 1
+test/ir/base amNarrowVal 0 7 => 7
+test/eval/base tkSame 4 4 => 1
+test/eval/base tkSame 4 5 => 0
+test/eval/base amCheck 2 3 => 1
+test/eval/base amCheck 3 2 => 0
+enc sealedTwo => fun a => fun b => seal Amount b
+enc boundTwo => fun a => fun b => seal Amount b

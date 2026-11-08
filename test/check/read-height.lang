@@ -1,0 +1,2 @@
+-- S5 (Q-S5-2 (a)): a guest program reads Height by an elim.
+def f : (h : Height) -> Height := fun (h : Height) => elim (fun (x : Height) => Height) heightOf h

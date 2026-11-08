@@ -4027,6 +4027,244 @@ static int law_type(Machine *m, uint32_t level, uint32_t trunc, const Value *t) 
   return t != NULL && (t->kind == VAL_PATHP || is_family(t, trunc));
 }
 
+/* The base families of design sec 3 (S5, Q-S5-2 (a)). A guest read of a
+   BASE_NUM family gives REFUSE_DIV, a guest read of a BASE_EQ family gives
+   REFUSE_BASE. BASE_NONE is no read. */
+typedef enum { BASE_NONE, BASE_NUM, BASE_EQ } BaseKind;
+
+typedef struct {
+  const char *family;
+  BaseKind kind;
+} BaseFamily;
+
+static const BaseFamily BASE_FAMILIES[] = {
+  {"Domain", BASE_EQ},
+  {"Token", BASE_EQ},
+  {"Amount", BASE_NUM},
+  {"Shares", BASE_NUM},
+  {"Height", BASE_NUM},
+  {"Nullifier", BASE_EQ},
+  {"Key", BASE_EQ},
+  {"Sig", BASE_EQ},
+  {"Hash", BASE_EQ},
+  {"Commitment", BASE_EQ},
+  {"Root", BASE_EQ}
+};
+
+#define BASE_FAMILY_COUNT ((uint32_t)(sizeof BASE_FAMILIES / sizeof BASE_FAMILIES[0]))
+
+/* Q-S5-2 (a): 1 if T has an elim, a fold or a projection of the family
+   FAM (the law_uses walk). A global is not entered: the domain words read
+   a base value for the program. */
+static int base_uses(const Machine *m, uint32_t fam, const Core *t) {
+  uint32_t i;
+  if (t == NULL)
+    return 0;
+  switch (t->kind) {
+  case CORE_VAR:
+  case CORE_GLOBAL:
+  case CORE_NAT:
+  case CORE_UNIV:
+  case CORE_IZERO:
+  case CORE_IONE:
+    return 0;
+  case CORE_LAM:
+  case CORE_PI:
+  case CORE_SIGMA:
+  case CORE_APP:
+  case CORE_PLAM:
+  case CORE_INEG:
+  case CORE_IMEET:
+  case CORE_IJOIN:
+    return base_uses(m, fam, t->a) || base_uses(m, fam, t->b);
+  case CORE_PATHP:
+  case CORE_PAPP:
+    return base_uses(m, fam, t->a) || base_uses(m, fam, t->b) || base_uses(m, fam, t->args[0]) || base_uses(m, fam, t->args[1]);
+  case CORE_OP:
+    break;
+  }
+  /* OP_ELIM keeps the family + 1 in FIELD (0 for Sum and Unit). */
+  if ((t->op == OP_FOLD_FAMILY && t->inst == fam) || (t->op == OP_ELIM && t->field == fam + 1u) || (t->op == OP_PROJ && m->ctors[t->inst].family == fam))
+    return 1;
+  for (i = 0; i < t->argc; i++) {
+    if (base_uses(m, fam, t->args[i]))
+      return 1;
+  }
+  return 0;
+}
+
+/* Q-S5-2 (a): the kind of the first base family that the written type or
+   the body reads, else BASE_NONE. The quoted type is not walked: a program
+   may state a law at an open value. */
+static BaseKind base_read(const Machine *m, const Core *type, const Core *body) {
+  uint32_t i;
+  for (i = 0; i < BASE_FAMILY_COUNT; i++) {
+    uint32_t fam = find_family(m, BASE_FAMILIES[i].family);
+    if (fam != NO_FAMILY && (base_uses(m, fam, type) || base_uses(m, fam, body)))
+      return BASE_FAMILIES[i].kind;
+  }
+  return BASE_NONE;
+}
+
+/* The constructor index of NAME, or UINT32_MAX. */
+static uint32_t base_ctor(const Machine *m, const char *name) {
+  uint32_t i;
+  for (i = 0; i < m->ctor_count; i++) {
+    if (m->ctors[i].name != NULL && strcmp(m->ctors[i].name, name) == 0)
+      return i;
+  }
+  return UINT32_MAX;
+}
+
+/* 1 if the core T is the core name OP. */
+static int core_op_is(const Core *t, Op op) {
+  return t != NULL && t->kind == CORE_OP && t->op == op;
+}
+
+/* The head of the application spine T; *N gets the argument count. */
+static const Core *spine_head(const Core *t, uint32_t *n) {
+  uint32_t k = 0;
+  while (t->kind == CORE_APP) {
+    t = t->a;
+    k++;
+  }
+  *n = k;
+  return t;
+}
+
+/* Argument J (from 0) of the application spine T with N arguments. */
+static const Core *spine_arg(const Core *t, uint32_t n, uint32_t j) {
+  uint32_t k;
+  for (k = j + 1u; k < n; k++)
+    t = t->a;
+  return t->b;
+}
+
+/* 1 if the core T is the domain def NAME. */
+static int domain_global(const Machine *m, const Core *t, const char *name) {
+  return t != NULL && t->kind == CORE_GLOBAL && m->defs[t->index].origin != ORIGIN_PROGRAM && strcmp(m->defs[t->index].name, name) == 0;
+}
+
+/* Q-S5-3 (a): 1 if the type core X is a parameter that Sealed accepts: a
+   base family of design sec 3 or the kernel Wide. */
+static int cell_base(Machine *m, const Env *env, const Core *x) {
+  uint32_t i;
+  uint32_t fam;
+  if (core_op_is(x, OP_WIDE))
+    return 1;
+  if (core_op_is(x, OP_FAMILY)) {
+    if (x->argc != 0u)
+      return 0;
+    fam = x->inst;
+  } else {
+    /* Type aliases and applications use the same conversion as the checker. */
+    const Value *v = eval_core(m, env, x);
+    if (val_is(v, OP_WIDE))
+      return 1;
+    if (!val_is(v, OP_FAMILY) || v->argc != 0u)
+      return 0;
+    fam = v->inst;
+  }
+  for (i = 0; i < BASE_FAMILY_COUNT; i++) {
+    if (fam == find_family(m, BASE_FAMILIES[i].family))
+      return 1;
+  }
+  return 0;
+}
+
+/* The type arguments of the R1 head H: 1 for Enc, 2 for encBind and
+   encMap, else 0. */
+static uint32_t cell_type_args(const Machine *m, const Core *h) {
+  if (domain_global(m, h, "Enc"))
+    return 1u;
+  return domain_global(m, h, "encBind") || domain_global(m, h, "encMap") ? 2u : 0u;
+}
+
+typedef struct {
+  Machine *m;
+  const Env *env;
+  uint32_t level;
+  uint32_t sealed;
+  uint32_t seal;
+} CellScope;
+
+/* Q-S5-3 (a): 1 if T gives Sealed a parameter that is not a base type: the
+   family SEALED, the constructor SEAL, or a type argument of Enc, encBind
+   or encMap. A head with too few arguments cannot escape as a value. */
+static int cell_uses(const CellScope *scope, const Core *t) {
+  Machine *m = scope->m;
+  CellScope inner;
+  uint32_t i;
+  uint32_t n;
+  uint32_t k;
+  const Core *h;
+  if (t == NULL)
+    return 0;
+  switch (t->kind) {
+  case CORE_VAR:
+  case CORE_NAT:
+  case CORE_UNIV:
+  case CORE_IZERO:
+  case CORE_IONE:
+    return 0;
+  case CORE_GLOBAL:
+    return cell_type_args(m, t) != 0u;
+  case CORE_APP:
+    h = spine_head(t, &n);
+    k = cell_type_args(m, h);
+    if (n < k)
+      return 1;
+    for (i = 0; i < k; i++) {
+      if (!cell_base(m, scope->env, spine_arg(t, n, i)))
+        return 1;
+    }
+    if (k != 0u) {
+      for (i = 0; i < n; i++) {
+        if (cell_uses(scope, spine_arg(t, n, i)))
+          return 1;
+      }
+      return 0;
+    }
+    return cell_uses(scope, t->a) || cell_uses(scope, t->b);
+  case CORE_LAM:
+  case CORE_PI:
+  case CORE_SIGMA:
+  case CORE_PLAM:
+  case CORE_PATHP:
+    if (cell_uses(scope, t->a))
+      return 1;
+    inner = *scope;
+    inner.env = env_push(m, scope->env, t->kind == CORE_PLAM || t->kind == CORE_PATHP
+                        ? val_ivar(m, scope->level) : val_var(m, scope->level));
+    inner.level++;
+    if (inner.env == NULL || cell_uses(&inner, t->b))
+      return 1;
+    return t->kind == CORE_PATHP && (cell_uses(scope, t->args[0]) || cell_uses(scope, t->args[1]));
+  case CORE_INEG:
+  case CORE_IMEET:
+  case CORE_IJOIN:
+    return cell_uses(scope, t->a) || cell_uses(scope, t->b);
+  case CORE_PAPP:
+    return cell_uses(scope, t->a) || cell_uses(scope, t->b) || cell_uses(scope, t->args[0]) || cell_uses(scope, t->args[1]);
+  case CORE_OP:
+    break;
+  }
+  if (((t->op == OP_FAMILY && t->inst == scope->sealed) || (t->op == OP_CTOR && t->inst == scope->seal)) && t->argc >= 1u && !cell_base(m, scope->env, t->args[0]))
+    return 1;
+  for (i = 0; i < t->argc; i++) {
+    if (cell_uses(scope, t->args[i]))
+      return 1;
+  }
+  return 0;
+}
+
+/* Q-S5-3 (a): 1 if the written type or the body seals a type that is not a
+   base type. */
+static int cell_read(const Checker *c, const Core *type, const Core *body) {
+  CellScope scope = {c->m, c->env, c->level, find_family(c->m, "Sealed"), base_ctor(c->m, "seal")};
+  return scope.sealed != NO_FAMILY && (cell_uses(&scope, type) || cell_uses(&scope, body));
+}
+
 /* Register a checked body, including the closed label cores retained by
    cocell_shape. Both callers obtain BODY from the term checker. */
 static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core *syntax_type, const Core *body) {
@@ -4049,6 +4287,23 @@ static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core
   law = program ? law_uses(m, trunc, syntax_type) || law_uses(m, trunc, tc) || law_uses(m, trunc, body) : d->is_law;
   if (law && guest(c) && !law_type(m, c->level, trunc, tv))
     return FAIL(c, "REFUSE_LAW", "%s uses a law-only name (decrypt, observe, an elim, fold or projection of a sealed family) but its type is not a law (a Path or Trunc1 codomain)", d->name);
+  /* Q-S5-2 (a): a guest program reads a base type of design sec 3 only by
+     the domain words. The domain file and kit mode are exempt. A read of
+     Amount, Shares or Height gives REFUSE_DIV, a read of the other eight
+     REFUSE_BASE. Q-S5-3 (a): the parameter of Sealed is a base type, else
+     REFUSE_CELL. S9 maps the codes (Q-S4-1 (a)). */
+  if (program && guest(c)) {
+    switch (base_read(m, syntax_type, body)) {
+    case BASE_NONE:
+      break;
+    case BASE_NUM:
+      return FAIL(c, "REFUSE_DIV", "%s reads Amount, Shares or Height by an elim, a fold or a projection; a program uses only the domain words (amLe, amAdd, amMul, amNarrow and the like); Q-S5-2 (a)", d->name);
+    case BASE_EQ:
+      return FAIL(c, "REFUSE_BASE", "%s reads a base type (Domain, Token, Nullifier, Key, Sig, Hash, Commitment or Root) by an elim, a fold or a projection; a program uses only the domain words; Q-S5-2 (a)", d->name);
+    }
+    if (cell_read(c, syntax_type, body))
+      return FAIL(c, "REFUSE_CELL", "%s seals a type that is not a base type of design sec 3 (Sealed, seal, Enc, encBind or encMap); Q-S5-3 (a)", d->name);
+  }
   info->name = d->name;
   info->origin = d->origin;
   info->body = body;

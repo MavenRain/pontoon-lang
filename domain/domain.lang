@@ -298,3 +298,48 @@ law def openSeal : (A : Type 0) -> (a : A) -> Path A (open A (seal A a)) a :=
 law def openBind : (A : Type 0) -> (B : Type 0) -> (m : Sealed A) -> (f : A -> Sealed B) -> Path B (open B (encBind A B m f)) (open B (f (open A m))) :=
   fun (A : Type 0) (B : Type 0) (m : Sealed A) (f : A -> Sealed B) =>
     elim (fun (s : Sealed A) => Path B (open B (encBind A B s f)) (open B (f (open A s)))) (fun (a : A) => refl) m
+
+-- Base types (S5, design sec 3). Q-S5-1 (a): the width is in the type.
+-- Each family has one Nat field (a 64-bit word). A product of two Amount
+-- values is a Wide (it always fits), an add that can go past the word
+-- gives an Option, and amNarrow brings a Wide back. Q-S5-2 (a): a guest
+-- program reads these families only by the words here. An elim, a fold or
+-- a projection of Amount, Shares or Height gives REFUSE_DIV, of the other
+-- eight REFUSE_BASE. Key, Sig, Hash, Commitment and Root have no word
+-- (opaque). The field of Hash, Commitment and Root changes when the BN254
+-- field comes (S8b). Laws over open Nat terms are stuck, so S5 adds no
+-- law (P1 to P6 are S6).
+family Domain := domainOf (domainNat : Nat)
+family Token := tokenOf (tokenNat : Nat)
+family Amount := amountOf (amountNat : Nat)
+family Shares := sharesOf (sharesNat : Nat)
+family Height := heightOf (heightNat : Nat)
+family Nullifier := nullifierOf (nullifierNat : Nat)
+family Key := keyOf (keyNat : Nat)
+family Sig := sigOf (sigNat : Nat)
+family Hash := hashOf (hashNat : Nat)
+family Commitment := commitmentOf (commitmentNat : Nat)
+family Root := rootOf (rootNat : Nat)
+-- Q-S5-5 (a): a compare word gives the guest type Sum Unit Unit (inr unit
+-- is yes), not the kit Flag. Q-S5-6 (a): Wide stays a kit type, so a
+-- guest uses it only inside a term, as in amNarrow (amMul a b).
+def flagSum : Flag -> Sum Unit Unit := fun (b : Flag) => flagIf b (inr unit) (inl unit)
+def amLe : Amount -> Amount -> Sum Unit Unit := fun (a b : Amount) => flagSum (natLe (amountNat a) (amountNat b))
+def amEq : Amount -> Amount -> Sum Unit Unit := fun (a b : Amount) => flagSum (natEq (amountNat a) (amountNat b))
+def amAdd : Amount -> Amount -> Option Amount := fun (a b : Amount) => map (fun (s : Nat) => amountOf s) (natAdd (amountNat a) (amountNat b))
+def amWide : Amount -> Wide := fun (a : Amount) => wideOf (amountNat a)
+def amMul : Amount -> Amount -> Wide := fun (a b : Amount) => wideMul (amountNat a) (amountNat b)
+def amNarrow : Wide -> Option Amount := fun (w : Wide) => map (fun (s : Nat) => amountOf s) (wideNarrow w)
+def wdAdd : Wide -> Wide -> Option Wide := fun (v w : Wide) => wideAdd v w
+def wdLe : Wide -> Wide -> Sum Unit Unit := fun (v w : Wide) => flagSum (wideLe v w)
+def wdEq : Wide -> Wide -> Sum Unit Unit := fun (v w : Wide) => flagSum (wideEq v w)
+def shLe : Shares -> Shares -> Sum Unit Unit := fun (a b : Shares) => flagSum (natLe (sharesNat a) (sharesNat b))
+def shEq : Shares -> Shares -> Sum Unit Unit := fun (a b : Shares) => flagSum (natEq (sharesNat a) (sharesNat b))
+def shAdd : Shares -> Shares -> Option Shares := fun (a b : Shares) => map (fun (s : Nat) => sharesOf s) (natAdd (sharesNat a) (sharesNat b))
+def shWide : Shares -> Wide := fun (a : Shares) => wideOf (sharesNat a)
+def htLe : Height -> Height -> Sum Unit Unit := fun (a b : Height) => flagSum (natLe (heightNat a) (heightNat b))
+def htEq : Height -> Height -> Sum Unit Unit := fun (a b : Height) => flagSum (natEq (heightNat a) (heightNat b))
+def htAdd : Height -> Height -> Option Height := fun (a b : Height) => map (fun (s : Nat) => heightOf s) (natAdd (heightNat a) (heightNat b))
+def dmEq : Domain -> Domain -> Sum Unit Unit := fun (a b : Domain) => flagSum (natEq (domainNat a) (domainNat b))
+def tkEq : Token -> Token -> Sum Unit Unit := fun (a b : Token) => flagSum (natEq (tokenNat a) (tokenNat b))
+def nfEq : Nullifier -> Nullifier -> Sum Unit Unit := fun (a b : Nullifier) => flagSum (natEq (nullifierNat a) (nullifierNat b))

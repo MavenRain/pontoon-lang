@@ -80,6 +80,18 @@ static int guest(const char *text, const char *want) {
   return checked(text, ORIGIN_PROGRAM, CHECK_GUEST, want);
 }
 
+static int base_guest(const char *text, const char *want) {
+  return checked_in(
+    "family Amount := amountOf (amountNat : Nat)\n"
+    "sealed family Sealed (A : Type 0) := seal (sealOf : A)\n"
+    "def Enc : Type 0 -> Type 0 := fun A => Sealed A\n"
+    "def encBind : (A : Type 0) -> (B : Type 0) -> Sealed A -> (A -> Sealed B) -> Sealed B := "
+      "fun A B m f => elim (fun (s : Sealed A) => Sealed B) (fun a => f a) m\n"
+    "def encMap : (A : Type 0) -> (B : Type 0) -> (A -> B) -> Sealed A -> Sealed B := "
+      "fun A B f m => encBind A B m (fun a => seal B (f a))\n",
+    text, ORIGIN_PROGRAM, CHECK_GUEST, want);
+}
+
 static int normal_roundtrip_in(const char *domain_text, const char *type, const char *body) {
   char source[4096];
   char normal[2048];
@@ -155,6 +167,28 @@ static int internal_print_refused(const char *type, const char *body) {
 
 int main(void) {
   int ok = 1;
+  /* The sealing allowlist uses conversion, including under local binders. */
+  ok &= base_guest("def Base : Type 0 := Amount\n"
+                   "def keep : Sealed Base -> Sealed Base := fun s => s", NULL);
+  ok &= base_guest("def identity : Type 0 -> Type 0 := fun T => T\n"
+                   "def keep : Sealed (identity Amount) -> Sealed Amount := fun s => s", NULL);
+  ok &= base_guest("def Base : Type 0 := Amount\n"
+                   "def wrap : Base -> Enc Base := fun a => seal Base a", NULL);
+  ok &= base_guest("def Base : Type 0 := Amount\n"
+                   "def mapped : Sealed Base -> Sealed Base := encMap Base Base (fun a => a)\n"
+                   "def bound : Sealed Base -> Sealed Base := fun s => encBind Base Base s (fun a => seal Base a)", NULL);
+  ok &= base_guest("def constant : Unit -> Type 0 := fun u => Amount\n"
+                   "def keep : (u : Unit) -> Sealed (constant u) -> Sealed Amount := fun u s => s", NULL);
+  ok &= base_guest("def at : Path (Type 0) Amount Amount := fun i => Amount\n"
+                   "def keep : (a : Amount) -> PathP (fun (i : I) => Sealed (at @ ~i)) (seal Amount a) (seal Amount a) := fun a i => seal Amount a", NULL);
+  ok &= base_guest("def bad : (p : Path (Type 0) Amount Amount) -> (a : Amount) -> "
+                   "PathP (fun (i : I) => Sealed (p @ ~i)) (seal Amount a) (seal Amount a) -> Unit := "
+                   "fun p a q => unit", "REFUSE_CELL");
+  ok &= base_guest("def Other : Type 0 := Option Amount\n"
+                   "def keep : Sealed Other -> Sealed Other := fun s => s", "REFUSE_CELL");
+  ok &= base_guest("def keep : (T : Type 0) -> Sealed T -> Sealed T := fun T s => s", "REFUSE_CELL");
+  ok &= base_guest("def identity : Type 0 -> Type 0 := fun T => T\n"
+                   "def keep : Sealed (identity Unit) -> Sealed Unit := fun s => s", "REFUSE_CELL");
   ok &= checked_fixture("test/ir/lazy.lang");
   ok &= checked_fixture("test/ir/proof-trap.lang");
   /* Diagnostics can print binders while constructor slots are still unnamed. */

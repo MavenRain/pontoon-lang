@@ -1,0 +1,2 @@
+-- S5 (Q-S5-2 (a)): a guest program reads the opaque Key by an elim.
+def f : (k : Key) -> Key := fun (k : Key) => elim (fun (x : Key) => Key) keyOf k

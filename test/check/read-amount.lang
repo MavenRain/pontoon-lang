@@ -1,0 +1,2 @@
+-- S5 (Q-S5-2 (a)): a guest program reads Amount by a projection.
+def f : (a : Amount) -> Amount := fun (a : Amount) => amountOf (amountNat a)

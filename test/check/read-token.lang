@@ -1,0 +1,2 @@
+-- S5 (Q-S5-2 (a)): a guest program reads Token by an elim.
+def f : (t : Token) -> Token := fun (t : Token) => elim (fun (x : Token) => Token) tokenOf t

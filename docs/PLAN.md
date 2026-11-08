@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S4 DONE (2026-11-08): the R1 former `Enc` (carrier `Sealed`) and the law-only `open` are in the domain over the law-only rule of the kernel (section 3). Next: S5 (base types of design sec 3).
+Status: S5 DONE (2026-11-08): the base types of design sec 3 that S5 builds (`Domain`, `Token`, `Amount`, `Shares`, `Height`, `Nullifier` and the opaque `Key`, `Sig`, `Hash`, `Commitment`, `Root`), their total words, the read rule and the parameter list of `Sealed` are in the domain and the checker (section 4). Next: S6 (pool operations and laws P1 to P6).
 
 ## 1. Rulings and questions
 
@@ -98,6 +98,14 @@ Status: S4 DONE (2026-11-08): the R1 former `Enc` (carrier `Sealed`) and the law
 | 2026-11-08 | Q-S4-1 "(a) S9 maps codes (Recommended)": S4 keeps the kernel codes. S9 maps `REFUSE_CELL` to `REFUSE_FORMER`, and `REFUSE_LAW` on a sealed eliminator or on `open` to `REFUSE_UNSEAL` or `REFUSE_OPEN`. Edits: section 3, 12. | USER, S4 |
 | 2026-11-08 | Q-S4-2 "(a) Program law may (Recommended)": a program law can name `open`. `REFUSE_OPEN` is `open` in a def that is not a law, the batch settlement or the tally. Edits: section 3, 7. | USER, S4 |
 | 2026-11-08 | Q-S4-3 "(a) S5 limits to base (Recommended)": S5 limits the parameter of `Sealed` to the base types of design sec 3. Edits: section 12. | USER, S4 |
+| 2026-11-08 | Q-S5-1 "(a) Width in the type (Recommended)": `Amount`, `Shares` and `Height` are domain families with one `Nat` field. `amAdd : Amount -> Amount -> Option Amount`, `amMul : Amount -> Amount -> Wide`, `amNarrow : Wide -> Option Amount`, `wdAdd : Wide -> Wide -> Option Wide`, and Le and Eq words. The types are the static width rule. There is no interval analysis and no `REFUSE_BOUND`. Edits: section 4, 7. | USER, S5 |
+| 2026-11-08 | Q-S5-2 "(a) DIV + BASE now (Recommended)": in a guest program, a read (projection, elim or fold) of `Amount`, `Shares` or `Height` gives `REFUSE_DIV`, and a read of `Domain`, `Token`, `Nullifier`, `Key`, `Sig`, `Hash`, `Commitment` or `Root` gives `REFUSE_BASE`. `natSub`, `natDiv` and `natMod` keep `REFUSE_KIT`. Edits: section 4, 7. | USER, S5 |
+| 2026-11-08 | Q-S5-3 "(a) Any built base, CELL (Recommended)": in a guest program, `Sealed X`, `Enc X`, `seal X` and the type arguments of `encBind` and `encMap` need X in the design sec 3 types that exist (in S5: `Domain`, `Token`, `Amount`, `Wide`, `Shares`, `Height`, `Nullifier`, `Key`, `Sig`, `Hash`, `Commitment`, `Root`). Later slices add their records. Another X gives `REFUSE_CELL`, and S9 maps it (Q-S4-1 (a)). Edits: section 3, 4. | USER, S5 |
+| 2026-11-08 | Q-S5-4 "(a) Scalars + opaque (Recommended)": S5 builds `Domain`, `Token`, `Amount`, `Shares`, `Height`, `Nullifier` and the opaque `Key`, `Sig`, `Hash`, `Commitment` and `Root`. S6 builds `Pool`, `Swap`, `Liquidity`, `Quote`, `Verdict` and `Reason`. S7 builds `Attestation`, `Release`, `Move`, `Batch` and `Outcome`. S8 builds `Statement`, `Certificate`, `Params`, `Amendment`, `Ballot`, `Log` and `State`. Edits: section 4, 13 (OI-21). | USER, S5 |
+| 2026-11-08 | Q-S5-5 "(a) Sum Unit Unit (Recommended)": the 11 compare words (`amLe`, `amEq`, `wdLe`, `wdEq`, `shLe`, `shEq`, `htLe`, `htEq`, `dmEq`, `tkEq`, `nfEq`) give the guest type `Sum Unit Unit` through the domain def `flagSum : Flag -> Sum Unit Unit`. Yes is `inr unit`. Edits: section 4. | USER, S5 |
+| 2026-11-08 | Q-S5-6 "(a) Keep internal (Recommended)": `Wide` stays a kit type in S5 and stays in the `Sealed` parameter list. A guest uses `Wide` only inside a term, for example `amNarrow (amMul a b)`. Edits: section 4. | USER, S5 |
+| 2026-11-08 | Q-S5-7 "(a) Keep rule (Recommended)": the read rule stays. The core of `refl` holds the normal form of its ends, so a guest `refl` proof whose ends unfold a domain word gets `REFUSE_DIV`. `examples/enc.lang` maps and binds with `fun (n : Amount) => b`. Edits: section 3, 13 (OI-22). | USER, S5 |
+| 2026-11-08 | Q-S5-8 "(a) Split, defer (Recommended)": the Wasm host does not lower an elim on a run-time `Sum Unit Unit` (`REFUSE_LOWER`). S5 does not change the lowering. `test/ir/base.lang` keeps the `Option` entries, and the elim entries go to the eval-only kit file `test/eval/base.lang`. Edits: section 13 (OI-23). | USER, S5 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -338,6 +346,30 @@ S1 follow-ups (from the rulings that are not (a)):
   evaluate and certify, replay checks the certificates, and law C4 is
   ASSUMED. (b) Replay evaluates T3 again at each host. RULED (a).
 
+### 1.3 Questions for the USER (S5)
+
+Option (a) is the recommendation. The USER ruled each item on 2026-11-08
+(table 1.1).
+
+- Q-S5-1 The form of `Amount`, `Shares` and `Height`. (a) The width is in the
+  type: families with one `Nat` field, total words that give `Option`, and
+  `amMul` into `Wide`. There is no interval analysis. RULED (a).
+- Q-S5-2 The code of a read. (a) A read of `Amount`, `Shares` or `Height` in a
+  guest program gives `REFUSE_DIV`. A read of the other eight S5 types gives
+  `REFUSE_BASE`. RULED (a).
+- Q-S5-3 The parameter list of `Sealed`. (a) Each base type of design sec 3
+  that exists. Another type gives `REFUSE_CELL`. RULED (a).
+- Q-S5-4 The scope of S5. (a) The scalar types and the opaque types. The
+  records wait for S6, S7 and S8. RULED (a).
+- Q-S5-5 The guest type of a compare word. (a) `Sum Unit Unit` through the
+  domain def `flagSum`. RULED (a).
+- Q-S5-6 Is `Wide` a guest type? (a) No: it stays a kit type, and a guest uses
+  it only inside a term. RULED (a).
+- Q-S5-7 A guest `refl` proof whose ends unfold a domain word gets
+  `REFUSE_DIV`. (a) Keep the read rule and record OI-22. RULED (a).
+- Q-S5-8 An elim on a run-time `Sum Unit Unit` does not lower. (a) Split the
+  kit files, keep the lowering for S6 and record OI-23. RULED (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error. The
@@ -390,6 +422,16 @@ recursor `replay` and law T1 are in S8. The rows: `examples/enc.lang`,
 `test/check/unseal-wrong.lang`, `test/check/open-wrong.lang` and two eval
 rows.
 
+S5 (2026-11-08) limits the parameter of `Sealed` (Q-S5-3 (a)). In a guest
+program, `Sealed X`, `Enc X`, `seal X` and the type arguments of `encBind` and
+`encMap` need X in the base types of design sec 3 that exist. In S5 these are
+`Domain`, `Token`, `Amount`, `Wide`, `Shares`, `Height`, `Nullifier`, `Key`,
+`Sig`, `Hash`, `Commitment` and `Root`. Later slices add their records.
+Another X gives `REFUSE_CELL`, and S9 maps it (Q-S4-1 (a)). The
+`examples/enc.lang` rows now seal an `Amount`, and they map and bind with `fun
+(n : Amount) => b` (Q-S5-7 (a)). The rows: `test/check/enc-type-option.lang`
+and `test/check/enc-seal-size.lang`.
+
 ## 4. The base signature (R2)
 
 R2 admits precisely what the pool, the bridge and the governance need: the
@@ -411,6 +453,31 @@ evaluation in member mode (Q-S1-10 (a)), the MPC output check, the WRK rounds
 of one member (Q-S1-2 (a)) and ChaCha20 over the run seed (Q-S1-4 (a)).
 quorum-lang `src/crypto` is the reference and a C oracle in the gate
 (Q-S1-5 (a)). `pontoond` has no crypto code.
+
+S5 (2026-11-08) builds the scalar base types in `domain/domain.lang` (Q-S5-4
+(a)). `Domain`, `Token`, `Amount`, `Shares`, `Height`, `Nullifier`, `Key`,
+`Sig`, `Hash`, `Commitment` and `Root` are families with one `Nat` field
+(constructor `xOf`, field `xNat`). The width is in the type (Q-S5-1 (a)): each
+word is total and gives `Option` past the width. The words are `amLe`, `amEq`,
+`amAdd : Amount -> Amount -> Option Amount`, `amWide`, `amMul : Amount ->
+Amount -> Wide`, `amNarrow : Wide -> Option Amount`, `wdAdd`, `wdLe`, `wdEq`,
+`shLe`, `shEq`, `shAdd`, `shWide`, `htLe`, `htEq`, `htAdd`, `dmEq`, `tkEq` and
+`nfEq`. `Key`, `Sig`, `Hash`, `Commitment` and `Root` are opaque: they have no
+word. The 11 compare words give `Sum Unit Unit` through the domain def
+`flagSum : Flag -> Sum Unit Unit`, and yes is `inr unit` (Q-S5-5 (a)). `Wide`
+stays a kit type: a guest uses it only inside a term, for example `amNarrow
+(amMul a b)` (Q-S5-6 (a)). S5 adds no law: the laws P1 to P6 are in S6.
+
+The read rule (Q-S5-2 (a)): in a guest program def, a projection, an elim or a
+fold of an S5 family gives `REFUSE_DIV` for `Amount`, `Shares` and `Height`,
+and `REFUSE_BASE` for the other eight. The rule applies when the file is a
+program and the checker is in guest mode. `domain/domain.lang` and kit mode
+are exempt, so the domain words read the field. `natSub`, `natDiv` and
+`natMod` keep `REFUSE_KIT`. Section 3 has the parameter list of `Sealed`
+(Q-S5-3 (a)). The rows: `examples/base.lang` (it names each S5 type and word
+and seals an `Amount`), the `test/check` rows `read-amount`, `read-height`,
+`read-shares`, `read-token` and `read-key`, the kit file `test/ir/base.lang`
+(the differential) and the eval rows of the kit file `test/eval/base.lang`.
 
 ## 5. Time
 
@@ -461,6 +528,11 @@ Fifteen codes: the fourteen of Q-S0-41 (a) and `REFUSE_WORD` (Q-S0-25 (b)).
 | `REFUSE_ROLLBACK` | A log entry that undoes a certified entry. |
 | `REFUSE_CODE` | An amendment that carries code. |
 | `REFUSE_WORD` | A user program that names `Word` or a `Word` operation (Q-S0-25 (b)). |
+
+From S5, `REFUSE_DIV` (in S5, a read of `Amount`, `Shares` or `Height`) and
+`REFUSE_BASE` (a read of the other eight S5 types) are checker codes (Q-S5-2
+(a)). `REFUSE_CELL` stays a kernel code, and S9 maps it (Q-S4-1 (a)). The
+other codes wait for S9.
 
 ## 8. Route
 
@@ -595,8 +667,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S2 | Port the kernel and total Wasm writer; leave the separate trap check for S3 (Q-S0-26 (a), section 8.1) | DONE |
 | S3 | Total arithmetic with `Wide`, the trap row (Q-S0-7, Q-S0-42) | DONE |
 | S4 | R1 formers, `Enc` and `open` (Q-S0-2) | DONE |
-| S5 | Base types of design sec 3; the parameter of `Sealed` (Q-S4-3 (a)) | NEXT |
-| S6 | Pool operations and laws P1 to P6 | |
+| S5 | Base types of design sec 3; the parameter of `Sealed` (Q-S4-3 (a)) | DONE |
+| S6 | Pool operations and laws P1 to P6 | NEXT |
 | S7 | The bridge move and laws B1 to B5 | |
 | S8 | Governance: `Params`, `amend`, `replay`, laws T1, G1 to G3, G5 | |
 | S8b | The crypto prelude part 1 (Q-S0-25 (b)): `Word` and `REFUSE_WORD`, the BN254 field and curve, Poseidon (Q-S0-21 (a)), the signature check, the C oracle rows (Q-S1-5 (a)) | |
@@ -675,3 +747,13 @@ No new node, Python or shell harness. The kit's node differential stays.
 - OI-21 Kernel test names. The orbit-lang test signature has `Outcome` and
   `amend`, and the design has both names (design sec 3, S8). S5 and S8 settle
   them when they add those names (Q-S2-4 (a)).
+  Q-S5-4 (a): S7, not S5, adds `Outcome` and settles that name.
+- OI-22 A guest `refl` proof over a domain word (Q-S5-7 (a)). The core of
+  `refl` holds the normal form of its ends. A guest `refl` proof whose ends
+  unfold a domain word (for example `amLe a b`) reads an S5 field, so it gets
+  `REFUSE_DIV`. The S6 laws P1 to P6 decide it.
+- OI-23 A branch on `Sum Unit Unit` in Wasm (Q-S5-8 (a)). The Wasm host does
+  not lower an elim on a run-time `Sum Unit Unit` (`REFUSE_LOWER`); a closed
+  elim folds. The compare entries are in the eval-only kit file
+  `test/eval/base.lang`. S6 lowers a branch on `Sum Unit Unit` before a pool
+  program needs Wasm.
