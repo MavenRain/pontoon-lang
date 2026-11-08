@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S3 DONE (2026-11-07): total arithmetic with `Wide` and the trap row are in the repo (section 8.1). Next: S4 (R1 formers, `Enc` and `open`).
+Status: S4 DONE (2026-11-08): the R1 former `Enc` (carrier `Sealed`) and the law-only `open` are in the domain over the law-only rule of the kernel (section 3). Next: S5 (base types of design sec 3).
 
 ## 1. Rulings and questions
 
@@ -94,6 +94,10 @@ Status: S3 DONE (2026-11-07): total arithmetic with `Wide` and the trap row are 
 | 2026-11-07 | Q-S2-4 "(a) Keep until S5 and S8 (Recommended)": the orbit-lang test signature and the QIIT family stay as kernel test data. OI-21 records `Outcome` and `amend`. | USER, S2 |
 | 2026-11-07 | Q-S3-1 "(a) Kernel Wide in S3 (Recommended)": S3 builds the kernel type `Wide` (two 64-bit limbs) and its total kit words: `wideMul : Nat -> Nat -> Wide`, `wideOf : Nat -> Wide`, `wideAdd : Wide -> Wide -> Option Wide` (none past 2^128 - 1), `wideLe` and `wideEq : Wide -> Wide -> Flag`, and `wideNarrow : Wide -> Option Nat` (none when the high limb is not 0). The IR gets the op MUL_HI, and `Wide` lowers as a 2-word heap block. S5 maps `Amount` and `Height` onto these words and adds the static width rule. Edits: section 2, 8.1, 12. | USER, S3 |
 | 2026-11-07 | Q-S3-2 "(a) Nat words stay kit-only (Recommended)": `natSub`, `natDiv` and `natMod` stay internal kernel words for the prelude and the tests. A program never names them. `Wide` has no subtraction and no division. From S5, `REFUSE_DIV` refuses division or subtraction on `Amount`, `Wide` or `Height`. Edits: section 2. | USER, S3 |
+| 2026-11-08 | Q-S4-0 "(a) Build on 8b9111e (Recommended)": S4 builds on the S3 commit 8b9111e. That commit adds a check of printed `Wide` pairs and its rows to the S3 tree. The S4 reference gate has evals 91 and differential 1898. | USER, S4 |
+| 2026-11-08 | Q-S4-1 "(a) S9 maps codes (Recommended)": S4 keeps the kernel codes. S9 maps `REFUSE_CELL` to `REFUSE_FORMER`, and `REFUSE_LAW` on a sealed eliminator or on `open` to `REFUSE_UNSEAL` or `REFUSE_OPEN`. Edits: section 3, 12. | USER, S4 |
+| 2026-11-08 | Q-S4-2 "(a) Program law may (Recommended)": a program law can name `open`. `REFUSE_OPEN` is `open` in a def that is not a law, the batch settlement or the tally. Edits: section 3, 7. | USER, S4 |
+| 2026-11-08 | Q-S4-3 "(a) S5 limits to base (Recommended)": S5 limits the parameter of `Sealed` to the base types of design sec 3. Edits: section 12. | USER, S4 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -375,6 +379,17 @@ S4 ports the barter-lang table where the words are the same (Q-S0-2).
 - `Log` is a former: the list form of the bridge-lang `Trace` (Q-S0-28 (a)).
 - A former outside the R1 table gives `REFUSE_FORMER`.
 
+S4 (2026-11-08) builds `Enc` and `open` in `domain/domain.lang` over the
+law-only rule of the kernel: `sealed family Sealed (A : Type 0) := seal
+(sealOf : A)`, `Enc A` is `Sealed A`, `encBind` and `encMap` are the bind
+and the map, `open` is a `law def`, and the laws `openSeal` and `openBind`
+are paths (law C1 in the kernel). A program def that eliminates `Sealed`
+or names `open` and is not a law gives `REFUSE_LAW` (Q-S4-1 (a)). A
+program law can name `open` (Q-S4-2 (a)). `Log` is not in S4: its
+recursor `replay` and law T1 are in S8. The rows: `examples/enc.lang`,
+`test/check/unseal-wrong.lang`, `test/check/open-wrong.lang` and two eval
+rows.
+
 ## 4. The base signature (R2)
 
 R2 admits precisely what the pool, the bridge and the governance need: the
@@ -436,7 +451,7 @@ Fifteen codes: the fourteen of Q-S0-41 (a) and `REFUSE_WORD` (Q-S0-25 (b)).
 | `REFUSE_BASE` | A base type outside design sec 3. |
 | `REFUSE_DIV` | Division or subtraction on `Amount`, `Wide` or `Height`. |
 | `REFUSE_BOUND` | An arithmetic bound obligation that is not discharged. |
-| `REFUSE_OPEN` | `open` outside the batch settlement or the tally. |
+| `REFUSE_OPEN` | `open` in a def that is not a law, the batch settlement or the tally (Q-S4-2 (a)). |
 | `REFUSE_UNSEAL` | A sealed eliminator in a user program. |
 | `REFUSE_CLOCK` | A wall clock. |
 | `REFUSE_RETRO` | An amendment that applies at or before its own height. |
@@ -579,15 +594,15 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S1 | The USER rules section 1.2 | DONE |
 | S2 | Port the kernel and total Wasm writer; leave the separate trap check for S3 (Q-S0-26 (a), section 8.1) | DONE |
 | S3 | Total arithmetic with `Wide`, the trap row (Q-S0-7, Q-S0-42) | DONE |
-| S4 | R1 formers, `Enc` and `open` (Q-S0-2) | NEXT |
-| S5 | Base types of design sec 3 | |
+| S4 | R1 formers, `Enc` and `open` (Q-S0-2) | DONE |
+| S5 | Base types of design sec 3; the parameter of `Sealed` (Q-S4-3 (a)) | NEXT |
 | S6 | Pool operations and laws P1 to P6 | |
 | S7 | The bridge move and laws B1 to B5 | |
 | S8 | Governance: `Params`, `amend`, `replay`, laws T1, G1 to G3, G5 | |
 | S8b | The crypto prelude part 1 (Q-S0-25 (b)): `Word` and `REFUSE_WORD`, the BN254 field and curve, Poseidon (Q-S0-21 (a)), the signature check, the C oracle rows (Q-S1-5 (a)) | |
 | S8c | The crypto prelude part 2 (Q-S1-1 (a)): the BN254 pairing and the Noir verifier (the T2 relations, the TFHE share proof) | |
 | S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
-| S9 | Refusal codes, `check --json`, `langc fmt` | |
+| S9 | Refusal codes (the kernel code map, Q-S4-1 (a)), `check --json`, `langc fmt` | |
 | S10 | T1 lowering to one Wasm module | |
 | S11 | `pontoond`: interpreter, log replay (Q-S0-27 (a)). No crypto code (Q-S0-25 (b)) | |
 | S12 | T5 JSON report | |

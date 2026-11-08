@@ -89,3 +89,5 @@ test/ir/wide addSq 18446744073709551615 18446744073709551615 => 2
 test/ir/wide addTop 18446744073709551615 18446744073709551615 => 2
 test/ir/wide addTop 1 1 => 1
 test/ir/wide swapLt 1 1 => 1
+enc sealedTwo => seal Size (szS (szS sz0))
+enc boundTwo => seal Size (szS (szS sz0))

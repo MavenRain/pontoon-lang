@@ -7,7 +7,7 @@ amounts, batches that open only the net flow, t-of-n certified releases and
 t-of-n amendments. The checker refuses any program that can have a runtime
 error. It comes from lang-template with the tcc-wasm host.
 
-Status: S3 DONE (the kernel, the total Wasm writer, `Wide` and the trap row).
+Status: S4 DONE (the kernel, the total Wasm writer, `Wide`, the trap row, and the R1 formers `Enc` and `open`).
 The plan is `docs/PLAN.md`.
 
 ## When to reach for pontoon-lang (DRAFT)
