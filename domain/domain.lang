@@ -366,8 +366,9 @@ def prMake : Amount -> Amount -> Option PoolRule :=
       (fun (u : Unit) (h : Path (Sum Unit Unit) (amLe g bps) (inl u)) => none)
       (fun (u : Unit) => elim (fun (v : Unit) => Path (Sum Unit Unit) (amLe g bps) (inr v) -> Option PoolRule) (fun (h : Path (Sum Unit Unit) (amLe g bps) (inr unit)) => some (poolRuleOf g cap h)) u)
       (amLe g bps)) refl
--- The design reasons. S6 uses overCap and badWitness.
-family Reason := overCap | badWitness | belowFloor | reused | smallBatch | stale
+-- The design reasons. S6 uses overCap and badWitness. S7 adds badState
+-- and notDue at the end (Q-S7-3 (a)).
+family Reason := overCap | badWitness | belowFloor | reused | smallBatch | stale | badState | notDue
 -- A verdict (barter 682ea87): accept a value or reject with a reason.
 family Verdict (A : Type 0) := accept (vdVal : A) | reject (vdWhy : Reason)
 def sYes : Sum Unit Unit := inr unit
@@ -541,3 +542,182 @@ law def lawP5 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path
 law def lawP6 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Sum Unit Unit) (swT5 r p s) (inr unit) :=
   fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
     swOk5 r p s q h
+
+-- Bridge (S7, design sec 4.4). The move: Attested --quote--> Quoted
+-- --release--> Released, and Attested --refund at the deadline-->
+-- Refunded. Q-S7-1 (a): BridgeRule, NfSet and Legs stand in for Params,
+-- State and the Log until S8. There is no Certificate argument: G4 is
+-- ASSUMED until S8b. Q-S7-2 (a): the attestation holds the user intent
+-- (the source token, the destination domain and token, the floor).
+-- Q-S7-3 (a): the move result is MoveEnd; the kernel slot Outcome stays.
+-- Q-S7-4 (a): no denominations, and a Quoted move stays a debt.
+family BridgeRule := bridgeRuleOf (brDepth : Height) (brDelay : Height)
+family NfSet := nfNone | nfWith (nsHead : Nullifier) (nsTail : NfSet)
+-- nfIn n s is yes when n is in s.
+def nfIn : Nullifier -> NfSet -> Sum Unit Unit :=
+  fun (n : Nullifier) (s : NfSet) => elim (fun (t : NfSet) => Sum Unit Unit) sNo (fun (h : Nullifier) (t : NfSet) (ih : Sum Unit Unit) => sOr (nfEq h n) ih) s
+family Attestation := attestationOf (atDomain : Domain) (atToken : Token) (atHeight : Height) (atAmount : Amount) (atTo : Commitment) (atNull : Nullifier) (atDstDomain : Domain) (atDstToken : Token) (atFloor : Amount)
+family Release := releaseOf (rlDomain : Domain) (rlToken : Token) (rlAmount : Amount) (rlTo : Commitment)
+family Quote := quoteOf (qtSrc : Swap) (qtDst : Swap)
+family MoveState := mvAttested | mvQuoted (mvOut : Amount)
+family Move := moveOf (mvAtt : Attestation) (mvState : MoveState) (mvDue : Height)
+family MoveEnd := released (meRel : Release) | refunded (meRef : Release)
+family Legs := legsOf (lgSrc : Pool) (lgDst : Pool) (lgMove : Move)
+-- attest b s a tip cur. 1. atHeight + brDepth <= tip (the finality
+-- depth), else stale. 2. The nullifier is not in s, else reused (B4). The
+-- move is due at cur + brDelay. A sum that does not fit gives due = cur:
+-- then the move can only refund.
+def atT1 : BridgeRule -> Attestation -> Height -> Sum Unit Unit :=
+  fun (b : BridgeRule) (a : Attestation) (tip : Height) => option sNo (fun (h : Height) => htLe h tip) (htAdd (atHeight a) (brDepth b))
+def atT2 : NfSet -> Attestation -> Sum Unit Unit :=
+  fun (s : NfSet) (a : Attestation) => sNot (nfIn (atNull a) s)
+def atDue : BridgeRule -> Height -> Height :=
+  fun (b : BridgeRule) (cur : Height) => option cur (fun (h : Height) => h) (htAdd cur (brDelay b))
+def atTail2 : BridgeRule -> NfSet -> Attestation -> Height -> Verdict Move :=
+  fun (b : BridgeRule) (s : NfSet) (a : Attestation) (cur : Height) => vdCheck Move (atT2 s a) reused (accept Move (moveOf a mvAttested (atDue b cur)))
+def attest : BridgeRule -> NfSet -> Attestation -> Height -> Height -> Verdict Move :=
+  fun (b : BridgeRule) (s : NfSet) (a : Attestation) (tip : Height) (cur : Height) => vdCheck Move (atT1 b a tip) stale (atTail2 b s a cur)
+-- The tests of quote, in the order of the chain.
+-- 1. The move is Attested, else badState.
+def qtT1 : Move -> Sum Unit Unit :=
+  fun (m : Move) => elim (fun (t : MoveState) => Sum Unit Unit) sYes (fun (o : Amount) => sNo) (mvState m)
+-- 2. cur < due, else stale.
+def qtT2 : Move -> Height -> Sum Unit Unit :=
+  fun (m : Move) (cur : Height) => sNot (htLe (mvDue m) cur)
+-- 3. The pools are at the source and the destination of the attestation.
+def qtT3 : Pool -> Pool -> Move -> Sum Unit Unit :=
+  fun (ps : Pool) (pd : Pool) (m : Move) => sAnd (sAnd (dmEq (plDomain ps) (atDomain (mvAtt m))) (tkEq (plToken ps) (atToken (mvAtt m)))) (sAnd (dmEq (plDomain pd) (atDstDomain (mvAtt m))) (tkEq (plToken pd) (atDstToken (mvAtt m))))
+-- 4. The source leg is assetIn and the destination leg is creditIn.
+def sdIn : Side -> Sum Unit Unit := fun (d : Side) => elim (fun (t : Side) => Sum Unit Unit) sYes sNo d
+def qtT4 : Quote -> Sum Unit Unit :=
+  fun (q : Quote) => sAnd (sdIn (swSide (qtSrc q))) (sNot (sdIn (swSide (qtDst q))))
+-- 5. The source input is the attested amount.
+def qtT5 : Move -> Quote -> Sum Unit Unit :=
+  fun (m : Move) (q : Quote) => amEq (swIn (qtSrc q)) (atAmount (mvAtt m))
+-- 6. The credit link (B2): the destination input is the source output.
+def qtT6 : Quote -> Sum Unit Unit :=
+  fun (q : Quote) => amEq (swIn (qtDst q)) (swOut (qtSrc q))
+-- 7 and 8 are the two swap legs. 9. floor <= the destination output,
+-- else belowFloor.
+def qtT9 : Move -> Quote -> Sum Unit Unit :=
+  fun (m : Move) (q : Quote) => amLe (atFloor (mvAtt m)) (swOut (qtDst q))
+-- The quoted move: the state holds the destination output (a debt until
+-- release, Q-S7-4 (a)).
+def qtMove : Move -> Quote -> Move :=
+  fun (m : Move) (q : Quote) => moveOf (mvAtt m) (mvQuoted (swOut (qtDst q))) (mvDue m)
+-- vdBind: an accept goes on, a reject keeps its reason.
+def vdBind : (A : Type 0) -> (B : Type 0) -> Verdict A -> (A -> Verdict B) -> Verdict B :=
+  fun (A : Type 0) (B : Type 0) (v : Verdict A) (f : A -> Verdict B) => elim (fun (t : Verdict A) => Verdict B) (fun (a : A) => f a) (fun (w : Reason) => reject B w) v
+-- quote as a chain of named tails, the first test outermost.
+def qtLast : Move -> Quote -> Pool -> Pool -> Verdict Legs :=
+  fun (m : Move) (q : Quote) (p1 : Pool) (p2 : Pool) => vdCheck Legs (qtT9 m q) belowFloor (accept Legs (legsOf p1 p2 (qtMove m q)))
+def qtDstK : PoolRule -> Pool -> Move -> Quote -> Pool -> Verdict Legs :=
+  fun (rd : PoolRule) (pd : Pool) (m : Move) (q : Quote) (p1 : Pool) => vdBind Pool Legs (swap rd pd (qtDst q)) (qtLast m q p1)
+def qtTail7 : PoolRule -> PoolRule -> Pool -> Pool -> Move -> Quote -> Height -> Verdict Legs :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) => vdBind Pool Legs (swap rs ps (qtSrc q)) (qtDstK rd pd m q)
+def qtTail6 : PoolRule -> PoolRule -> Pool -> Pool -> Move -> Quote -> Height -> Verdict Legs :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) => vdCheck Legs (qtT6 q) badWitness (qtTail7 rs rd ps pd m q cur)
+def qtTail5 : PoolRule -> PoolRule -> Pool -> Pool -> Move -> Quote -> Height -> Verdict Legs :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) => vdCheck Legs (qtT5 m q) badWitness (qtTail6 rs rd ps pd m q cur)
+def qtTail4 : PoolRule -> PoolRule -> Pool -> Pool -> Move -> Quote -> Height -> Verdict Legs :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) => vdCheck Legs (qtT4 q) badWitness (qtTail5 rs rd ps pd m q cur)
+def qtTail3 : PoolRule -> PoolRule -> Pool -> Pool -> Move -> Quote -> Height -> Verdict Legs :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) => vdCheck Legs (qtT3 ps pd m) badWitness (qtTail4 rs rd ps pd m q cur)
+def qtTail2 : PoolRule -> PoolRule -> Pool -> Pool -> Move -> Quote -> Height -> Verdict Legs :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) => vdCheck Legs (qtT2 m cur) stale (qtTail3 rs rd ps pd m q cur)
+def quote : PoolRule -> PoolRule -> Pool -> Pool -> Move -> Quote -> Height -> Verdict Legs :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) => vdCheck Legs (qtT1 m) badState (qtTail2 rs rd ps pd m q cur)
+-- The releases: a release pays the quoted output on the destination, a
+-- refund pays the amount on the source (Q-S7-2 (a)), both to atTo.
+def rlRel : Attestation -> Amount -> Release :=
+  fun (a : Attestation) (o : Amount) => releaseOf (atDstDomain a) (atDstToken a) o (atTo a)
+def rfRel : Attestation -> Release :=
+  fun (a : Attestation) => releaseOf (atDomain a) (atToken a) (atAmount a) (atTo a)
+-- release m cur: Quoted o gives released, Attested gives badState. Any
+-- height (Q-S7-4 (a)).
+def release : Move -> Height -> Verdict MoveEnd :=
+  fun (m : Move) (cur : Height) => elim (fun (t : MoveState) => Verdict MoveEnd) (reject MoveEnd badState) (fun (o : Amount) => accept MoveEnd (released (rlRel (mvAtt m) o))) (mvState m)
+-- refund m cur: Attested at due <= cur gives refunded, Attested at
+-- cur < due gives notDue, Quoted gives badState.
+def refund : Move -> Height -> Verdict MoveEnd :=
+  fun (m : Move) (cur : Height) => elim (fun (t : MoveState) => Verdict MoveEnd) (vdCheck MoveEnd (htLe (mvDue m) cur) notDue (accept MoveEnd (refunded (rfRel (mvAtt m))))) (fun (o : Amount) => reject MoveEnd badState) (mvState m)
+
+-- Laws of the bridge (S7, design sec 6, the Q-S6-1 (a) form). vdBindInv:
+-- a vdBind at accept l came from an accept a with f a at accept l.
+law def vdBindInv : (A : Type 0) -> (B : Type 0) -> (P : Verdict A -> Type 0) -> (f : A -> Verdict B) -> (l : B) -> ((a : A) -> Path (Verdict B) (f a) (accept B l) -> P (accept A a)) -> (v : Verdict A) -> Path (Verdict B) (vdBind A B v f) (accept B l) -> P v :=
+  fun (A : Type 0) (B : Type 0) (P : Verdict A -> Type 0) (f : A -> Verdict B) (l : B) (k : (a : A) -> Path (Verdict B) (f a) (accept B l) -> P (accept A a)) (v : Verdict A) =>
+    elim (fun (t : Verdict A) => Path (Verdict B) (vdBind A B t f) (accept B l) -> P t)
+      (fun (a : A) (h : Path (Verdict B) (f a) (accept B l)) => k a h)
+      (fun (w : Reason) (h : Path (Verdict B) (reject B w) (accept B l)) => emptyElim (P (reject A w)) (vdNoConf B w l h))
+      v
+-- qtAt2 to qtAt7 peel the tails of an accepted quote with vdInvV.
+law def qtAt2 : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Verdict Legs) (qtTail2 rs rd ps pd m q cur) (accept Legs l) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) => vdInvV Legs (qtT1 m) badState (qtTail2 rs rd ps pd m q cur) l h
+law def qtAt3 : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Verdict Legs) (qtTail3 rs rd ps pd m q cur) (accept Legs l) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) => vdInvV Legs (qtT2 m cur) stale (qtTail3 rs rd ps pd m q cur) l (qtAt2 rs rd ps pd m q cur l h)
+law def qtAt4 : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Verdict Legs) (qtTail4 rs rd ps pd m q cur) (accept Legs l) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) => vdInvV Legs (qtT3 ps pd m) badWitness (qtTail4 rs rd ps pd m q cur) l (qtAt3 rs rd ps pd m q cur l h)
+law def qtAt5 : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Verdict Legs) (qtTail5 rs rd ps pd m q cur) (accept Legs l) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) => vdInvV Legs (qtT4 q) badWitness (qtTail5 rs rd ps pd m q cur) l (qtAt4 rs rd ps pd m q cur l h)
+law def qtAt6 : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Verdict Legs) (qtTail6 rs rd ps pd m q cur) (accept Legs l) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) => vdInvV Legs (qtT5 m q) badWitness (qtTail6 rs rd ps pd m q cur) l (qtAt5 rs rd ps pd m q cur l h)
+law def qtAt7 : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Verdict Legs) (qtTail7 rs rd ps pd m q cur) (accept Legs l) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) => vdInvV Legs (qtT6 q) badWitness (qtTail7 rs rd ps pd m q cur) l (qtAt6 rs rd ps pd m q cur l h)
+-- qtLastOk: the last tail at accept l gives l = legsOf p1 p2 (qtMove m q).
+law def qtLastOk : (m : Move) -> (q : Quote) -> (a : Pool) -> (b : Pool) -> (l : Legs) -> Path (Verdict Legs) (qtLast m q a b) (accept Legs l) -> Path Legs (legsOf a b (qtMove m q)) l :=
+  fun (m : Move) (q : Quote) (a : Pool) (b : Pool) (l : Legs) (h : Path (Verdict Legs) (qtLast m q a b) (accept Legs l)) =>
+    vdAcc Legs (legsOf a b (qtMove m q)) l (vdInvV Legs (qtT9 m q) belowFloor (accept Legs (legsOf a b (qtMove m q))) l h)
+-- B1: an accepted quote gives both swap legs at accept, with the two new
+-- pools of the result. A reject holds no pool ("or none" by the type).
+law def lawB1s : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Verdict Pool) (swap rs ps (qtSrc q)) (accept Pool (lgSrc l)) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) =>
+    vdBindInv Pool Legs (fun (t : Verdict Pool) => Path (Verdict Pool) t (accept Pool (lgSrc l))) (qtDstK rd pd m q) l
+      (fun (a : Pool) (h2 : Path (Verdict Legs) (qtDstK rd pd m q a) (accept Legs l)) =>
+        vdBindInv Pool Legs (fun (t : Verdict Pool) => Path (Verdict Pool) (accept Pool a) (accept Pool (lgSrc l))) (qtLast m q a) l
+          (fun (b : Pool) (h3 : Path (Verdict Legs) (qtLast m q a b) (accept Legs l)) => cong (fun (x : Legs) => accept Pool (lgSrc x)) (qtLastOk m q a b l h3))
+          (swap rd pd (qtDst q)) h2)
+      (swap rs ps (qtSrc q)) (qtAt7 rs rd ps pd m q cur l h)
+law def lawB1d : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Verdict Pool) (swap rd pd (qtDst q)) (accept Pool (lgDst l)) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) =>
+    vdBindInv Pool Legs (fun (t : Verdict Pool) => Path (Verdict Pool) (swap rd pd (qtDst q)) (accept Pool (lgDst l))) (qtDstK rd pd m q) l
+      (fun (a : Pool) (h2 : Path (Verdict Legs) (qtDstK rd pd m q a) (accept Legs l)) =>
+        vdBindInv Pool Legs (fun (t : Verdict Pool) => Path (Verdict Pool) t (accept Pool (lgDst l))) (qtLast m q a) l
+          (fun (b : Pool) (h3 : Path (Verdict Legs) (qtLast m q a b) (accept Legs l)) => cong (fun (x : Legs) => accept Pool (lgDst x)) (qtLastOk m q a b l h3))
+          (swap rd pd (qtDst q)) h2)
+      (swap rs ps (qtSrc q)) (qtAt7 rs rd ps pd m q cur l h)
+-- B2: an accepted quote gives the credit link at yes (swIn dst = swOut
+-- src). With swT4 on the source leg (y' + dy = y) and lawP3 on the
+-- destination leg (x + dx enters), the credit sum keeps its value (proof
+-- note, eval rows).
+law def lawB2 : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Sum Unit Unit) (qtT6 q) (inr unit) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) => vdInvF Legs (qtT6 q) badWitness (qtTail7 rs rd ps pd m q cur) l (qtAt6 rs rd ps pd m q cur l h)
+-- B3 (forward form): an Attested move at due <= cur refunds. Each step
+-- word is total, so each height gives a defined result.
+law def lawB3 : (a : Attestation) -> (d : Height) -> (cur : Height) -> Path (Sum Unit Unit) (htLe d cur) (inr unit) -> Path (Verdict MoveEnd) (refund (moveOf a mvAttested d) cur) (accept MoveEnd (refunded (rfRel a))) :=
+  fun (a : Attestation) (d : Height) (cur : Height) (p : Path (Sum Unit Unit) (htLe d cur) (inr unit)) =>
+    vdOk MoveEnd (htLe d cur) notDue (accept MoveEnd (refunded (rfRel a))) p
+-- B4: an accepted attest gives the nullifier test at yes (not in the
+-- set). lawB4r (forward): a deep attestation with a nullifier in the set
+-- gives reject reused. The S8 replay adds the nullifier (nfWith).
+law def lawB4 : (b : BridgeRule) -> (s : NfSet) -> (a : Attestation) -> (tip : Height) -> (cur : Height) -> (m : Move) -> Path (Verdict Move) (attest b s a tip cur) (accept Move m) -> Path (Sum Unit Unit) (atT2 s a) (inr unit) :=
+  fun (b : BridgeRule) (s : NfSet) (a : Attestation) (tip : Height) (cur : Height) (m : Move) (h : Path (Verdict Move) (attest b s a tip cur) (accept Move m)) =>
+    vdInvF Move (atT2 s a) reused (accept Move (moveOf a mvAttested (atDue b cur))) m (vdInvV Move (atT1 b a tip) stale (atTail2 b s a cur) m h)
+law def lawB4r : (b : BridgeRule) -> (s : NfSet) -> (a : Attestation) -> (tip : Height) -> (cur : Height) -> Path (Sum Unit Unit) (atT1 b a tip) (inr unit) -> Path (Sum Unit Unit) (nfIn (atNull a) s) (inr unit) -> Path (Verdict Move) (attest b s a tip cur) (reject Move reused) :=
+  fun (b : BridgeRule) (s : NfSet) (a : Attestation) (tip : Height) (cur : Height) (p : Path (Sum Unit Unit) (atT1 b a tip) (inr unit)) (n : Path (Sum Unit Unit) (nfIn (atNull a) s) (inr unit)) =>
+    trans (Verdict Move) (attest b s a tip cur) (atTail2 b s a cur) (reject Move reused)
+      (vdOk Move (atT1 b a tip) stale (atTail2 b s a cur) p)
+      (vdBad Move (atT2 s a) reused (accept Move (moveOf a mvAttested (atDue b cur))) (cong (fun (x : Sum Unit Unit) => sNot x) n))
+-- B5: release m and refund m are not both at accept: the state is Quoted
+-- in one and Attested in the other. Across steps (proof note): quote
+-- needs cur < due (lawB5q), refund needs due <= cur, and heights grow.
+law def lawB5 : (m : Move) -> (h1 : Height) -> (h2 : Height) -> (e1 : MoveEnd) -> (e2 : MoveEnd) -> Path (Verdict MoveEnd) (release m h1) (accept MoveEnd e1) -> Path (Verdict MoveEnd) (refund m h2) (accept MoveEnd e2) -> Empty :=
+  fun (m : Move) (h1 : Height) (h2 : Height) (e1 : MoveEnd) (e2 : MoveEnd) =>
+    elim (fun (t : Move) => Path (Verdict MoveEnd) (release t h1) (accept MoveEnd e1) -> Path (Verdict MoveEnd) (refund t h2) (accept MoveEnd e2) -> Empty)
+      (fun (a : Attestation) (st : MoveState) (d : Height) =>
+        elim (fun (k : MoveState) => Path (Verdict MoveEnd) (release (moveOf a k d) h1) (accept MoveEnd e1) -> Path (Verdict MoveEnd) (refund (moveOf a k d) h2) (accept MoveEnd e2) -> Empty)
+          (fun (x : Path (Verdict MoveEnd) (reject MoveEnd badState) (accept MoveEnd e1)) (y : Path (Verdict MoveEnd) (refund (moveOf a mvAttested d) h2) (accept MoveEnd e2)) => vdNoConf MoveEnd badState e1 x)
+          (fun (o : Amount) (x : Path (Verdict MoveEnd) (release (moveOf a (mvQuoted o) d) h1) (accept MoveEnd e1)) (y : Path (Verdict MoveEnd) (reject MoveEnd badState) (accept MoveEnd e2)) => vdNoConf MoveEnd badState e2 y)
+          st)
+      m
+law def lawB5q : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Sum Unit Unit) (qtT2 m cur) (inr unit) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) => vdInvF Legs (qtT2 m cur) stale (qtTail3 rs rd ps pd m q cur) l (qtAt2 rs rd ps pd m q cur l h)

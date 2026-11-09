@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S6 DONE (2026-11-08): the pool swap of design sec 4.2 (`Side`, `Swap`, `Pool`, `PoolRule`, `Verdict` and the six tests of `swap`), the laws P1, P3, P5 and P6 as domain law defs, the P2 rows in kit mode and the Wasm lowering of an elim on `Sum Unit Unit` (OI-23) are in the domain and the host (section 4). P4 waits for S8 (OI-24). Next: S7 (the bridge move and laws B1 to B5).
+Status: S7 DONE (2026-11-08): the bridge move of design sec 4.4 (`attest`, `quote`, `release` and `refund`, the records `Attestation`, `Quote`, `Move` and `MoveEnd`, and the stand-ins `BridgeRule`, `NfSet` and `Legs`) and the laws B1 to B5 as domain law defs are in the domain (section 4). B2, B3 and B5 also have proof notes with eval rows (section 6). Next: S8 (governance: `Params`, `amend`, `replay`; the S7 stand-ins move into `Params`, `State` and the log, OI-25).
 
 ## 1. Rulings and questions
 
@@ -110,6 +110,10 @@ Status: S6 DONE (2026-11-08): the pool swap of design sec 4.2 (`Side`, `Swap`, `
 | 2026-11-08 | Q-S6-2 (a) PoolRule + proof: `PoolRule` holds the keep part `g`, the cap and a path field `Path (Sum Unit Unit) (amLe g bps) (inr unit)`, with `bps` the `Amount` 10000. `prMake : Amount -> Amount -> Option PoolRule` gives none when g > 10000 and builds the proof in the domain. The pool operations take a `PoolRule`. Edits: section 4. | USER, S6 |
 | 2026-11-08 | Q-S6-3 (b) Committee only: no provider liquidity in v1. There is no `addLiq`, `removeLiq` or `Liquidity`, and `Pool` has no shares field. P4 has no step in v1 (OI-24). This reverses Q-S0-10 (a) to (b). OI-16 closes for v1, and the sealed reserves stay with S14b. Edits: sections 1.2 (Q-S0-10), 6, 13 (OI-16, OI-24); design sec 4, 4.3, 6, 8. | USER, S6 |
 | 2026-11-08 | Q-S6-4 (b) Governance close (S8): a pool close is an S8 amendment. It removes the pool from the set and pays out the residue. P6 reads "each pool in the set", and G5 gets an exception for the close. OI-10 moves to S8. Edits: sections 12 (S8), 13 (OI-10); design sec 6, 8. | USER, S6 |
+| 2026-11-08 | Q-S7-1 (a) Stand-ins: until the `Params`, `State` and log of S8, the bridge steps use three stand-in records. `BridgeRule` holds the finality depth `brDepth` and the delay `brDelay`. `NfSet` is the list of the used nullifiers (`nfNone`, `nfWith`). `Legs` is the log entry of a quote: the two new pools and the move (`lgSrc`, `lgDst`, `lgMove`). Edits: sections 4, 6, 12 (S8), 13 (OI-25); design sec 4, 6. | USER, S7 |
+| 2026-11-08 | Q-S7-2 (a) Intent in the attestation: `Attestation` holds the token and the user intent: the destination domain `atDstDomain`, the destination token `atDstToken` and the floor `atFloor`. `Quote` holds only the two `Swap` legs (`qtSrc`, `qtDst`). Edits: sections 4, 13 (OI-26); design sec 3, 4. | USER, S7 |
+| 2026-11-08 | Q-S7-3 (a) MoveEnd: the result of a move is the domain family `MoveEnd` (`released` and `refunded`, each with a `Release`). `Outcome` is a core name and clashes, so the kernel test slot `Outcome` stays as test data until S8. `Reason` gets `badState` (code 7) and `notDue` (code 8). Edits: sections 4, 13 (OI-21, OI-26); design sec 3, 4.4, 6. | USER, S7 |
+| 2026-11-08 | Q-S7-4 (a) No denominations, the debt stays: v1 has no fixed denominations (OI-8). A `Quoted` move has no timeout and stays a debt (OI-9). `release` of a `Quoted` move has no deadline, and `refund` takes only an `Attested` move. Edits: section 13 (OI-8, OI-9). | USER, S7 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -390,6 +394,20 @@ The USER ruled each item on 2026-11-08 (table 1.1).
 - Q-S6-4 The close of a pool (OI-10). (b) A governance close in S8. RULED
   (b).
 
+### 1.5 Questions for the USER (S7)
+
+The USER ruled each item on 2026-11-08 (table 1.1). No item is open.
+
+- Q-S7-1 The bridge parameters, the nullifier set and the log entry of a
+  quote before the `Params`, `State` and log of S8. (a) The stand-in
+  records `BridgeRule`, `NfSet` and `Legs`. RULED (a).
+- Q-S7-2 The place of the user intent (the destination and the floor).
+  (a) Fields of `Attestation`; `Quote` holds only the two legs. RULED (a).
+- Q-S7-3 The result of a move (OI-21). (a) The domain family `MoveEnd`;
+  the kernel slot `Outcome` stays until S8. RULED (a).
+- Q-S7-4 Denominations and the `Quoted` debt (OI-8, OI-9). (a) No
+  denominations; a `Quoted` move stays a debt. RULED (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error. The
@@ -536,12 +554,64 @@ each `examples/*.lang` file, and the pool kit entries use an elim at
 `Verdict`, `Pool` and `Reason` (domain families), which gives
 `REFUSE_LOWER`. S5 did the same with its kit eval file (OI-23).
 
+S7 adds the bridge move of design sec 4.4 to `domain/domain.lang`, after
+the pool section. The families: `BridgeRule` (`brDepth`, `brDelay`) and
+`NfSet` (`nfNone`, and `nfWith` with `nsHead` and `nsTail`), the
+stand-ins of Q-S7-1 (a); `Attestation` (`atDomain`, `atToken`,
+`atHeight`, `atAmount`, `atTo`, `atNull`, and the intent fields
+`atDstDomain`, `atDstToken` and `atFloor` of Q-S7-2 (a)); `Release`
+(`rlDomain`, `rlToken`, `rlAmount`, `rlTo`); `Quote` (`qtSrc`, `qtDst`:
+the two `Swap` legs); `MoveState` (`mvAttested`, and `mvQuoted` with the
+destination output `mvOut`); `Move` (`mvAtt`, `mvState`, `mvDue`);
+`MoveEnd` (`released` with `meRel`, `refunded` with `meRef`, Q-S7-3 (a));
+and `Legs` (`lgSrc`, `lgDst`, `lgMove`), the stand-in log entry. `Reason`
+gets the arms `badState` (code 7) and `notDue` (code 8) at the end.
+
+The four steps:
+
+- `attest : BridgeRule -> NfSet -> Attestation -> Height -> Height ->
+  Verdict Move`. The two heights are the source tip and the current
+  height.
+- `quote : PoolRule -> PoolRule -> Pool -> Pool -> Move -> Quote -> Height
+  -> Verdict Legs`. It runs the `swap` of each leg.
+- `release : Move -> Height -> Verdict MoveEnd` (a `Quoted` move only).
+- `refund : Move -> Height -> Verdict MoveEnd` (an `Attested` move only,
+  at or after its due height).
+
+Each step is a chain of named tails, as `swap` is. `vdBind` binds a
+`Verdict`: a `reject` stops the chain. The words: `nfIn` (a nullifier is
+in the set), `atT1`, `atT2`, `atDue`, `atTail2` and `attest`; `qtT1` to
+`qtT6`, `sdIn`, `qtT9`, `qtMove`, `vdBind`, `qtLast`, `qtDstK`, `qtTail2`
+to `qtTail7` and `quote`; `rlRel`, `rfRel`, `release` and `refund`.
+Design sec 4.4 gives the tests of each step in chain order and the reason
+of each test. There is no `Certificate` argument: G4 is an assumption
+until S8b.
+
+The S7 rows: `examples/bridge.lang` (a guest program over the S7 types
+and steps), the kit file `test/eval/bridge.lang` and its 56 eval rows, the
+`test/check` row `bridge-refl.lang` (`REFUSE_DIV`, as `pool-refl.lang`),
+and `test/eval/pool.lang`, where `why` has 8 arms (one for each `Reason`).
+The eval rows test the reasons of the steps (for example `attWhy` and
+`rfA`), the floor edge (`qFloor`), the due height edges (`qA`, `rfA`) and
+the credit sum of B2 (`preCredit`, `qCredit`).
+
+A guest use of a law with an `Empty` codomain gives `REFUSE_LAW`: a guest
+def that uses a law needs a `Path` or a `Trunc1` codomain. Thus `once` in
+`examples/bridge.lang` applies `emptyElim (Path (Verdict MoveEnd) (release
+m h1) (refund m h2))` to `lawB5`.
+
 ## 5. Time
 
 Progress is log height (Q-S0-16). A refund deadline is a height. A foreign
 height is data inside an `Attestation`, compared to the finality depth of
 its domain. There is no wall clock; a program that names one gives
 `REFUSE_CLOCK`.
+
+S7 note: the time rule of the checker is lexical. A binder with a time
+name (`now`, `block`, `timestamp`, `time`, `clock` or `epoch`) gives
+`REFUSE_TIME` (`src/front/check.c`). Thus the bridge binders are `cur`
+(the current height) and `tip` (the source tip). The due height of a move
+stays a `Height`.
 
 ## 6. Laws and obligations
 
@@ -575,6 +645,40 @@ above and the kit sweep `p2Sweep` (x and y in 1 to 4, dx in 0 to 4, each
 witness in 0 to 4). 80 of 80 cases have exactly one witness that passes,
 at g 9970, 5000 and 10000. P4: no mint or burn in v1 (Q-S6-3 (b)); the
 law comes with the slice that adds provider shares (OI-24).
+
+S7 (Q-S7-1 (a)): the laws B1 to B5 are domain `law def`s, and each one
+closes in the kernel. `vdBindInv` inverts `vdBind`. `qtAt2` to `qtAt7`
+peel the tails of `quote`, and `qtLastOk` gives `l = legsOf a b (qtMove m
+q)`. From `quote rs rd ps pd m q cur = accept Legs l`:
+
+- B1: `lawB1s` gives `swap rs ps (qtSrc q) = accept Pool (lgSrc l)`, and
+  `lawB1d` gives `swap rd pd (qtDst q) = accept Pool (lgDst l)`. Thus the
+  one `Legs` entry holds both legs.
+- B2: `lawB2` gives the link test `qtT6 q` at yes: the input of the
+  destination leg is the output of the source leg. The credit sum is a
+  proof note. Test 4 of the source leg (`swT4`, y' + dy = y) and `lawP3`
+  on the destination leg (the full input enters the reserve) keep the sum
+  of the credit reserves. Eval rows: `preCredit 150 => 2000` and `qCredit
+  150 => 2000`.
+- `lawB5q`: an accepted quote has `cur < due` (`qtT2 m cur` at yes).
+
+The other laws:
+
+- B3: `lawB3` is the forward form. An `Attested` move at `due <= cur`
+  refunds: `refund (moveOf a mvAttested d) cur = accept MoveEnd (refunded
+  (rfRel a))`. The backward form is a proof note: each step word is total,
+  so each move state has a result at each height.
+- B4: `lawB4` gives `atT2 s a` at yes from an accepted `attest`: the
+  nullifier is not in the set. `lawB4r` is the forward form: when test 1
+  is at yes and the nullifier is in the set, `attest` gives `reject
+  reused`. The replay that adds each nullifier to the set comes in S8
+  (OI-25).
+- B5: `lawB5` gives `Empty` from an accepted `release m h1` and an
+  accepted `refund m h2`, because `release` takes only a `Quoted` move and
+  `refund` takes only an `Attested` move. Across steps, a proof note: a
+  quote needs `cur < due` (`lawB5q`), a refund needs `due <= cur`, and the
+  heights of the log grow. Thus a move that can refund cannot get a quote,
+  and a quoted move cannot refund.
 
 ## 7. Refusals
 
@@ -739,8 +843,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S4 | R1 formers, `Enc` and `open` (Q-S0-2) | DONE |
 | S5 | Base types of design sec 3; the parameter of `Sealed` (Q-S4-3 (a)) | DONE |
 | S6 | Pool operations and laws P1 to P6 | DONE |
-| S7 | The bridge move and laws B1 to B5 | NEXT |
-| S8 | Governance: `Params`, `amend`, `replay`, laws T1, G1 to G3, G5; the pool close as an amendment (Q-S6-4 (b), OI-10): it removes the pool from the set and pays out the residue, and G5 gets an exception; the slice of provider shares (OI-24) | |
+| S7 | The bridge move and laws B1 to B5 | DONE |
+| S8 | Governance: `Params`, `amend`, `replay`, laws T1, G1 to G3, G5; the pool close as an amendment (Q-S6-4 (b), OI-10): it removes the pool from the set and pays out the residue, and G5 gets an exception; the slice of provider shares (OI-24); the S7 stand-ins `BridgeRule`, `NfSet` and `Legs` move into `Params`, `State` and the log (OI-25) | NEXT |
 | S8b | The crypto prelude part 1 (Q-S0-25 (b)): `Word` and `REFUSE_WORD`, the BN254 field and curve, Poseidon (Q-S0-21 (a)), the signature check, the C oracle rows (Q-S1-5 (a)) | |
 | S8c | The crypto prelude part 2 (Q-S1-1 (a)): the BN254 pairing and the Noir verifier (the T2 relations, the TFHE share proof) | |
 | S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
@@ -780,9 +884,14 @@ No new node, Python or shell harness. The kit's node differential stays.
   would hide more, as in bridge-lang. A question for S7. The asset reserve is
   the custody balance on the foreign ledger, so a public ledger shows it
   whatever the log seals (Q-S1-9 (a)).
+  Q-S7-4 (a): CLOSED for v1. v1 has no fixed denominations, so a public
+  foreign ledger shows each deposit amount.
 - OI-9 A `Quoted` move has no timeout, because a swap has no exact inverse.
   If the foreign side cannot pay, the debt stays open. The way out is
   EXTERNAL in v1. A question for S7.
+  Q-S7-4 (a): CLOSED for v1. A `Quoted` move has no timeout and stays a
+  debt. `release` of a `Quoted` move has no deadline, and `refund` takes
+  only an `Attested` move. The way out stays EXTERNAL.
 - OI-10 The last share cannot leave a pool (`reject last_share`). A closing
   step for a pool is a question for S6.
   Q-S6-4 (b): a pool close is an S8 amendment. It removes the pool from the
@@ -822,6 +931,10 @@ No new node, Python or shell harness. The kit's node differential stays.
   `amend`, and the design has both names (design sec 3, S8). S5 and S8 settle
   them when they add those names (Q-S2-4 (a)).
   Q-S5-4 (a): S7, not S5, adds `Outcome` and settles that name.
+  CLOSED in S7 (Q-S7-3 (a)). `Outcome` is a core name and clashes, so the
+  domain names the result of a move `MoveEnd` (`released`, `refunded`).
+  The kernel test slot `Outcome` stays as test data until S8. S8 adds
+  `amend`.
 - OI-22 A guest `refl` proof over a domain word (Q-S5-7 (a)). The core of
   `refl` holds the normal form of its ends. A guest `refl` proof whose ends
   unfold a domain word (for example `amLe a b`) reads an S5 field, so it gets
@@ -859,3 +972,15 @@ No new node, Python or shell harness. The kit's node differential stays.
   burn: there is no `addLiq`, `removeLiq` or `Liquidity`, and `Pool` has no
   shares field. P4 keeps its row in section 6: the law comes with the slice
   that adds provider shares. Which slice does that is a question for S8.
+- OI-25 The S7 stand-ins (Q-S7-1 (a)). The bridge steps take `BridgeRule`
+  (the finality depth and the delay) and `NfSet` (the used nullifiers), and
+  `quote` gives `Legs` (the log entry of a quote). S8 moves them into
+  `Params`, `State` and the log, and the replay adds the nullifier of each
+  accepted attestation (`nfWith`). Until S8, law B4 holds for the set that
+  the caller gives.
+- OI-26 The design sec 3 change of S7 (Q-S7-2 (a), Q-S7-3 (a)).
+  `Attestation` holds the user intent (`atDstDomain`, `atDstToken`,
+  `atFloor`), `Quote` holds only the two `Swap` legs, and sec 3 has the new
+  row `MoveEnd`. `design/pool-bridge-design.md` stays verbatim. The slices
+  that read a quote or a move (the S8 log, the S11 replay, S14b and the S15
+  joint quote) use the sec 3 shape.

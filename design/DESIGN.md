@@ -64,12 +64,13 @@ Section 9 gives the request of the USER, verbatim.
 | `Pool` | Domain, token, asset reserve, credit reserve, total shares. Both reserves are at least 1. From PLAN S14b both reserves are `Sealed Amount`. |
 | `Swap` | One pool leg: the input, and the witnesses of section 4.2. |
 | `Liquidity` | One mint or burn: amounts, shares and the witnesses of section 4.3. |
-| `Quote` | Two `Swap` legs and the floor. |
-| `Attestation` | Domain, foreign height, amount, recipient commitment, nullifier. |
+| `Quote` | Two `Swap` legs: the source leg and the destination leg (section 4.4). The floor is in the `Attestation`. |
+| `Attestation` | Domain, token, foreign height, amount, recipient commitment, nullifier, and the user intent: the destination domain, the destination token and the floor (PLAN Q-S7-2 (a)). |
 | `Release` | Domain, token, amount, recipient commitment. |
-| `Move` | One bridge transfer, in a state of section 4.4. |
+| `Move` | One bridge transfer: the attestation, the state (`Attested`, or `Quoted` with the destination output) and the due height (section 4.4). |
 | `Batch` | Moves that settle together. Only the asset net flow, each move outcome and each release amount open. |
-| `Outcome` | The result of a move: `Released` or `Refunded`. |
+| `MoveEnd` | The result of a move: `released` or `refunded`, each with its `Release` (PLAN Q-S7-3 (a)). |
+| `Outcome` | The kernel test slot for the result of a move. The domain uses `MoveEnd`. The slot stays until S8 (PLAN Q-S7-3 (a)). |
 | `Sealed A` | A commitment, an FHE ciphertext or MPC shares that carry an `A`. |
 | `Statement`, `Certificate` | A statement over the log, and t of n committee signatures on it. |
 | `Verdict A` | `accept A` or `reject Reason`. |
@@ -93,10 +94,22 @@ an example program, and each role of section 2 needs a name. `Wide` and
 - v1 has no `addLiq` and no `removeLiq`: only the committee supplies
   liquidity (section 4.3, PLAN Q-S6-3 (b)).
 - `attest : Params -> Log -> Attestation -> Certificate -> Height ->
-  Verdict Move`.
+  Verdict Move`. S7 builds `attest : BridgeRule -> NfSet -> Attestation ->
+  Height -> Height -> Verdict Move`. The two heights are the source tip and
+  the current height. `BridgeRule` (the finality depth and the delay) and
+  `NfSet` (the nullifiers in use) stand in for `Params` and `State` until
+  S8 (PLAN Q-S7-1 (a)).
 - `quote : Params -> Move -> Quote -> Certificate -> Height -> Verdict Move`.
+  S7 builds `quote : PoolRule -> PoolRule -> Pool -> Pool -> Move -> Quote
+  -> Height -> Verdict Legs`. `Legs` holds the new source pool, the new
+  destination pool and the quoted move. It stands in for the log entry
+  until S8.
 - `release : Params -> Move -> Certificate -> Height -> Verdict Outcome`.
 - `refund : Params -> Move -> Certificate -> Height -> Verdict Outcome`.
+  S7 builds `release` and `refund` as `Move -> Height -> Verdict MoveEnd`
+  (PLAN Q-S7-3 (a)).
+- The S7 steps have no `Certificate` argument. Law G4 is an assumption
+  until S8b.
 - `open : Certificate -> Sealed A -> Verdict A`: threshold decryption. Only
   the batch settlement and the tally call it.
 - `amend : Params -> Amendment -> Certificate -> Height -> Verdict Params`.
@@ -190,13 +203,62 @@ A move is a state machine in the log. Each transition is one log entry.
 
 - An attestation below the finality depth of its domain is `reject stale`.
 - A nullifier per attestation stops a double claim (law B4).
-- A quote below the floor is `reject below_floor`. The move stays `Attested`
+- A quote below the floor is `reject belowFloor`. The move stays `Attested`
   and refunds at the deadline.
 - `Refunded` is reachable from `Attested` only. A `Quoted` move has moved
   both pools, and a swap has no exact inverse. So a `Quoted` move stays a
   debt, and the committee can certify its `Release` at any later height
   (PLAN OI-9).
 - A timeout is a value, not a trap (law B3).
+
+S7 builds the four steps in `domain/domain.lang` (the section "Bridge").
+Each step runs its tests in this order (the order of the chain) and gives
+the reason of the first test that fails.
+
+`attest b s a tip cur`:
+
+1. `atHeight + brDepth <= tip` (the finality depth), else `stale`. A sum
+   that does not fit is `stale`.
+2. The nullifier is not in `s`, else `reused` (law B4).
+
+The new move is `Attested`, and its due height is `cur + brDelay`. If the
+sum does not fit, the due height is `cur`, and the move can only refund.
+
+`quote rs rd ps pd m q cur`:
+
+1. The move is `Attested`, else `badState`.
+2. `cur < due`, else `stale`.
+3. `ps` is at the domain and the token of the attestation, and `pd` is at
+   the destination domain and token, else `badWitness`.
+4. The source leg is `assetIn` and the destination leg is `creditIn`, else
+   `badWitness`.
+5. The source input is the attested amount, else `badWitness`.
+6. The destination input is the source output (the credit link), else
+   `badWitness`.
+7. `swap rs ps` accepts the source leg, else its reason.
+8. `swap rd pd` accepts the destination leg, else its reason.
+9. The floor is at most the destination output, else `belowFloor`.
+
+The result is `Legs`: the two new pools, and the move in the state
+`Quoted` with the destination output.
+
+`release m cur` and `refund m cur`:
+
+- `release` of a `Quoted` move gives `released`: a `Release` of the quoted
+  output in the destination token to the recipient, at any height (PLAN
+  Q-S7-4 (a)). `release` of an `Attested` move gives `badState`.
+- `refund` of an `Attested` move with `due <= cur` gives `refunded`: a
+  `Release` of the attested amount in the source token to the recipient.
+  With `cur < due` it gives `notDue`. `refund` of a `Quoted` move gives
+  `badState`.
+
+S7 adds two reasons at the end of `Reason`: `badState` (code 7) and
+`notDue` (code 8).
+
+The check refuses a binder with a time name (`now`, `block`, `timestamp`,
+`time`, `clock` or `epoch`) with `REFUSE_TIME` (PLAN sec 5). So the steps
+name the current height `cur` and the source tip `tip`. The due height has
+the type `Height`.
 
 ### 4.5 Privacy
 
@@ -266,11 +328,11 @@ barter-lang.
 | P4 | Mint and burn round toward the pool. No mint or burn in v1 (PLAN Q-S6-3 (b)); the law comes with the slice that adds provider shares (PLAN OI-24). | section 4.3 |
 | P5 | No reachable reserve passes the cap, and each product fits `Wide`. | section 4.2 |
 | P6 | Both reserves of each pool in the set are at least 1. | sections 4.2 and 4.3; PLAN Q-S6-4 (b) |
-| B1 | Both legs of a move are in one entry or in none (refl by the shape of the log). | section 4.4 |
+| B1 | Both legs of a move are in one entry or in none (refl by the shape of the log). Until S8 the entry is the stand-in `Legs` (PLAN Q-S7-1 (a)). | section 4.4; PLAN Q-S7-1 (a) |
 | B2 | A move keeps the sum of the credit reserves. | section 4.4; bridge-lang `docs/PLAN.md` sec 4.4 |
 | B3 | Each move state has a defined result at each height. | section 4.4 |
-| B4 | A nullifier enters at most once; a reuse gives `reject reused`. | section 4.4 |
-| B5 | A move ends in `Released` or in `Refunded`, never in both. | section 4.4 |
+| B4 | A nullifier enters at most once; a reuse gives `reject reused`. Until S8 the set is the stand-in `NfSet`; the replay of S8 adds each nullifier (PLAN Q-S7-1 (a)). | section 4.4; PLAN Q-S7-1 (a) |
+| B5 | A move ends in `Released` or in `Refunded`, never in both. The domain names the end `MoveEnd` (`released`, `refunded`; PLAN Q-S7-3 (a)). | section 4.4; PLAN Q-S7-3 (a) |
 | B6 | Custody and foreign finality rest on the committee. | USER ruling, 2026-11-06 |
 | C1 | `open` is a homomorphism for the sealed operations. | `fheHom` and `mpcCube` |
 | C2 | The T2 relation accepts exactly when the checker's test accepts. | `zkProof` |

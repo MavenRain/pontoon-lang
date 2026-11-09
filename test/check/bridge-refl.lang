@@ -1,0 +1,5 @@
+-- A guest refl over attest with an open tip height (OI-22, Q-S5-7 (a)).
+-- The core of refl holds the normal form of its ends. Test 1 compares
+-- atHeight + brDepth with the open tip t, so the normal form has a stuck
+-- read of an open Height, and the guest read rule refuses it.
+def bad : (b : BridgeRule) -> (s : NfSet) -> (a : Attestation) -> (t : Height) -> Path (Verdict Move) (attest b s a t t) (attest b s a t t) := fun (b : BridgeRule) (s : NfSet) (a : Attestation) (t : Height) => refl

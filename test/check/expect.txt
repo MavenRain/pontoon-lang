@@ -172,3 +172,4 @@ enc-type-option.lang REFUSE_CELL
 enc-seal-size.lang REFUSE_CELL
 pool-forge.lang PATH_END
 pool-refl.lang REFUSE_DIV
+bridge-refl.lang REFUSE_DIV

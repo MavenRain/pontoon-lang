@@ -1,0 +1,70 @@
+-- The bridge move in kit mode (S7): the closed rows of design sec 4.4. A
+-- kit file reads the base families, so each row gives a Nat. whyV is 0
+-- for accept, else the place of the reason (overCap 1 .. stale 6,
+-- badState 7, notDue 8). The file is in test/eval/, not examples/: an
+-- elim at a domain family gives REFUSE_LOWER.
+def whyR : Reason -> Nat := fun (w : Reason) => elim (fun (k : Reason) => Nat) 1 2 3 4 5 6 7 8 w
+def whyV : (A : Type 0) -> Verdict A -> Nat := fun (A : Type 0) (v : Verdict A) => elim (fun (t : Verdict A) => Nat) (fun (x : A) => 0) (fun (w : Reason) => whyR w) v
+-- The rule: finality depth 6, refund delay 100. The set holds 11 and 12.
+def bRule : BridgeRule := bridgeRuleOf (heightOf 6) (heightOf 100)
+def bSet : NfSet := nfWith (nullifierOf 11) (nfWith (nullifierOf 12) nfNone)
+-- An attestation at height h from domain 1 token 2 to domain 3 token 4,
+-- for the recipient 7, with the nullifier n and the floor fl.
+def mkAtt : (h amt n fl : Nat) -> Attestation := fun (h amt n fl : Nat) => attestationOf (domainOf 1) (tokenOf 2) (heightOf h) (amountOf amt) (commitmentOf 7) (nullifierOf n) (domainOf 3) (tokenOf 4) (amountOf fl)
+def attWhy : (h tip n : Nat) -> Nat := fun (h tip n : Nat) => whyV Move (attest bRule bSet (mkAtt h 100 n 81) (heightOf tip) (heightOf 50))
+def attDue : (h tip n cur : Nat) -> Nat := fun (h tip n cur : Nat) => elim (fun (t : Verdict Move) => Nat) (fun (m : Move) => heightNat (mvDue m)) (fun (w : Reason) => 0) (attest bRule bSet (mkAtt h 100 n 81) (heightOf tip) (heightOf cur))
+-- A pool is (asset a, credit c) at a domain and a token. The source leg is
+-- buy 100 (e 99, dy 90, y' 910) on (1000, 1000) at (1, 2); the destination
+-- leg is sell 90 (e 89, dy 81, y' 919) on (1000, 1000) at (3, 4).
+def mkPool : (d t a c : Nat) -> Pool := fun (d t a c : Nat) => poolOf (domainOf d) (tokenOf t) (amountOf a) (amountOf c)
+def sideOf : Nat -> Side := fun (k : Nat) => flagIf (natEq k 0) assetIn creditIn
+def mkSwap : (k dx e dy y2 : Nat) -> Swap := fun (k dx e dy y2 : Nat) => swapOf (sideOf k) (amountOf dx) (amountOf e) (amountOf dy) (amountOf y2)
+def srcP : Pool := mkPool 1 2 1000 1000
+def dstP : Pool := mkPool 3 4 1000 1000
+def goodQ : Quote := quoteOf (mkSwap 0 100 99 90 910) (mkSwap 1 90 89 81 919)
+def mvA : (amt fl due : Nat) -> Move := fun (amt fl due : Nat) => moveOf (mkAtt 10 amt 13 fl) mvAttested (heightOf due)
+def mvQ : (due : Nat) -> Move := fun (due : Nat) => moveOf (mkAtt 10 100 13 81) (mvQuoted (amountOf 81)) (heightOf due)
+-- The pool rules: keep 9970 and the caps cs and cd.
+def qRun : (cs cd : Nat) -> Pool -> Pool -> Move -> Quote -> Nat -> Verdict Legs :=
+  fun (cs cd : Nat) (ps pd : Pool) (m : Move) (q : Quote) (cur : Nat) => option (reject Legs smallBatch) (fun (rs : PoolRule) => option (reject Legs smallBatch) (fun (rd : PoolRule) => quote rs rd ps pd m q (heightOf cur)) (prMake (amountOf 9970) (amountOf cd))) (prMake (amountOf 9970) (amountOf cs))
+def qGood : Nat -> Verdict Legs := fun (cur : Nat) => qRun 1000000 1000000 srcP dstP (mvA 100 81 200) goodQ cur
+-- The grid {Attested, Quoted} x {cur < due, due <= cur} x {quote,
+-- release, refund}.
+def qA : (due cur : Nat) -> Nat := fun (due cur : Nat) => whyV Legs (qRun 1000000 1000000 srcP dstP (mvA 100 81 due) goodQ cur)
+def qQ : (due cur : Nat) -> Nat := fun (due cur : Nat) => whyV Legs (qRun 1000000 1000000 srcP dstP (mvQ due) goodQ cur)
+def relA : (due cur : Nat) -> Nat := fun (due cur : Nat) => whyV MoveEnd (release (mvA 100 81 due) (heightOf cur))
+def relQ : (due cur : Nat) -> Nat := fun (due cur : Nat) => whyV MoveEnd (release (mvQ due) (heightOf cur))
+def rfA : (due cur : Nat) -> Nat := fun (due cur : Nat) => whyV MoveEnd (refund (mvA 100 81 due) (heightOf cur))
+def rfQ : (due cur : Nat) -> Nat := fun (due cur : Nat) => whyV MoveEnd (refund (mvQ due) (heightOf cur))
+-- The end of a move: the kind (released 1, refunded 2), the domain and
+-- the amount of the release.
+def endRel : MoveEnd -> Release := fun (e : MoveEnd) => elim (fun (t : MoveEnd) => Release) (fun (r : Release) => r) (fun (r : Release) => r) e
+def endKind : Verdict MoveEnd -> Nat := fun (v : Verdict MoveEnd) => elim (fun (t : Verdict MoveEnd) => Nat) (fun (e : MoveEnd) => elim (fun (t : MoveEnd) => Nat) (fun (r : Release) => 1) (fun (r : Release) => 2) e) (fun (w : Reason) => 0) v
+def endDom : Verdict MoveEnd -> Nat := fun (v : Verdict MoveEnd) => elim (fun (t : Verdict MoveEnd) => Nat) (fun (e : MoveEnd) => domainNat (rlDomain (endRel e))) (fun (w : Reason) => 0) v
+def endAmt : Verdict MoveEnd -> Nat := fun (v : Verdict MoveEnd) => elim (fun (t : Verdict MoveEnd) => Nat) (fun (e : MoveEnd) => amountNat (rlAmount (endRel e))) (fun (w : Reason) => 0) v
+def relQKind : (due cur : Nat) -> Nat := fun (due cur : Nat) => endKind (release (mvQ due) (heightOf cur))
+def relQDom : (due cur : Nat) -> Nat := fun (due cur : Nat) => endDom (release (mvQ due) (heightOf cur))
+def relQAmt : (due cur : Nat) -> Nat := fun (due cur : Nat) => endAmt (release (mvQ due) (heightOf cur))
+def rfAKind : (due cur : Nat) -> Nat := fun (due cur : Nat) => endKind (refund (mvA 100 81 due) (heightOf cur))
+def rfADom : (due cur : Nat) -> Nat := fun (due cur : Nat) => endDom (refund (mvA 100 81 due) (heightOf cur))
+def rfAAmt : (due cur : Nat) -> Nat := fun (due cur : Nat) => endAmt (refund (mvA 100 81 due) (heightOf cur))
+-- Each quote test alone: the pools (3), the sides (4), the amount (5),
+-- the destination leg with the link (6) and its swap (8), the caps (a
+-- reject of a leg keeps its reason, 7 and 8), the floor (9).
+def qPool : (sd st dd dt : Nat) -> Nat := fun (sd st dd dt : Nat) => whyV Legs (qRun 1000000 1000000 (mkPool sd st 1000 1000) (mkPool dd dt 1000 1000) (mvA 100 81 200) goodQ 150)
+def qSide : (ks kd : Nat) -> Nat := fun (ks kd : Nat) => whyV Legs (qRun 1000000 1000000 srcP dstP (mvA 100 81 200) (quoteOf (mkSwap ks 100 99 90 910) (mkSwap kd 90 89 81 919)) 150)
+def qAmt : (amt : Nat) -> Nat := fun (amt : Nat) => whyV Legs (qRun 1000000 1000000 srcP dstP (mvA amt 81 200) goodQ 150)
+def qDst : (dx e dy y2 : Nat) -> Nat := fun (dx e dy y2 : Nat) => whyV Legs (qRun 1000000 1000000 srcP dstP (mvA 100 81 200) (quoteOf (mkSwap 0 100 99 90 910) (mkSwap 1 dx e dy y2)) 150)
+def qCap : (cs cd : Nat) -> Nat := fun (cs cd : Nat) => whyV Legs (qRun cs cd srcP dstP (mvA 100 81 200) goodQ 150)
+def qFloor : (fl : Nat) -> Nat := fun (fl : Nat) => whyV Legs (qRun 1000000 1000000 srcP dstP (mvA 100 fl 200) goodQ 150)
+-- The legs of an accepted quote. B2: the credit sum before (1000 + 1000)
+-- and after (910 + 1090) the quote.
+def lgNat : (Legs -> Nat) -> Verdict Legs -> Nat := fun (f : Legs -> Nat) (v : Verdict Legs) => elim (fun (t : Verdict Legs) => Nat) (fun (l : Legs) => f l) (fun (w : Reason) => 0) v
+def natSum : Nat -> Nat -> Nat := fun (a b : Nat) => option 0 (fun (s : Nat) => s) (natAdd a b)
+def preCredit : Nat -> Nat := fun (cur : Nat) => natSum (amountNat (plCredit srcP)) (amountNat (plCredit dstP))
+def qCredit : Nat -> Nat := fun (cur : Nat) => lgNat (fun (l : Legs) => natSum (amountNat (plCredit (lgSrc l))) (amountNat (plCredit (lgDst l)))) (qGood cur)
+def qSrcA : Nat -> Nat := fun (cur : Nat) => lgNat (fun (l : Legs) => amountNat (plAsset (lgSrc l))) (qGood cur)
+def qSrcC : Nat -> Nat := fun (cur : Nat) => lgNat (fun (l : Legs) => amountNat (plCredit (lgSrc l))) (qGood cur)
+def qDstA : Nat -> Nat := fun (cur : Nat) => lgNat (fun (l : Legs) => amountNat (plAsset (lgDst l))) (qGood cur)
+def qDstC : Nat -> Nat := fun (cur : Nat) => lgNat (fun (l : Legs) => amountNat (plCredit (lgDst l))) (qGood cur)
+def qOut : Nat -> Nat := fun (cur : Nat) => lgNat (fun (l : Legs) => elim (fun (t : MoveState) => Nat) 0 (fun (o : Amount) => amountNat o) (mvState (lgMove l))) (qGood cur)

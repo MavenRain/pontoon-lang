@@ -7,7 +7,7 @@ amounts, batches that open only the net flow, t-of-n certified releases and
 t-of-n amendments. The checker refuses any program that can have a runtime
 error. It comes from lang-template with the tcc-wasm host.
 
-Status: S6 DONE (the kernel, the total Wasm writer, `Wide`, the trap row, the R1 formers `Enc` and `open`, the base types of design sec 3, and the pool swap with the laws P1, P2, P3, P5 and P6).
+Status: S7 DONE (the kernel, the total Wasm writer, `Wide`, the trap row, the R1 formers `Enc` and `open`, the base types of design sec 3, and the pool swap with the laws P1, P2, P3, P5 and P6, and the bridge move with the laws B1 to B5).
 The plan is `docs/PLAN.md`.
 
 ## When to reach for pontoon-lang (DRAFT)
