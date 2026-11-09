@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S5 DONE (2026-11-08): the base types of design sec 3 that S5 builds (`Domain`, `Token`, `Amount`, `Shares`, `Height`, `Nullifier` and the opaque `Key`, `Sig`, `Hash`, `Commitment`, `Root`), their total words, the read rule and the parameter list of `Sealed` are in the domain and the checker (section 4). Next: S6 (pool operations and laws P1 to P6).
+Status: S6 DONE (2026-11-08): the pool swap of design sec 4.2 (`Side`, `Swap`, `Pool`, `PoolRule`, `Verdict` and the six tests of `swap`), the laws P1, P3, P5 and P6 as domain law defs, the P2 rows in kit mode and the Wasm lowering of an elim on `Sum Unit Unit` (OI-23) are in the domain and the host (section 4). P4 waits for S8 (OI-24). Next: S7 (the bridge move and laws B1 to B5).
 
 ## 1. Rulings and questions
 
@@ -106,6 +106,10 @@ Status: S5 DONE (2026-11-08): the base types of design sec 3 that S5 builds (`Do
 | 2026-11-08 | Q-S5-6 "(a) Keep internal (Recommended)": `Wide` stays a kit type in S5 and stays in the `Sealed` parameter list. A guest uses `Wide` only inside a term, for example `amNarrow (amMul a b)`. Edits: section 4. | USER, S5 |
 | 2026-11-08 | Q-S5-7 "(a) Keep rule (Recommended)": the read rule stays. The core of `refl` holds the normal form of its ends, so a guest `refl` proof whose ends unfold a domain word gets `REFUSE_DIV`. `examples/enc.lang` maps and binds with `fun (n : Amount) => b`. Edits: section 3, 13 (OI-22). | USER, S5 |
 | 2026-11-08 | Q-S5-8 "(a) Split, defer (Recommended)": the Wasm host does not lower an elim on a run-time `Sum Unit Unit` (`REFUSE_LOWER`). S5 does not change the lowering. `test/ir/base.lang` keeps the `Option` entries, and the elim entries go to the eval-only kit file `test/eval/base.lang`. Edits: section 13 (OI-23). | USER, S5 |
+| 2026-11-08 | Q-S6-1 (a) Domain, inversion: P1, P3, P5 and P6 are domain `law def`s in inversion form. From `swap r p s = accept q` they give each test of design sec 4.2 at yes and the pool `q`, by the lemma `vdInv` and a no-confusion step. The arithmetic steps stay proof notes with eval rows. P2 is a proof note and a kit eval sweep. The read rule stays, and OI-22 closes. Edits: sections 4, 6, 13 (OI-22). | USER, S6 |
+| 2026-11-08 | Q-S6-2 (a) PoolRule + proof: `PoolRule` holds the keep part `g`, the cap and a path field `Path (Sum Unit Unit) (amLe g bps) (inr unit)`, with `bps` the `Amount` 10000. `prMake : Amount -> Amount -> Option PoolRule` gives none when g > 10000 and builds the proof in the domain. The pool operations take a `PoolRule`. Edits: section 4. | USER, S6 |
+| 2026-11-08 | Q-S6-3 (b) Committee only: no provider liquidity in v1. There is no `addLiq`, `removeLiq` or `Liquidity`, and `Pool` has no shares field. P4 has no step in v1 (OI-24). This reverses Q-S0-10 (a) to (b). OI-16 closes for v1, and the sealed reserves stay with S14b. Edits: sections 1.2 (Q-S0-10), 6, 13 (OI-16, OI-24); design sec 4, 4.3, 6, 8. | USER, S6 |
+| 2026-11-08 | Q-S6-4 (b) Governance close (S8): a pool close is an S8 amendment. It removes the pool from the set and pays out the residue. P6 reads "each pool in the set", and G5 gets an exception for the close. OI-10 moves to S8. Edits: sections 12 (S8), 13 (OI-10); design sec 6, 8. | USER, S6 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -181,6 +185,8 @@ The pool:
   the cross-multiplied tests of design sec 4.3. Rounding favors the pool.
   (b) Committee-only liquidity, no shares in v1 (the bridge-lang reading).
   RULED (a).
+  Reversed to (b) by Q-S6-3 (b) on 2026-11-08: committee-only liquidity in
+  v1.
 - Q-S0-11 The second reserve. Added at the hand build: the brief does not
   say what a pool pairs. (a) A domain asset and a virtual credit reserve
   (bridge-lang `docs/PLAN.md` sec 4.4), so one credit unit links all pools.
@@ -370,6 +376,20 @@ Option (a) is the recommendation. The USER ruled each item on 2026-11-08
 - Q-S5-8 An elim on a run-time `Sum Unit Unit` does not lower. (a) Split the
   kit files, keep the lowering for S6 and record OI-23. RULED (a).
 
+### 1.4 Questions for the USER (S6)
+
+The USER ruled each item on 2026-11-08 (table 1.1).
+
+- Q-S6-1 The place and form of the laws P1 to P6 (OI-22). (a) Domain `law
+  def`s in inversion form, with the arithmetic steps as proof notes and
+  eval rows. RULED (a).
+- Q-S6-2 The fee and the cap before the `Params` of S8. (a) A `PoolRule`
+  record with a proof of `g <= 10000`, and `prMake`. RULED (a).
+- Q-S6-3 The credit side of a liquidity step (OI-16). (b) Committee only:
+  no provider liquidity in v1. RULED (b).
+- Q-S6-4 The close of a pool (OI-10). (b) A governance close in S8. RULED
+  (b).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error. The
@@ -477,7 +497,44 @@ are exempt, so the domain words read the field. `natSub`, `natDiv` and
 (Q-S5-3 (a)). The rows: `examples/base.lang` (it names each S5 type and word
 and seals an `Amount`), the `test/check` rows `read-amount`, `read-height`,
 `read-shares`, `read-token` and `read-key`, the kit file `test/ir/base.lang`
-(the differential) and the eval rows of the kit file `test/eval/base.lang`.
+(the differential and the eval rows; S6 moved to it the compare entries of
+the S5 kit file `test/eval/base.lang`, OI-23).
+
+S6 adds the section "Pool (S6, design sec 4.2)" to `domain/domain.lang`.
+`Side` has `assetIn` and `creditIn`. `Swap` has the fields `swSide`,
+`swIn`, `swNet`, `swOut` and `swNew` (dx, e, dy and y' of design sec 4.2).
+`Pool` has `plDomain`, `plToken`, `plAsset` and `plCredit`, and no shares
+field (Q-S6-3 (b)). `bps` is the `Amount` 10000. `PoolRule` has `prKeep`
+(g), `prCap` and the path field `prOk : Path (Sum Unit Unit) (amLe prKeep
+bps) (inr unit)` (Q-S6-2 (a)). The field can depend on an earlier field,
+so there is no Sigma. `prMake : Amount -> Amount -> Option PoolRule` gives
+none when g > 10000. `Reason` has the `reject` names of the design
+(`overCap`, `badWitness`, `belowFloor`, `reused`, `smallBatch`, `stale`).
+S6 uses `overCap` and `badWitness`. Then come `Verdict A`, `sYes`, `sNo`,
+`sAnd`, `sOr`, `sNot` and `vdCheck`.
+
+A run-time `swap` test is a chain of named tails. `swX` and `swY` orient
+the reserves by the side. The test words `swCapT`, `swFeeLoT`, `swFeeHiT`,
+`swSumT`, `swProdLoT` and `swProdHiT` give the tests `swT1` to `swT6` on
+(r, p, s). `swap` is test 1 (the outermost test, `reject overCap`), then
+the tails `swTail2` to `swTail6` (tests 2 to 6, `reject badWitness`).
+`swPool` gives the new pool (x + dx and y', oriented back by the side).
+Test 3 is `sNot (wdLe (e*B + B) (dx*g))`. Test 6 is `sNot (wdLe (x*y +
+(x+e)) ((x+e)*y'))`. An add that does not fit gives no. After test 1 this
+cannot occur, because each sum fits `Wide`.
+
+The S6 rows: `examples/pool.lang` (a guest program: it names the S6
+types, calls `swap` and `prMake`, and uses `lawP3` by application), the
+kit file `test/eval/pool.lang` and its 18 eval rows, and the `test/check`
+rows `pool-refl.lang` (`REFUSE_DIV`, OI-22) and `pool-forge.lang`
+(`PATH_END`: a guest `PoolRule` with a forged proof). The eval rows:
+accept on both sides, the cap edge (1100 ok, 1099 `overCap`), each
+`badWitness` test alone, `ruleOk` at 10000 and 10001, and `p2Sweep` at g
+9970, 5000 and 10000. The kit eval file is under `test/`, not in
+`examples/`. The reason: the ir and wasm sections of `test/gate.sh` lower
+each `examples/*.lang` file, and the pool kit entries use an elim at
+`Verdict`, `Pool` and `Reason` (domain families), which gives
+`REFUSE_LOWER`. S5 did the same with its kit eval file (OI-23).
 
 ## 5. Time
 
@@ -492,7 +549,7 @@ The laws are design sec 6. Buckets (Q-S0-40):
 
 | Bucket | Laws | Count |
 |---|---|---|
-| DISCHARGED (the checker proves it) | P1, P2, P3, P4, P5, P6, B1, B2, B3, B4, B5, T1, G1, G2, G3, G5 | 16 |
+| DISCHARGED (the checker proves it) | P1, P2, P3, P4 (no mint or burn in v1 (Q-S6-3 (b)); the law comes with the slice that adds provider shares, OI-24), P5, P6, B1, B2, B3, B4, B5, T1, G1, G2, G3, G5 | 16 |
 | ASSUMED (a stated assumption) | G4 (signature unforgeability), Z1 (soundness of the Noir proofs, with the TFHE share proof; Q-S1-1 (a)), M1 (WRK security; Q-S0-24 (a)), M3 (the OS seed is uniform and fresh for each run; Q-S1-4 (a)), C4 (a certified ciphertext is the T3 evaluation: t honest members; Q-S1-10 (a)) | 5 |
 | AT TARGET (the target shows it; differential tests) | C1 (`open` is a homomorphism at T3 and T4), C2 (the T2 relation agrees with the checker) | 2 |
 | EXTERNAL (outside langc) | B6 (custody and foreign finality), C3 (privacy as indistinguishability), M2 (private, authenticated member links: the TLS proxy of each member; Q-S1-3 (a)) | 3 |
@@ -505,6 +562,19 @@ refl. B2: the source leg gives `c`, the destination leg takes `c`. G1: by
 induction on the log. G2, G3: by the type of `Params` and the height order.
 B4: by the replay of the nullifier set. P1 to P6 are proved on the plain
 meaning. From S14b a sealed run holds them by C1 and C4.
+
+S6 (Q-S6-1 (a)): the laws P1, P3, P5 and P6 are domain `law def`s in
+inversion form. `vdInvF` and `vdInvV` (the lemma `vdInv`) and `vdNoConf`
+(the no-confusion step) peel the tails of `swap` (`swAt2` to `swAt7`).
+`swOk1` to `swOk6` give each test at yes, and `swPoolOk` gives `q = swPool
+p s`. `lawP1` is tests 2 and 5 at yes, `lawP3` is `q = swPool p s`,
+`lawP5` is tests 1 and 4 at yes, and `lawP6` is test 5 at yes. Each named
+law has its proof note as a comment. The arithmetic steps above stay
+proof notes, with eval rows in `test/eval/pool.lang`. P2: the proof note
+above and the kit sweep `p2Sweep` (x and y in 1 to 4, dx in 0 to 4, each
+witness in 0 to 4). 80 of 80 cases have exactly one witness that passes,
+at g 9970, 5000 and 10000. P4: no mint or burn in v1 (Q-S6-3 (b)); the
+law comes with the slice that adds provider shares (OI-24).
 
 ## 7. Refusals
 
@@ -668,9 +738,9 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S3 | Total arithmetic with `Wide`, the trap row (Q-S0-7, Q-S0-42) | DONE |
 | S4 | R1 formers, `Enc` and `open` (Q-S0-2) | DONE |
 | S5 | Base types of design sec 3; the parameter of `Sealed` (Q-S4-3 (a)) | DONE |
-| S6 | Pool operations and laws P1 to P6 | NEXT |
-| S7 | The bridge move and laws B1 to B5 | |
-| S8 | Governance: `Params`, `amend`, `replay`, laws T1, G1 to G3, G5 | |
+| S6 | Pool operations and laws P1 to P6 | DONE |
+| S7 | The bridge move and laws B1 to B5 | NEXT |
+| S8 | Governance: `Params`, `amend`, `replay`, laws T1, G1 to G3, G5; the pool close as an amendment (Q-S6-4 (b), OI-10): it removes the pool from the set and pays out the residue, and G5 gets an exception; the slice of provider shares (OI-24) | |
 | S8b | The crypto prelude part 1 (Q-S0-25 (b)): `Word` and `REFUSE_WORD`, the BN254 field and curve, Poseidon (Q-S0-21 (a)), the signature check, the C oracle rows (Q-S1-5 (a)) | |
 | S8c | The crypto prelude part 2 (Q-S1-1 (a)): the BN254 pairing and the Noir verifier (the T2 relations, the TFHE share proof) | |
 | S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
@@ -715,6 +785,8 @@ No new node, Python or shell harness. The kit's node differential stays.
   EXTERNAL in v1. A question for S7.
 - OI-10 The last share cannot leave a pool (`reject last_share`). A closing
   step for a pool is a question for S6.
+  Q-S6-4 (b): a pool close is an S8 amendment. It removes the pool from the
+  set and pays out the residue. OI-10 moves to S8 (section 12).
 - OI-11 `doc-check.pl` was not run at S0 (gavel, ratify and barter S0
   precedent).
 - OI-12 The genesis pools: the first reserves and the first credit amounts
@@ -732,6 +804,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 - OI-16 `Shares` and `Liquidity` under sealed reserves: the mint and burn
   tests read `x`, `y` and `S`, and a provider must learn `s`. How a provider
   supplies the credit side is open too. A question for S6 and S14b.
+  Q-S6-3 (b): CLOSED for v1. v1 has no provider liquidity, so there is no
+  mint or burn under sealed reserves. The sealed reserves stay with S14b.
 - OI-17 Sealed move state. By Q-S1-8 (a), `Attested` or `Quoted` is a sealed
   bit until the settlement, so a refund deadline must come after it. A
   question for S7 and S14b.
@@ -752,8 +826,36 @@ No new node, Python or shell harness. The kit's node differential stays.
   `refl` holds the normal form of its ends. A guest `refl` proof whose ends
   unfold a domain word (for example `amLe a b`) reads an S5 field, so it gets
   `REFUSE_DIV`. The S6 laws P1 to P6 decide it.
+  CLOSED in S6 (Q-S6-1 (a)). The read rule stays. P1, P3, P5 and P6 are
+  domain `law def`s, and a guest uses them by application. The reach of the
+  rule: the checker refuses a guest `refl` over a domain word when the
+  normal form of its ends keeps a read of an open `Amount`, `Shares` or
+  `Height`. Row `test/check/pool-refl.lang` (`REFUSE_DIV`): `refl` at `Path
+  (Verdict Pool) (swap r P S) (swap r P S)` with an open `PoolRule` r, a
+  closed pool P and a closed swap S. Test 1 compares x + dx with the cap of
+  r, so the normal form keeps a stuck read of an open `Amount`. A closed
+  `refl` evaluates the domain words, and the check gives ok: `capRefusal`
+  in `examples/pool.lang` is the same swap with the closed rule `prMake bps
+  bps`. It computes to `some (reject Pool overCap)`, and its normal form
+  has no read. This is not a leak: a guest gets only the value that the
+  domain words compute. A guest cannot name `Nat` (`REFUSE_KIT`), so a
+  guest row cannot use `Path Nat ...`.
 - OI-23 A branch on `Sum Unit Unit` in Wasm (Q-S5-8 (a)). The Wasm host does
   not lower an elim on a run-time `Sum Unit Unit` (`REFUSE_LOWER`); a closed
-  elim folds. The compare entries are in the eval-only kit file
+  elim folds. S5 put the compare entries in the eval-only kit file
   `test/eval/base.lang`. S6 lowers a branch on `Sum Unit Unit` before a pool
   program needs Wasm.
+  CLOSED in S6. `src/front/lower.c` lowers an elim at `Sum` (`sum_elim`):
+  a switch on the tag word of the scrutinee (0 is `inl`, 1 is `inr`), and
+  each case gets the payload, as `either` does. A run-time `Sum` is a heap
+  block (a tag and a payload), so the flag of `flagSum` lowers to an `if`
+  that makes the tag block, and the elim switches on the tag. An elim at
+  `Unit` or at a domain family still gives `REFUSE_LOWER`. The 4 compare
+  entries (`amCheck`, `amMulFull`, `tkSame`, `nfSame`) moved to the end of
+  `test/ir/base.lang`, their eval rows name `test/ir/base`, and
+  `test/eval/base.lang` is deleted. The S6 kit eval file is
+  `test/eval/pool.lang` (section 4).
+- OI-24 Provider liquidity and law P4 (Q-S6-3 (b)). v1 has no mint or
+  burn: there is no `addLiq`, `removeLiq` or `Liquidity`, and `Pool` has no
+  shares field. P4 keeps its row in section 6: the law comes with the slice
+  that adds provider shares. Which slice does that is a question for S8.

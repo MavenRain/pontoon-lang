@@ -1,0 +1,7 @@
+-- A guest refl over swap with an open PoolRule (OI-22, Q-S5-7 (a)). The
+-- core of refl holds the normal form of its ends. Test 1 compares x + dx
+-- with the cap of the open rule r, so the normal form has a stuck read of
+-- an open Amount, and the guest read rule refuses it. The same refl with
+-- a closed rule computes to a value with no read and checks (capRefusal in
+-- examples/pool.lang).
+def bad : (r : PoolRule) -> (d : Domain) -> (t : Token) -> Path (Verdict Pool) (swap r (poolOf d t bps bps) (swapOf assetIn bps bps bps bps)) (swap r (poolOf d t bps bps) (swapOf assetIn bps bps bps bps)) := fun (r : PoolRule) (d : Domain) (t : Token) => refl

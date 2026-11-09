@@ -343,3 +343,201 @@ def htAdd : Height -> Height -> Option Height := fun (a b : Height) => map (fun 
 def dmEq : Domain -> Domain -> Sum Unit Unit := fun (a b : Domain) => flagSum (natEq (domainNat a) (domainNat b))
 def tkEq : Token -> Token -> Sum Unit Unit := fun (a b : Token) => flagSum (natEq (tokenNat a) (tokenNat b))
 def nfEq : Nullifier -> Nullifier -> Sum Unit Unit := fun (a b : Nullifier) => flagSum (natEq (nullifierNat a) (nullifierNat b))
+
+-- Pool (S6, design sec 4.2). Q-S6-3 (b): in v1 only the committee changes
+-- the liquidity (genesis and amendment, S8). Thus there is no addLiq, no
+-- removeLiq, no Liquidity and no shares field. A Side orients the reserves
+-- (x, y) of a swap: assetIn gives (asset, credit), creditIn gives (credit,
+-- asset).
+family Side := assetIn | creditIn
+-- A swap: the side, the input dx and the witnesses e (the net input), dy
+-- (the output) and y' (the new reserve).
+family Swap := swapOf (swSide : Side) (swIn : Amount) (swNet : Amount) (swOut : Amount) (swNew : Amount)
+family Pool := poolOf (plDomain : Domain) (plToken : Token) (plAsset : Amount) (plCredit : Amount)
+-- B = 10000 basis points.
+def bps : Amount := amountOf 10000
+-- Q-S6-2 (a): the keep part g, the cap and the proof that g <= B.
+family PoolRule := poolRuleOf (prKeep : Amount) (prCap : Amount) (prOk : Path (Sum Unit Unit) (amLe prKeep bps) (inr unit))
+-- prMake g cap is none when g > B. The elim is on the flag, with a path to
+-- the flag; the start path is refl at amLe g bps.
+def prMake : Amount -> Amount -> Option PoolRule :=
+  fun (g : Amount) (cap : Amount) =>
+    (elim (fun (k : Sum Unit Unit) => Path (Sum Unit Unit) (amLe g bps) k -> Option PoolRule)
+      (fun (u : Unit) (h : Path (Sum Unit Unit) (amLe g bps) (inl u)) => none)
+      (fun (u : Unit) => elim (fun (v : Unit) => Path (Sum Unit Unit) (amLe g bps) (inr v) -> Option PoolRule) (fun (h : Path (Sum Unit Unit) (amLe g bps) (inr unit)) => some (poolRuleOf g cap h)) u)
+      (amLe g bps)) refl
+-- The design reasons. S6 uses overCap and badWitness.
+family Reason := overCap | badWitness | belowFloor | reused | smallBatch | stale
+-- A verdict (barter 682ea87): accept a value or reject with a reason.
+family Verdict (A : Type 0) := accept (vdVal : A) | reject (vdWhy : Reason)
+def sYes : Sum Unit Unit := inr unit
+def sNo : Sum Unit Unit := inl unit
+def sAnd : Sum Unit Unit -> Sum Unit Unit -> Sum Unit Unit :=
+  fun (a : Sum Unit Unit) (b : Sum Unit Unit) => elim (fun (s : Sum Unit Unit) => Sum Unit Unit) (fun (u : Unit) => inl unit) (fun (u : Unit) => b) a
+def sOr : Sum Unit Unit -> Sum Unit Unit -> Sum Unit Unit :=
+  fun (a : Sum Unit Unit) (b : Sum Unit Unit) => elim (fun (s : Sum Unit Unit) => Sum Unit Unit) (fun (u : Unit) => b) (fun (u : Unit) => inr unit) a
+def sNot : Sum Unit Unit -> Sum Unit Unit :=
+  fun (a : Sum Unit Unit) => elim (fun (s : Sum Unit Unit) => Sum Unit Unit) (fun (u : Unit) => inr unit) (fun (u : Unit) => inl unit) a
+-- vdCheck A s w v is v when s says yes, else reject A w.
+def vdCheck : (A : Type 0) -> Sum Unit Unit -> Reason -> Verdict A -> Verdict A :=
+  fun (A : Type 0) (s : Sum Unit Unit) (w : Reason) (v : Verdict A) =>
+    elim (fun (k : Sum Unit Unit) => Verdict A) (fun (u : Unit) => reject A w) (fun (u : Unit) => v) s
+-- The reserves (x, y) of a swap, oriented by the side.
+def swX : Pool -> Side -> Amount := fun (p : Pool) (d : Side) => elim (fun (t : Side) => Amount) (plAsset p) (plCredit p) d
+def swY : Pool -> Side -> Amount := fun (p : Pool) (d : Side) => elim (fun (t : Side) => Amount) (plCredit p) (plAsset p) d
+-- The six tests of design sec 4.2. An add that does not fit gives no. It
+-- cannot occur after test 1: each sum fits Wide (design sec 4.2, Width).
+-- 1. x + dx <= cap.
+def swCapT : Amount -> Amount -> Amount -> Sum Unit Unit :=
+  fun (x : Amount) (dx : Amount) (cap : Amount) => option sNo (fun (n : Amount) => amLe n cap) (amAdd x dx)
+-- 2. e * B <= dx * g.
+def swFeeLoT : Amount -> Amount -> Amount -> Sum Unit Unit :=
+  fun (dx : Amount) (e : Amount) (g : Amount) => wdLe (amMul e bps) (amMul dx g)
+-- 3. dx * g < e * B + B.
+def swFeeHiT : Amount -> Amount -> Amount -> Sum Unit Unit :=
+  fun (dx : Amount) (e : Amount) (g : Amount) => option sNo (fun (t : Wide) => sNot (wdLe t (amMul dx g))) (wdAdd (amMul e bps) (amWide bps))
+-- 4. y' + dy = y.
+def swSumT : Amount -> Amount -> Amount -> Sum Unit Unit :=
+  fun (y : Amount) (dy : Amount) (y2 : Amount) => option sNo (fun (n : Amount) => amEq n y) (amAdd y2 dy)
+-- 5. (x + e) * y' >= x * y.
+def swProdLoT : Amount -> Amount -> Amount -> Amount -> Sum Unit Unit :=
+  fun (x : Amount) (y : Amount) (e : Amount) (y2 : Amount) => option sNo (fun (n : Amount) => wdLe (amMul x y) (amMul n y2)) (amAdd x e)
+-- 6. (x + e) * y' < x * y + (x + e).
+def swProdHiT : Amount -> Amount -> Amount -> Amount -> Sum Unit Unit :=
+  fun (x : Amount) (y : Amount) (e : Amount) (y2 : Amount) => option sNo (fun (n : Amount) => option sNo (fun (t : Wide) => sNot (wdLe t (amMul n y2))) (wdAdd (amMul x y) (amWide n))) (amAdd x e)
+def swT1 : PoolRule -> Pool -> Swap -> Sum Unit Unit :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => swCapT (swX p (swSide s)) (swIn s) (prCap r)
+def swT2 : PoolRule -> Pool -> Swap -> Sum Unit Unit :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => swFeeLoT (swIn s) (swNet s) (prKeep r)
+def swT3 : PoolRule -> Pool -> Swap -> Sum Unit Unit :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => swFeeHiT (swIn s) (swNet s) (prKeep r)
+def swT4 : PoolRule -> Pool -> Swap -> Sum Unit Unit :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => swSumT (swY p (swSide s)) (swOut s) (swNew s)
+def swT5 : PoolRule -> Pool -> Swap -> Sum Unit Unit :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => swProdLoT (swX p (swSide s)) (swY p (swSide s)) (swNet s) (swNew s)
+def swT6 : PoolRule -> Pool -> Swap -> Sum Unit Unit :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => swProdHiT (swX p (swSide s)) (swY p (swSide s)) (swNet s) (swNew s)
+-- The new pool (x + dx, y'), oriented back by the side. Test 1 gives the
+-- sum; the old x is the default of a sum that does not fit.
+def swPlace : Pool -> Side -> Amount -> Amount -> Pool :=
+  fun (p : Pool) (d : Side) (x2 : Amount) (y2 : Amount) => elim (fun (t : Side) => Pool) (poolOf (plDomain p) (plToken p) x2 y2) (poolOf (plDomain p) (plToken p) y2 x2) d
+def swPool : Pool -> Swap -> Pool :=
+  fun (p : Pool) (s : Swap) => swPlace p (swSide s) (option (swX p (swSide s)) (fun (n : Amount) => n) (amAdd (swX p (swSide s)) (swIn s))) (swNew s)
+-- swap (design sec 4) as a chain of named tails, the first test outermost.
+def swTail6 : PoolRule -> Pool -> Swap -> Verdict Pool :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => vdCheck Pool (swT6 r p s) badWitness (accept Pool (swPool p s))
+def swTail5 : PoolRule -> Pool -> Swap -> Verdict Pool :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => vdCheck Pool (swT5 r p s) badWitness (swTail6 r p s)
+def swTail4 : PoolRule -> Pool -> Swap -> Verdict Pool :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => vdCheck Pool (swT4 r p s) badWitness (swTail5 r p s)
+def swTail3 : PoolRule -> Pool -> Swap -> Verdict Pool :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => vdCheck Pool (swT3 r p s) badWitness (swTail4 r p s)
+def swTail2 : PoolRule -> Pool -> Swap -> Verdict Pool :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => vdCheck Pool (swT2 r p s) badWitness (swTail3 r p s)
+def swap : PoolRule -> Pool -> Swap -> Verdict Pool :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) => vdCheck Pool (swT1 r p s) overCap (swTail2 r p s)
+
+-- Laws of the verdict (S6, Q-S6-1 (a)). vdOk and vdBad (barter 682ea87)
+-- are the forward form.
+law def vdOk : (A : Type 0) -> (f : Sum Unit Unit) -> (w : Reason) -> (v : Verdict A) -> Path (Sum Unit Unit) f (inr unit) -> Path (Verdict A) (vdCheck A f w v) v :=
+  fun (A : Type 0) (f : Sum Unit Unit) (w : Reason) (v : Verdict A) (p : Path (Sum Unit Unit) f (inr unit)) =>
+    cong (fun (b : Sum Unit Unit) => vdCheck A b w v) p
+law def vdBad : (A : Type 0) -> (f : Sum Unit Unit) -> (w : Reason) -> (v : Verdict A) -> Path (Sum Unit Unit) f (inl unit) -> Path (Verdict A) (vdCheck A f w v) (reject A w) :=
+  fun (A : Type 0) (f : Sum Unit Unit) (w : Reason) (v : Verdict A) (p : Path (Sum Unit Unit) f (inl unit)) =>
+    cong (fun (b : Sum Unit Unit) => vdCheck A b w v) p
+-- Empty has no base constructor, so its elim gives each type.
+law def emptyElim : (X : Type 0) -> Empty -> X :=
+  fun (X : Type 0) (z : Empty) => elim (fun (t : Empty) => X) (fun (t : Empty) (ih : X) => ih) z
+-- No confusion: vdCode maps accept to Empty and reject to Unit, so a path
+-- from reject w to accept q transports unit to Empty.
+def vdCode : (A : Type 0) -> Verdict A -> Type 0 :=
+  fun (A : Type 0) (v : Verdict A) => elim (fun (t : Verdict A) => Type 0) (fun (a : A) => Empty) (fun (r : Reason) => Unit) v
+law def vdNoConf : (A : Type 0) -> (w : Reason) -> (q : A) -> Path (Verdict A) (reject A w) (accept A q) -> Empty :=
+  fun (A : Type 0) (w : Reason) (q : A) (h : Path (Verdict A) (reject A w) (accept A q)) =>
+    transport Unit Empty (cong (vdCode A) h) unit
+-- vdInv: vdCheck A f w v = accept q gives f = inr unit (vdInvF) and
+-- v = accept q (vdInvV), by elim on f.
+law def vdInvF : (A : Type 0) -> (f : Sum Unit Unit) -> (w : Reason) -> (v : Verdict A) -> (q : A) -> Path (Verdict A) (vdCheck A f w v) (accept A q) -> Path (Sum Unit Unit) f (inr unit) :=
+  fun (A : Type 0) (f : Sum Unit Unit) (w : Reason) (v : Verdict A) (q : A) =>
+    elim (fun (k : Sum Unit Unit) => Path (Verdict A) (vdCheck A k w v) (accept A q) -> Path (Sum Unit Unit) k (inr unit))
+      (fun (u : Unit) (h : Path (Verdict A) (reject A w) (accept A q)) => emptyElim (Path (Sum Unit Unit) (inl u) (inr unit)) (vdNoConf A w q h))
+      (fun (u : Unit) => elim (fun (t : Unit) => Path (Verdict A) (vdCheck A (inr t) w v) (accept A q) -> Path (Sum Unit Unit) (inr t) (inr unit)) (fun (h : Path (Verdict A) v (accept A q)) => refl) u)
+      f
+law def vdInvV : (A : Type 0) -> (f : Sum Unit Unit) -> (w : Reason) -> (v : Verdict A) -> (q : A) -> Path (Verdict A) (vdCheck A f w v) (accept A q) -> Path (Verdict A) v (accept A q) :=
+  fun (A : Type 0) (f : Sum Unit Unit) (w : Reason) (v : Verdict A) (q : A) =>
+    elim (fun (k : Sum Unit Unit) => Path (Verdict A) (vdCheck A k w v) (accept A q) -> Path (Verdict A) v (accept A q))
+      (fun (u : Unit) (h : Path (Verdict A) (reject A w) (accept A q)) => emptyElim (Path (Verdict A) v (accept A q)) (vdNoConf A w q h))
+      (fun (u : Unit) (h : Path (Verdict A) v (accept A q)) => h)
+      f
+-- accept is injective: vdGet d v is the value of an accept, else d.
+def vdGet : (A : Type 0) -> A -> Verdict A -> A :=
+  fun (A : Type 0) (d : A) (v : Verdict A) => elim (fun (t : Verdict A) => A) (fun (a : A) => a) (fun (r : Reason) => d) v
+law def vdAcc : (A : Type 0) -> (a : A) -> (q : A) -> Path (Verdict A) (accept A a) (accept A q) -> Path A a q :=
+  fun (A : Type 0) (a : A) (q : A) (h : Path (Verdict A) (accept A a) (accept A q)) => cong (vdGet A a) h
+-- sAndOk: two yes flags give a yes sAnd.
+law def sAndOk : (a : Sum Unit Unit) -> (b : Sum Unit Unit) -> Path (Sum Unit Unit) a (inr unit) -> Path (Sum Unit Unit) b (inr unit) -> Path (Sum Unit Unit) (sAnd a b) (inr unit) :=
+  fun (a : Sum Unit Unit) (b : Sum Unit Unit) (pa : Path (Sum Unit Unit) a (inr unit)) (pb : Path (Sum Unit Unit) b (inr unit)) =>
+    trans (Sum Unit Unit) (sAnd a b) b (inr unit) (cong (fun (c : Sum Unit Unit) => sAnd c b) pa) pb
+-- swapInv (Q-S6-1 (a)): an accepted swap passed each test of design sec
+-- 4.2 (swOk1 to swOk6) and gave the pool of the design (swPoolOk).
+-- swAt2 to swAt7 peel the tails with vdInvV.
+law def swAt2 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Verdict Pool) (swTail2 r p s) (accept Pool q) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvV Pool (swT1 r p s) overCap (swTail2 r p s) q h
+law def swAt3 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Verdict Pool) (swTail3 r p s) (accept Pool q) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvV Pool (swT2 r p s) badWitness (swTail3 r p s) q (swAt2 r p s q h)
+law def swAt4 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Verdict Pool) (swTail4 r p s) (accept Pool q) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvV Pool (swT3 r p s) badWitness (swTail4 r p s) q (swAt3 r p s q h)
+law def swAt5 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Verdict Pool) (swTail5 r p s) (accept Pool q) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvV Pool (swT4 r p s) badWitness (swTail5 r p s) q (swAt4 r p s q h)
+law def swAt6 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Verdict Pool) (swTail6 r p s) (accept Pool q) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvV Pool (swT5 r p s) badWitness (swTail6 r p s) q (swAt5 r p s q h)
+law def swAt7 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Verdict Pool) (accept Pool (swPool p s)) (accept Pool q) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvV Pool (swT6 r p s) badWitness (accept Pool (swPool p s)) q (swAt6 r p s q h)
+law def swOk1 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Sum Unit Unit) (swT1 r p s) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvF Pool (swT1 r p s) overCap (swTail2 r p s) q h
+law def swOk2 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Sum Unit Unit) (swT2 r p s) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvF Pool (swT2 r p s) badWitness (swTail3 r p s) q (swAt2 r p s q h)
+law def swOk3 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Sum Unit Unit) (swT3 r p s) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvF Pool (swT3 r p s) badWitness (swTail4 r p s) q (swAt3 r p s q h)
+law def swOk4 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Sum Unit Unit) (swT4 r p s) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvF Pool (swT4 r p s) badWitness (swTail5 r p s) q (swAt4 r p s q h)
+law def swOk5 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Sum Unit Unit) (swT5 r p s) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvF Pool (swT5 r p s) badWitness (swTail6 r p s) q (swAt5 r p s q h)
+law def swOk6 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Sum Unit Unit) (swT6 r p s) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdInvF Pool (swT6 r p s) badWitness (accept Pool (swPool p s)) q (swAt6 r p s q h)
+law def swPoolOk : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path Pool (swPool p s) q :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    vdAcc Pool (swPool p s) q (swAt7 r p s q h)
+-- The pool laws (design sec 6). The kernel proves the step structure; the
+-- arithmetic is the PLAN sec 6 proof note of each law.
+-- P1: e <= dx because g <= B (prOk), so (x + dx) * y' >= (x + e) * y' >= x * y.
+law def lawP1 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Sum Unit Unit) (sAnd (swT2 r p s) (swT5 r p s)) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    sAndOk (swT2 r p s) (swT5 r p s) (swOk2 r p s q h) (swOk5 r p s q h)
+-- P3: the new pool is swPool p s, whose x reserve is x + dx: the full
+-- input enters the reserve, so the fee stays in the pool.
+law def lawP3 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path Pool q (swPool p s) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    sym (swPoolOk r p s q h)
+-- P5: x + dx <= cap, and y' + dy = y gives y' <= y <= cap; each reserve
+-- is below 2^64, so each product fits Wide.
+law def lawP5 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Sum Unit Unit) (sAnd (swT1 r p s) (swT4 r p s)) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    sAndOk (swT1 r p s) (swT4 r p s) (swOk1 r p s q h) (swOk4 r p s q h)
+-- P6: test 5 gives (x + e) * y' >= x * y >= 1, so y' >= 1, and
+-- x + dx >= x >= 1.
+law def lawP6 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path (Sum Unit Unit) (swT5 r p s) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) =>
+    swOk5 r p s q h

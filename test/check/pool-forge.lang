@@ -1,0 +1,3 @@
+-- A guest cannot forge the proof of a PoolRule (Q-S6-2 (a)): refl does not
+-- give amLe g bps = inr unit for an open g.
+def forge : (g cap : Amount) -> PoolRule := fun (g cap : Amount) => poolRuleOf g cap refl

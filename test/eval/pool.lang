@@ -1,0 +1,38 @@
+-- The pool step in kit mode (S6, Q-S6-1 (a)): the closed rows of design
+-- sec 4.2. A kit file reads the base families, so each row gives a Nat:
+-- why is 0 for accept, else the place of the reason (overCap 1,
+-- badWitness 2); newA and newC are the reserves of the new pool. A pool
+-- is (asset a, credit c); buy is assetIn, sell is creditIn. The file is in
+-- test/eval/, not examples/: the ir and wasm sections of the gate lower
+-- each example, and an elim at a domain family gives REFUSE_LOWER.
+def mkPool : (a c : Nat) -> Pool := fun (a c : Nat) => poolOf (domainOf 1) (tokenOf 2) (amountOf a) (amountOf c)
+def stepOn : Side -> (g cap a c dx e dy y2 : Nat) -> Verdict Pool :=
+  fun (d : Side) (g cap a c dx e dy y2 : Nat) => option (reject Pool stale) (fun (r : PoolRule) => swap r (mkPool a c) (swapOf d (amountOf dx) (amountOf e) (amountOf dy) (amountOf y2))) (prMake (amountOf g) (amountOf cap))
+def why : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => 0) (fun (w : Reason) => elim (fun (k : Reason) => Nat) 1 2 3 4 5 6 w) v
+def newA : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => amountNat (plAsset q)) (fun (w : Reason) => 0) v
+def newC : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => amountNat (plCredit q)) (fun (w : Reason) => 0) v
+def buyWhy : (g cap a c dx e dy y2 : Nat) -> Nat := fun (g cap a c dx e dy y2 : Nat) => why (stepOn assetIn g cap a c dx e dy y2)
+def buyA : (g cap a c dx e dy y2 : Nat) -> Nat := fun (g cap a c dx e dy y2 : Nat) => newA (stepOn assetIn g cap a c dx e dy y2)
+def buyC : (g cap a c dx e dy y2 : Nat) -> Nat := fun (g cap a c dx e dy y2 : Nat) => newC (stepOn assetIn g cap a c dx e dy y2)
+def sellWhy : (g cap a c dx e dy y2 : Nat) -> Nat := fun (g cap a c dx e dy y2 : Nat) => why (stepOn creditIn g cap a c dx e dy y2)
+def sellA : (g cap a c dx e dy y2 : Nat) -> Nat := fun (g cap a c dx e dy y2 : Nat) => newA (stepOn creditIn g cap a c dx e dy y2)
+def sellC : (g cap a c dx e dy y2 : Nat) -> Nat := fun (g cap a c dx e dy y2 : Nat) => newC (stepOn creditIn g cap a c dx e dy y2)
+def ruleOk : (g cap : Nat) -> Nat := fun (g cap : Nat) => option 0 (fun (r : PoolRule) => 1) (prMake (amountOf g) (amountOf cap))
+-- The P2 sweep (Q-S6-1 (a)): for each pool (x, y) with x, y in 1 .. 4 and
+-- each dx in 0 .. 4, exactly one witness (e, dy, y') in 0 .. 4 passes.
+-- p2Sweep g counts the (x, y, dx) with one witness: 80 of 80.
+def amSucc : Amount -> Amount := fun (a : Amount) => option a (fun (b : Amount) => b) (amAdd a (amountOf 1))
+def szAm : Size -> Amount := fun (n : Size) => elim (fun (t : Size) => Amount) (amountOf 0) (fun (t : Size) (ih : Amount) => amSucc ih) n
+def n3 : Size := szS (szS (szS sz0))
+def n4 : Size := szS n3
+-- each n f a folds f over 0 .. n.
+def each : Size -> (Amount -> Amount -> Amount) -> Amount -> Amount :=
+  fun (n : Size) (f : Amount -> Amount -> Amount) => elim (fun (t : Size) => Amount -> Amount) (fun (a : Amount) => f (amountOf 0) a) (fun (t : Size) (ih : Amount -> Amount) (a : Amount) => f (szAm (szS t)) (ih a)) n
+def tally : PoolRule -> Pool -> (dx e dy y2 a : Amount) -> Amount :=
+  fun (r : PoolRule) (p : Pool) (dx e dy y2 a : Amount) => elim (fun (t : Verdict Pool) => Amount) (fun (q : Pool) => amSucc a) (fun (w : Reason) => a) (swap r p (swapOf assetIn dx e dy y2))
+def wits : PoolRule -> Pool -> Amount -> Amount :=
+  fun (r : PoolRule) (p : Pool) (dx : Amount) => each n4 (fun (e : Amount) => each n4 (fun (dy : Amount) => each n4 (fun (y2 : Amount) (a : Amount) => tally r p dx e dy y2 a))) (amountOf 0)
+def oneWit : PoolRule -> Pool -> Amount -> Amount -> Amount :=
+  fun (r : PoolRule) (p : Pool) (dx : Amount) (a : Amount) => elim (fun (k : Sum Unit Unit) => Amount) (fun (u : Unit) => a) (fun (u : Unit) => amSucc a) (amEq (wits r p dx) (amountOf 1))
+def p2Sweep : (g : Nat) -> Nat :=
+  fun (g : Nat) => option 0 (fun (r : PoolRule) => amountNat (each n3 (fun (x : Amount) => each n3 (fun (y : Amount) => each n4 (fun (dx : Amount) (a : Amount) => oneWit r (poolOf (domainOf 1) (tokenOf 2) (amSucc x) (amSucc y)) dx a))) (amountOf 0))) (prMake (amountOf g) (amountOf 1000))

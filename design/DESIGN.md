@@ -87,8 +87,11 @@ an example program, and each role of section 2 needs a name. `Wide` and
 ## 4. Operations (draft)
 
 - `swap : Params -> Pool -> Swap -> Verdict Pool`: the tests of section 4.2.
-- `addLiq`, `removeLiq : Params -> Pool -> Liquidity -> Verdict Pool`: the
-  tests of section 4.3.
+  S6 builds `swap : PoolRule -> Pool -> Swap -> Verdict Pool`. A `PoolRule`
+  holds the keep part `g`, the cap and a proof of `g <= 10000` (PLAN
+  Q-S6-2 (a)).
+- v1 has no `addLiq` and no `removeLiq`: only the committee supplies
+  liquidity (section 4.3, PLAN Q-S6-3 (b)).
 - `attest : Params -> Log -> Attestation -> Certificate -> Height ->
   Verdict Move`.
 - `quote : Params -> Move -> Quote -> Certificate -> Height -> Verdict Move`.
@@ -152,6 +155,11 @@ The witness `y' + dy = y` replaces a subtraction (PLAN Q-S0-8). A sum in
 `Wide` is compared to the cap before it narrows to `Amount`.
 
 ### 4.3 Liquidity
+
+In v1 only the committee supplies liquidity (PLAN Q-S6-3 (b) reverses
+Q-S0-10 (a)). v1 has no `addLiq`, no `removeLiq`, no `Liquidity` and no
+shares field in `Pool`. A pool gets shares in the slice that adds provider
+shares (PLAN OI-24). The text below is the design for that slice.
 
 Scaling both reserves by a factor keeps the price, not the product (the
 pasted design says "preserving the product"; bridge-lang `docs/PLAN.md` sec
@@ -255,9 +263,9 @@ barter-lang.
 | P1 | A swap or a deposit gives `x' * y' >= x * y`. | section 4.1; CHANGE from `design/pool-bridge-design.md` "Pool and AMM invariant" |
 | P2 | At most one witness passes the swap test, so `swap` is a function. | section 4.2; bridge-lang `docs/PLAN.md` sec 4.2 |
 | P3 | The fee stays in the pool: the full input enters the reserve. | section 4.2 |
-| P4 | Mint and burn round toward the pool. | section 4.3 |
+| P4 | Mint and burn round toward the pool. No mint or burn in v1 (PLAN Q-S6-3 (b)); the law comes with the slice that adds provider shares (PLAN OI-24). | section 4.3 |
 | P5 | No reachable reserve passes the cap, and each product fits `Wide`. | section 4.2 |
-| P6 | Both reserves of each reachable pool are at least 1. | sections 4.2 and 4.3 |
+| P6 | Both reserves of each pool in the set are at least 1. | sections 4.2 and 4.3; PLAN Q-S6-4 (b) |
 | B1 | Both legs of a move are in one entry or in none (refl by the shape of the log). | section 4.4 |
 | B2 | A move keeps the sum of the credit reserves. | section 4.4; bridge-lang `docs/PLAN.md` sec 4.4 |
 | B3 | Each move state has a defined result at each height. | section 4.4 |
@@ -277,7 +285,7 @@ barter-lang.
 | G2 | No retroactive amendment: a rule certified at h applies from h + 1. | ratify-lang a2322ef |
 | G3 | Threshold floor: each reachable `Params` has t >= t_min. | section 5 |
 | G4 | A certificate needs t distinct members of the committee in force. | ratify-lang, barter-lang |
-| G5 | An amendment does not change reserves or shares. | section 5 |
+| G5 | An amendment does not change reserves or shares. Exception: the pool close of S8 removes a pool from the set and pays out the residue (PLAN Q-S6-4 (b)). | section 5 |
 
 `docs/PLAN.md` section 6 puts each law in a bucket.
 
@@ -305,6 +313,11 @@ All four are C99 that TinyCC builds.
 - On-chain code of any kind (that is bridge-lang).
 - A rollback entry in the log.
 - A wall clock.
+- Provider liquidity and shares: `addLiq`, `removeLiq`, `Liquidity` and
+  the shares of a pool (PLAN Q-S6-3 (b), OI-24).
+
+A pool close is in v1, but as an S8 amendment, not as a pool operation
+(PLAN Q-S6-4 (b), OI-10).
 
 ## 9. The request (USER, 2026-11-06, verbatim)
 

@@ -1248,6 +1248,18 @@ static int fold_nat(Low *l, Buf *b, const Value *v, Operand *out) {
          st_repeat(l, &in, n.w, &body) && splice(l, b, &in);
 }
 
+/* The fields of the two Sum arms: each case gets the payload. */
+static const uint32_t SUM_FIELDS[2] = {1u, 1u};
+
+/* elim P CL CR X at Sum (OI-23): a SWITCH on the tag of X (0 = inl, 1 = inr),
+   as either. A Sum Unit Unit flag lowers to an i32 tag and a result slot. An
+   elim at Unit or at a domain family stays refused. */
+static int sum_elim(Low *l, Buf *b, const Value *v, Operand *out) {
+  if (v->field != 0u || v->inst != 2u)
+    return refuse(l, "an elim, KMap, Fin or Glue operation");
+  return cases_of(l, b, v->args[3], v->args + 1, SUM_FIELDS, 2, out);
+}
+
 /* An eliminator on a variable. */
 static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   switch (v->op) {
@@ -1340,6 +1352,7 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_FM_LEN:
     return refuse(l, "len (the op count of a FreeMon trace at run time)");
   case OP_ELIM:
+    return sum_elim(l, b, v, out);
   case OP_KMAP:
   case OP_KMAP_OF:
   case OP_KMAP_GET:

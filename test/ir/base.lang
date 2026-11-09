@@ -1,10 +1,10 @@
 -- The S5 base words in kit mode (Q-S5-1 (a)). Each entry has Nat
 -- parameters, wraps them by the family constructor and gives a Nat, so the
--- differential row runs each entry on the grid of test/grid.awk. This file
--- has no compare entry: the Wasm host does not lower an elim on Sum Unit
--- Unit (Q-S5-8 (a)), so test/eval/base.lang holds them. An Option entry
--- ending in None gives 1 for none, else 0; an entry ending in Val gives
--- the value, or 0 for none.
+-- differential row runs each entry on the grid of test/grid.awk. An Option
+-- entry ending in None gives 1 for none, else 0; an entry ending in Val
+-- gives the value, or 0 for none. A compare word gives Sum Unit Unit, and
+-- the Wasm host lowers an elim on it (S6, OI-23): a compare entry gives 1
+-- for inr unit (yes) and 0 for inl unit.
 def amSumNone : (a b : Nat) -> Nat := fun (a b : Nat) => option 1 (fun (s : Amount) => 0) (amAdd (amountOf a) (amountOf b))
 def amSumVal : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (s : Amount) => amountNat s) (amAdd (amountOf a) (amountOf b))
 def amProdVal : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (s : Amount) => amountNat s) (amNarrow (amMul (amountOf a) (amountOf b)))
@@ -13,3 +13,8 @@ def amNarrowVal : (h l : Nat) -> Nat := fun (h l : Nat) => option 0 (fun (s : Am
 def wdSumNone : (a b : Nat) -> Nat := fun (a b : Nat) => option 1 (fun (w : Wide) => 0) (wdAdd (amMul (amountOf a) (amountOf a)) (amWide (amountOf b)))
 def shSumVal : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (s : Shares) => sharesNat s) (shAdd (sharesOf a) (sharesOf b))
 def htSumVal : (a b : Nat) -> Nat := fun (a b : Nat) => option 0 (fun (s : Height) => heightNat s) (htAdd (heightOf a) (heightOf b))
+def amCheck : (a b : Nat) -> Nat := fun (a b : Nat) => elim (fun (x : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) (amLe (amountOf a) (amountOf b))
+-- (2^64 - 1)^2 = 2^128 - 2^65 + 1 = pair (2^64 - 2) 1: the full Wide.
+def amMulFull : (a b : Nat) -> Nat := fun (a b : Nat) => elim (fun (x : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) (wdEq (amMul (amountOf a) (amountOf b)) (pair 18446744073709551614 1))
+def tkSame : (a b : Nat) -> Nat := fun (a b : Nat) => elim (fun (x : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) (tkEq (tokenOf a) (tokenOf b))
+def nfSame : (a b : Nat) -> Nat := fun (a b : Nat) => elim (fun (x : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) (nfEq (nullifierOf a) (nullifierOf b))
