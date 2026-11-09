@@ -1,0 +1,84 @@
+-- Governance (S8 Part B): rows for govReplay. The kit file reads the base
+-- families, so each row gives a Nat. why is 0 for accept, else the place
+-- of the reason (overCap 1 .. lastShare 10, badCert 11, belowTMin 12,
+-- badPrice 13, badClose 14, noDomain 15). The genesis has the members 1,
+-- 2 and 3, t = 2, one pool (domain 1, token 2), the depth 6 for domain 1,
+-- the refund delay 10, one price and the committee key 1. Key 1 holds h1
+-- of the 1000 shares and key 2 holds the rest.
+def gWhyR : Reason -> Nat := fun (w : Reason) => elim (fun (k : Reason) => Nat) 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 w
+def gWhy : Verdict GovState -> Nat := fun (v : Verdict GovState) => elim (fun (t : Verdict GovState) => Nat) (fun (s : GovState) => 0) (fun (w : Reason) => gWhyR w) v
+def gOn : (GovState -> Nat) -> Verdict GovState -> Nat := fun (f : GovState -> Nat) (v : Verdict GovState) => elim (fun (t : Verdict GovState) => Nat) (fun (s : GovState) => f s) (fun (w : Reason) => 0) v
+def gMem : Members := mbCons (keyOf 1) (mbCons (keyOf 2) (mbCons (keyOf 3) mbNil))
+def gRule : PoolRule := poolRuleOf (amountOf 30) (amountOf 100000) refl
+def gSet : PoolSet := psCons (poolSpecOf (domainOf 1) (tokenOf 2) gRule) psNil
+def gDep : Depths := dpCons (domainOf 1) (heightOf 6) dpNil
+def gPar : Params := paramsOf gMem (heightOf 2) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (keyOf 1) refl refl
+def gPool : Pool := poolOf (domainOf 1) (tokenOf 2) (amountOf 1000) (amountOf 2000) (sharesOf 1000)
+def gGen : Nat -> Genesis := fun (h1 : Nat) => genesisOf gPar (pzCons gPool pzNil) (hzCons (holdingOf (domainOf 1) (tokenOf 2) (keyOf 1) (sharesOf h1)) (hzCons (holdingOf (domainOf 1) (tokenOf 2) (keyOf 2) (sharesOf (natSub 1000 h1))) hzNil))
+def gLen : Pools -> Nat := fun (s : Pools) => elim (fun (u : Pools) => Nat) 0 (fun (x : Pool) (r : Pools) (ih : Nat) => option 0 (fun (n : Nat) => n) (natAdd ih 1)) s
+def gPay1 : Payouts -> Nat := fun (s : Payouts) => elim (fun (u : Payouts) => Nat) 0 (fun (x : Payout) (r : Payouts) (ih : Nat) => amountNat (poAsset x)) s
+-- The amendment rows: signers k1 and k2, the new t, one new price, cl = 1
+-- closes the pool.
+def gClose : Nat -> Closes := fun (cl : Nat) => flagIf (natEq cl 0) clNil (clCons (domainOf 1) (tokenOf 2) clNil)
+def gAm : (t p cl : Nat) -> Amendment := fun (t p cl : Nat) => amendmentOf gMem (heightOf t) gSet gDep (heightOf 10) (pcCons (amountOf p) pcNil) (keyOf 1) (gClose cl) (rootOf 9)
+def gCert : (k1 k2 : Nat) -> Certificate := fun (k1 k2 : Nat) => certificateOf (smAmend (rootOf 9) (heightOf 5)) (csCons (keyOf k1) (sigOf 0) (csCons (keyOf k2) (sigOf 0) csNil))
+def gAmRun : (h1 k1 k2 t p cl : Nat) -> Verdict GovState := fun (h1 k1 k2 t p cl : Nat) => govReplay (gGen h1) (logCons (enAmend (gAm t p cl) (gCert k1 k2) (heightOf 5)) logNil)
+def amWhy : (h1 k1 k2 t p cl : Nat) -> Nat := fun (h1 k1 k2 t p cl : Nat) => gWhy (gAmRun h1 k1 k2 t p cl)
+def amT : (h1 k1 k2 t p cl : Nat) -> Nat := fun (h1 k1 k2 t p cl : Nat) => gOn (fun (s : GovState) => heightNat (pmT (ssNext s))) (gAmRun h1 k1 k2 t p cl)
+def amPools : (h1 k1 k2 t p cl : Nat) -> Nat := fun (h1 k1 k2 t p cl : Nat) => gOn (fun (s : GovState) => gLen (ssPools s)) (gAmRun h1 k1 k2 t p cl)
+def amPay : (h1 k1 k2 t p cl : Nat) -> Nat := fun (h1 k1 k2 t p cl : Nat) => gOn (fun (s : GovState) => gPay1 (ssPay s)) (gAmRun h1 k1 k2 t p cl)
+-- The bridge rows: the attestation of domain d at height 1 with the
+-- nullifier n; the entries are at height 3, so a move is due at 13.
+def gAtt : (d n : Nat) -> Attestation := fun (d n : Nat) => attestationOf (domainOf d) (tokenOf 2) (heightOf 1) (amountOf 10) (commitmentOf 1) (nullifierOf n) (domainOf 1) (tokenOf 2) (amountOf 1)
+def atWhy : (d n1 n2 tip : Nat) -> Nat := fun (d n1 n2 tip : Nat) => gWhy (govReplay (gGen 1000) (logCons (enAttest (gAtt d n1) (heightOf tip) (heightOf 3)) (logCons (enAttest (gAtt d n2) (heightOf tip) (heightOf 3)) logNil)))
+def rfWhy : (n h : Nat) -> Nat := fun (n h : Nat) => gWhy (govReplay (gGen 1000) (logCons (enAttest (gAtt 1 4) (heightOf 7) (heightOf 3)) (logCons (enRefund (nullifierOf n) (heightOf h)) logNil)))
+def rlWhy : (n h : Nat) -> Nat := fun (n h : Nat) => gWhy (govReplay (gGen 1000) (logCons (enAttest (gAtt 1 4) (heightOf 7) (heightOf 3)) (logCons (enRelease (nullifierOf n) (heightOf h)) logNil)))
+-- The share rows: key k mints or burns (x, y, s) on the pool at height 3.
+def gLiq : (x y s : Nat) -> Liquidity := fun (x y s : Nat) => liquidityOf (amountOf x) (amountOf y) (sharesOf s)
+def gAdd : (k x y s : Nat) -> Verdict GovState := fun (k x y s : Nat) => govReplay (gGen 1000) (logCons (enAdd (keyOf k) (domainOf 1) (tokenOf 2) (gLiq x y s) (heightOf 3)) logNil)
+def gRem : (k x y s : Nat) -> Verdict GovState := fun (k x y s : Nat) => govReplay (gGen 1000) (logCons (enRemove (keyOf k) (domainOf 1) (tokenOf 2) (gLiq x y s) (heightOf 3)) logNil)
+def adWhy : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gWhy (gAdd k x y s)
+def adHold : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gOn (fun (g : GovState) => sharesNat (hzGet (domainOf 1) (tokenOf 2) (keyOf k) (ssHold g))) (gAdd k x y s)
+def rvWhy : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gWhy (gRem k x y s)
+def rvPay : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gOn (fun (g : GovState) => gPay1 (ssPay g)) (gRem k x y s)
+-- The quote rows: a second genesis with two pools (domain 1, token 2 and
+-- domain 3, token 4; 1000 and 1000 each) and the keep rule 9970 of
+-- test/eval/bridge.lang. The move of nullifier 4 (100 from domain 1 to
+-- domain 3, floor 81) is attested at 3 and is due at 13. The quote is the
+-- goodQ of test/eval/bridge.lang; ks = 1 gives the wrong source side.
+def gqRule : PoolRule := poolRuleOf (amountOf 9970) (amountOf 1000000) refl
+def gqSet : PoolSet := psCons (poolSpecOf (domainOf 1) (tokenOf 2) gqRule) (psCons (poolSpecOf (domainOf 3) (tokenOf 4) gqRule) psNil)
+def gqPar : Params := paramsOf gMem (heightOf 2) gqSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (keyOf 1) refl refl
+def gqPool : (d t : Nat) -> Pool := fun (d t : Nat) => poolOf (domainOf d) (tokenOf t) (amountOf 1000) (amountOf 1000) (sharesOf 1000)
+def gqGen : Genesis := genesisOf gqPar (pzCons (gqPool 1 2) (pzCons (gqPool 3 4) pzNil)) hzNil
+def gqAtt : Attestation := attestationOf (domainOf 1) (tokenOf 2) (heightOf 1) (amountOf 100) (commitmentOf 1) (nullifierOf 4) (domainOf 3) (tokenOf 4) (amountOf 81)
+def gqSide : Nat -> Side := fun (k : Nat) => flagIf (natEq k 0) assetIn creditIn
+def gqSwap : (k dx e dy y2 : Nat) -> Swap := fun (k dx e dy y2 : Nat) => swapOf (gqSide k) (amountOf dx) (amountOf e) (amountOf dy) (amountOf y2)
+def gqRun : (n ks h : Nat) -> Verdict GovState := fun (n ks h : Nat) => govReplay gqGen (logCons (enAttest gqAtt (heightOf 7) (heightOf 3)) (logCons (enQuote (nullifierOf n) (quoteOf (gqSwap ks 100 99 90 910) (gqSwap 1 90 89 81 919)) (heightOf h)) logNil))
+def gqCred : Pools -> Nat := fun (s : Pools) => elim (fun (u : Pools) => Nat) 0 (fun (x : Pool) (r : Pools) (ih : Nat) => option 0 (fun (n : Nat) => n) (natAdd ih (amountNat (plCredit x)))) s
+def gqHead : Pools -> Nat := fun (s : Pools) => elim (fun (u : Pools) => Nat) 0 (fun (x : Pool) (r : Pools) (ih : Nat) => amountNat (plCredit x)) s
+def gqOut : Moves -> Nat := fun (s : Moves) => elim (fun (u : Moves) => Nat) 0 (fun (x : Move) (r : Moves) (ih : Nat) => elim (fun (t : MoveState) => Nat) 0 (fun (o : Amount) => amountNat o) (mvState x)) s
+def qtWhy : (n ks h : Nat) -> Nat := fun (n ks h : Nat) => gWhy (gqRun n ks h)
+def qtCred : (n ks h : Nat) -> Nat := fun (n ks h : Nat) => gOn (fun (s : GovState) => gqCred (ssPools s)) (gqRun n ks h)
+def qtHead : (n ks h : Nat) -> Nat := fun (n ks h : Nat) => gOn (fun (s : GovState) => gqHead (ssPools s)) (gqRun n ks h)
+def qtOut : (n ks h : Nat) -> Nat := fun (n ks h : Nat) => gOn (fun (s : GovState) => gqOut (ssMoves s)) (gqRun n ks h)
+-- Bridge outcomes survive replay as complete foreign instructions.
+def gReleased : Verdict GovState := vdBind GovState GovState (gqRun 4 0 4) (fun (s : GovState) => gsRelease s (nullifierOf 4) (heightOf 5))
+def gRefunded : Verdict GovState := govReplay (gGen 1000) (logCons (enAttest (gAtt 1 4) (heightOf 7) (heightOf 3)) (logCons (enRefund (nullifierOf 4) (heightOf 13)) logNil))
+def gRelField : Nat -> Release -> Nat := fun (f : Nat) (r : Release) => flagIf (natEq f 0) (amountNat (rlAmount r)) (flagIf (natEq f 1) (domainNat (rlDomain r)) (flagIf (natEq f 2) (tokenNat (rlToken r)) (commitmentNat (rlTo r))))
+def gRelOn : Nat -> Verdict GovState -> Nat := fun (f : Nat) (v : Verdict GovState) => gOn (fun (s : GovState) => elim (fun (u : Releases) => Nat) 0 (fun (r : Release) (rs : Releases) (ih : Nat) => gRelField f r) (ssRel s)) v
+def releasePay : Nat -> Nat := fun (f : Nat) => gRelOn f gReleased
+def refundPay : Nat -> Nat := fun (f : Nat) => gRelOn f gRefunded
+def releaseKeep : Nat := gRelOn 0 (vdBind GovState GovState gReleased (fun (s : GovState) => gsAdd s (keyOf 1) (domainOf 1) (tokenOf 2) (gLiq 0 0 0) (heightOf 5)))
+def releaseAmend : Nat := gRelOn 0 (vdBind GovState GovState gReleased (fun (s : GovState) => gsAmend s (gAm 2 5 0) (gCert 1 2) (heightOf 5)))
+def gRelLen : Releases -> Nat := fun (s : Releases) => elim (fun (u : Releases) => Nat) 0 (fun (r : Release) (rs : Releases) (ih : Nat) => option 0 (fun (n : Nat) => n) (natAdd ih 1)) s
+def releaseTwice : Nat := gWhy (vdBind GovState GovState gReleased (fun (s : GovState) => gsRelease s (nullifierOf 4) (heightOf 6)))
+def refundTwice : Nat := gWhy (vdBind GovState GovState gRefunded (fun (s : GovState) => gsRefund s (nullifierOf 4) (heightOf 14)))
+def releaseCount : Nat := gOn (fun (s : GovState) => gRelLen (ssRel s)) gReleased
+-- A quote on one pool must use its intermediate reserves for leg two.
+def gaAtt : Attestation := attestationOf (domainOf 1) (tokenOf 2) (heightOf 1) (amountOf 100) (commitmentOf 1) (nullifierOf 4) (domainOf 1) (tokenOf 2) (amountOf 81)
+def gaRun : (dy y2 : Nat) -> Verdict GovState := fun (dy y2 : Nat) => govReplay gqGen (logCons (enAttest gaAtt (heightOf 7) (heightOf 3)) (logCons (enQuote (nullifierOf 4) (quoteOf (gqSwap 0 100 99 90 910) (gqSwap 1 90 89 dy y2)) (heightOf 4)) logNil))
+def aliasWhy : (dy y2 : Nat) -> Nat := fun (dy y2 : Nat) => gWhy (gaRun dy y2)
+def aliasCredit : Nat := gOn (fun (s : GovState) => gqCred (ssPools s)) (gaRun 97 1003)
+def aliasAsset : Nat := gOn (fun (s : GovState) => elim (fun (v : Verdict Pool) => Nat) (fun (p : Pool) => amountNat (plAsset p)) (fun (w : Reason) => 0) (pzFind (domainOf 1) (tokenOf 2) (ssPools s))) (gaRun 97 1003)
+def aliasOut : Nat := gOn (fun (s : GovState) => gqOut (ssMoves s)) (gaRun 97 1003)

@@ -173,3 +173,5 @@ enc-seal-size.lang REFUSE_CELL
 pool-forge.lang PATH_END
 pool-refl.lang REFUSE_DIV
 bridge-refl.lang REFUSE_DIV
+floor-params.lang REFUSE_FLOOR
+floor-range.lang REFUSE_FLOOR

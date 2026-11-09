@@ -3,7 +3,7 @@
 -- for accept, else the place of the reason (overCap 1 .. stale 6,
 -- badState 7, notDue 8). The file is in test/eval/, not examples/: an
 -- elim at a domain family gives REFUSE_LOWER.
-def whyR : Reason -> Nat := fun (w : Reason) => elim (fun (k : Reason) => Nat) 1 2 3 4 5 6 7 8 w
+def whyR : Reason -> Nat := fun (w : Reason) => elim (fun (k : Reason) => Nat) 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 w
 def whyV : (A : Type 0) -> Verdict A -> Nat := fun (A : Type 0) (v : Verdict A) => elim (fun (t : Verdict A) => Nat) (fun (x : A) => 0) (fun (w : Reason) => whyR w) v
 -- The rule: finality depth 6, refund delay 100. The set holds 11 and 12.
 def bRule : BridgeRule := bridgeRuleOf (heightOf 6) (heightOf 100)
@@ -16,7 +16,7 @@ def attDue : (h tip n cur : Nat) -> Nat := fun (h tip n cur : Nat) => elim (fun 
 -- A pool is (asset a, credit c) at a domain and a token. The source leg is
 -- buy 100 (e 99, dy 90, y' 910) on (1000, 1000) at (1, 2); the destination
 -- leg is sell 90 (e 89, dy 81, y' 919) on (1000, 1000) at (3, 4).
-def mkPool : (d t a c : Nat) -> Pool := fun (d t a c : Nat) => poolOf (domainOf d) (tokenOf t) (amountOf a) (amountOf c)
+def mkPool : (d t a c : Nat) -> Pool := fun (d t a c : Nat) => poolOf (domainOf d) (tokenOf t) (amountOf a) (amountOf c) (sharesOf a)
 def sideOf : Nat -> Side := fun (k : Nat) => flagIf (natEq k 0) assetIn creditIn
 def mkSwap : (k dx e dy y2 : Nat) -> Swap := fun (k dx e dy y2 : Nat) => swapOf (sideOf k) (amountOf dx) (amountOf e) (amountOf dy) (amountOf y2)
 def srcP : Pool := mkPool 1 2 1000 1000

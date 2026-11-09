@@ -1,0 +1,12 @@
+-- Provider shares (S8, design sec 4.3). A guest makes a pool with poolNew
+-- (its shares are the asset amount), names a Liquidity and calls addLiq
+-- or removeLiq. It reads no Amount or Shares (Q-S5-2 (a)): shOfAm gives
+-- the shares of a step. A guest uses an open share law by application.
+def mint : (dx dy s : Amount) -> Liquidity := fun (dx dy s : Amount) => liquidityOf dx dy (shOfAm s)
+-- All the shares cannot leave: removeLiq gives lastShare (OI-10).
+def lastRefusal : (d : Domain) -> (t : Token) -> Path (Verdict Pool) (removeLiq (poolNew d t bps bps) (mint bps bps bps)) (reject Pool lastShare) := fun (d : Domain) (t : Token) => refl
+-- A mint past the cap gives overCap.
+def capRefusal : (d : Domain) -> (t : Token) -> Path (Option (Verdict Pool)) (map (fun (r : PoolRule) => addLiq r (poolNew d t bps bps) (mint bps bps bps)) (prMake bps bps)) (some (reject Pool overCap)) := fun (d : Domain) (t : Token) => refl
+-- P6 by application: an accepted burn left a share in the pool.
+def keep : (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (removeLiq p l) (accept Pool q) -> Path (Sum Unit Unit) (rmT1 p l) (inr unit) :=
+  fun (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (removeLiq p l) (accept Pool q)) => lawP6b p l q h

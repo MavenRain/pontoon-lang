@@ -353,7 +353,7 @@ family Side := assetIn | creditIn
 -- A swap: the side, the input dx and the witnesses e (the net input), dy
 -- (the output) and y' (the new reserve).
 family Swap := swapOf (swSide : Side) (swIn : Amount) (swNet : Amount) (swOut : Amount) (swNew : Amount)
-family Pool := poolOf (plDomain : Domain) (plToken : Token) (plAsset : Amount) (plCredit : Amount)
+family Pool := poolOf (plDomain : Domain) (plToken : Token) (plAsset : Amount) (plCredit : Amount) (plShares : Shares)
 -- B = 10000 basis points.
 def bps : Amount := amountOf 10000
 -- Q-S6-2 (a): the keep part g, the cap and the proof that g <= B.
@@ -368,7 +368,7 @@ def prMake : Amount -> Amount -> Option PoolRule :=
       (amLe g bps)) refl
 -- The design reasons. S6 uses overCap and badWitness. S7 adds badState
 -- and notDue at the end (Q-S7-3 (a)).
-family Reason := overCap | badWitness | belowFloor | reused | smallBatch | stale | badState | notDue
+family Reason := overCap | badWitness | belowFloor | reused | smallBatch | stale | badState | notDue | badShares | lastShare | badCert | belowTMin | badPrice | badClose | noDomain
 -- A verdict (barter 682ea87): accept a value or reject with a reason.
 family Verdict (A : Type 0) := accept (vdVal : A) | reject (vdWhy : Reason)
 def sYes : Sum Unit Unit := inr unit
@@ -421,7 +421,7 @@ def swT6 : PoolRule -> Pool -> Swap -> Sum Unit Unit :=
 -- The new pool (x + dx, y'), oriented back by the side. Test 1 gives the
 -- sum; the old x is the default of a sum that does not fit.
 def swPlace : Pool -> Side -> Amount -> Amount -> Pool :=
-  fun (p : Pool) (d : Side) (x2 : Amount) (y2 : Amount) => elim (fun (t : Side) => Pool) (poolOf (plDomain p) (plToken p) x2 y2) (poolOf (plDomain p) (plToken p) y2 x2) d
+  fun (p : Pool) (d : Side) (x2 : Amount) (y2 : Amount) => elim (fun (t : Side) => Pool) (poolOf (plDomain p) (plToken p) x2 y2 (plShares p)) (poolOf (plDomain p) (plToken p) y2 x2 (plShares p)) d
 def swPool : Pool -> Swap -> Pool :=
   fun (p : Pool) (s : Swap) => swPlace p (swSide s) (option (swX p (swSide s)) (fun (n : Amount) => n) (amAdd (swX p (swSide s)) (swIn s))) (swNew s)
 -- swap (design sec 4) as a chain of named tails, the first test outermost.
@@ -721,3 +721,421 @@ law def lawB5 : (m : Move) -> (h1 : Height) -> (h2 : Height) -> (e1 : MoveEnd) -
       m
 law def lawB5q : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Sum Unit Unit) (qtT2 m cur) (inr unit) :=
   fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) => vdInvF Legs (qtT2 m cur) stale (qtTail3 rs rd ps pd m q cur) l (qtAt2 rs rd ps pd m q cur l h)
+
+-- Provider shares (S8, design sec 4.3, Q-S8-4 (c)). A Pool holds its total
+-- shares (plShares). The first deposit sets the shares to the asset amount
+-- (poolNew), so there is no square root. A later mint or burn uses the
+-- division-free tests of design sec 4.3, with S the total shares and s the
+-- shares of the step. Each test rounds toward the pool (P4).
+def shSub : Shares -> Shares -> Shares := fun (a b : Shares) => sharesOf (natSub (sharesNat a) (sharesNat b))
+def amSub : Amount -> Amount -> Amount := fun (a b : Amount) => amountOf (natSub (amountNat a) (amountNat b))
+def amAddD : Amount -> Amount -> Amount := fun (a b : Amount) => option a (fun (n : Amount) => n) (amAdd a b)
+def shMul : Shares -> Amount -> Wide := fun (s : Shares) (a : Amount) => wideMul (sharesNat s) (amountNat a)
+def shOfAm : Amount -> Shares := fun (a : Amount) => sharesOf (amountNat a)
+def poolNew : Domain -> Token -> Amount -> Amount -> Pool :=
+  fun (d : Domain) (t : Token) (a : Amount) (c : Amount) => poolOf d t a c (shOfAm a)
+family Liquidity := liquidityOf (lqAsset : Amount) (lqCredit : Amount) (lqShares : Shares)
+-- Mint (addLiq). 1. Both new reserves fit the cap (overCap). 2. S + s fits
+-- the word (overCap). 3. s * x <= dx * S and s * y <= dy * S (badShares).
+def lqT1 : PoolRule -> Pool -> Liquidity -> Sum Unit Unit :=
+  fun (r : PoolRule) (p : Pool) (l : Liquidity) => sAnd (swCapT (plAsset p) (lqAsset l) (prCap r)) (swCapT (plCredit p) (lqCredit l) (prCap r))
+def lqT2 : Pool -> Liquidity -> Sum Unit Unit :=
+  fun (p : Pool) (l : Liquidity) => option sNo (fun (n : Shares) => sYes) (shAdd (plShares p) (lqShares l))
+def lqT3 : Pool -> Liquidity -> Sum Unit Unit :=
+  fun (p : Pool) (l : Liquidity) => sAnd (wdLe (shMul (lqShares l) (plAsset p)) (shMul (plShares p) (lqAsset l))) (wdLe (shMul (lqShares l) (plCredit p)) (shMul (plShares p) (lqCredit l)))
+-- The new pool (x + dx, y + dy, S + s). Tests 1 and 2 give the sums; the
+-- old value is the default of a sum that does not fit.
+def lqMint : Pool -> Liquidity -> Pool :=
+  fun (p : Pool) (l : Liquidity) => poolOf (plDomain p) (plToken p) (amAddD (plAsset p) (lqAsset l)) (amAddD (plCredit p) (lqCredit l)) (option (plShares p) (fun (n : Shares) => n) (shAdd (plShares p) (lqShares l)))
+def lqTail3 : Pool -> Liquidity -> Verdict Pool :=
+  fun (p : Pool) (l : Liquidity) => vdCheck Pool (lqT3 p l) badShares (accept Pool (lqMint p l))
+def lqTail2 : Pool -> Liquidity -> Verdict Pool :=
+  fun (p : Pool) (l : Liquidity) => vdCheck Pool (lqT2 p l) overCap (lqTail3 p l)
+def addLiq : PoolRule -> Pool -> Liquidity -> Verdict Pool :=
+  fun (r : PoolRule) (p : Pool) (l : Liquidity) => vdCheck Pool (lqT1 r p l) overCap (lqTail2 p l)
+-- Burn (removeLiq). 1. s < S (lastShare, OI-10). 2. ox * S <= s * x and
+-- oy * S <= s * y (badShares). Then ox < x and oy < y, so each
+-- subtraction is exact and both new reserves are at least 1.
+def rmT1 : Pool -> Liquidity -> Sum Unit Unit :=
+  fun (p : Pool) (l : Liquidity) => sNot (shLe (plShares p) (lqShares l))
+def rmT2 : Pool -> Liquidity -> Sum Unit Unit :=
+  fun (p : Pool) (l : Liquidity) => sAnd (wdLe (shMul (plShares p) (lqAsset l)) (shMul (lqShares l) (plAsset p))) (wdLe (shMul (plShares p) (lqCredit l)) (shMul (lqShares l) (plCredit p)))
+def lqBurn : Pool -> Liquidity -> Pool :=
+  fun (p : Pool) (l : Liquidity) => poolOf (plDomain p) (plToken p) (amSub (plAsset p) (lqAsset l)) (amSub (plCredit p) (lqCredit l)) (shSub (plShares p) (lqShares l))
+def rmTail2 : Pool -> Liquidity -> Verdict Pool :=
+  fun (p : Pool) (l : Liquidity) => vdCheck Pool (rmT2 p l) badShares (accept Pool (lqBurn p l))
+def removeLiq : Pool -> Liquidity -> Verdict Pool :=
+  fun (p : Pool) (l : Liquidity) => vdCheck Pool (rmT1 p l) lastShare (rmTail2 p l)
+-- The share laws (design sec 6). lqAt2 to lqAt4 and rmAt2, rmAt3 peel the
+-- tails with vdInvV, as swAt2 to swAt7 do for swap.
+law def lqAt2 : (r : PoolRule) -> (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (addLiq r p l) (accept Pool q) -> Path (Verdict Pool) (lqTail2 p l) (accept Pool q) :=
+  fun (r : PoolRule) (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (addLiq r p l) (accept Pool q)) =>
+    vdInvV Pool (lqT1 r p l) overCap (lqTail2 p l) q h
+law def lqAt3 : (r : PoolRule) -> (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (addLiq r p l) (accept Pool q) -> Path (Verdict Pool) (lqTail3 p l) (accept Pool q) :=
+  fun (r : PoolRule) (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (addLiq r p l) (accept Pool q)) =>
+    vdInvV Pool (lqT2 p l) overCap (lqTail3 p l) q (lqAt2 r p l q h)
+law def lqAt4 : (r : PoolRule) -> (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (addLiq r p l) (accept Pool q) -> Path (Verdict Pool) (accept Pool (lqMint p l)) (accept Pool q) :=
+  fun (r : PoolRule) (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (addLiq r p l) (accept Pool q)) =>
+    vdInvV Pool (lqT3 p l) badShares (accept Pool (lqMint p l)) q (lqAt3 r p l q h)
+law def rmAt2 : (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (removeLiq p l) (accept Pool q) -> Path (Verdict Pool) (rmTail2 p l) (accept Pool q) :=
+  fun (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (removeLiq p l) (accept Pool q)) =>
+    vdInvV Pool (rmT1 p l) lastShare (rmTail2 p l) q h
+law def rmAt3 : (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (removeLiq p l) (accept Pool q) -> Path (Verdict Pool) (accept Pool (lqBurn p l)) (accept Pool q) :=
+  fun (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (removeLiq p l) (accept Pool q)) =>
+    vdInvV Pool (rmT2 p l) badShares (accept Pool (lqBurn p l)) q (rmAt2 p l q h)
+-- P1 (deposit): an accepted mint gives the pool lqMint p l, and test 1
+-- says both sums fit, so x' = x + dx >= x and y' = y + dy >= y, and
+-- x' * y' >= x * y.
+law def lawP1d : (r : PoolRule) -> (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (addLiq r p l) (accept Pool q) -> Path Pool q (lqMint p l) :=
+  fun (r : PoolRule) (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (addLiq r p l) (accept Pool q)) =>
+    sym (vdAcc Pool (lqMint p l) q (lqAt4 r p l q h))
+-- P5 (deposit): both new reserves are at most the cap.
+law def lawP5d : (r : PoolRule) -> (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (addLiq r p l) (accept Pool q) -> Path (Sum Unit Unit) (lqT1 r p l) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (addLiq r p l) (accept Pool q)) =>
+    vdInvF Pool (lqT1 r p l) overCap (lqTail2 p l) q h
+-- P4 (mint): s * x <= dx * S and s * y <= dy * S, so the new shares are
+-- at most the share of the deposit: the mint rounds toward the pool.
+law def lawP4m : (r : PoolRule) -> (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (addLiq r p l) (accept Pool q) -> Path (Sum Unit Unit) (lqT3 p l) (inr unit) :=
+  fun (r : PoolRule) (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (addLiq r p l) (accept Pool q)) =>
+    vdInvF Pool (lqT3 p l) badShares (accept Pool (lqMint p l)) q (lqAt3 r p l q h)
+-- P4 (burn): ox * S <= s * x and oy * S <= s * y, so each payout is at
+-- most the share of the burn: the burn rounds toward the pool.
+law def lawP4b : (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (removeLiq p l) (accept Pool q) -> Path (Sum Unit Unit) (rmT2 p l) (inr unit) :=
+  fun (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (removeLiq p l) (accept Pool q)) =>
+    vdInvF Pool (rmT2 p l) badShares (accept Pool (lqBurn p l)) q (rmAt2 p l q h)
+-- P6 (burn): s < S, so the last share cannot leave (OI-10). With P4 (burn)
+-- this gives ox < x and oy < y: both reserves of lqBurn p l stay at least 1.
+law def lawP6b : (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (removeLiq p l) (accept Pool q) -> Path (Sum Unit Unit) (rmT1 p l) (inr unit) :=
+  fun (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (removeLiq p l) (accept Pool q)) =>
+    vdInvF Pool (rmT1 p l) lastShare (rmTail2 p l) q h
+law def rmPoolOk : (p : Pool) -> (l : Liquidity) -> (q : Pool) -> Path (Verdict Pool) (removeLiq p l) (accept Pool q) -> Path Pool q (lqBurn p l) :=
+  fun (p : Pool) (l : Liquidity) (q : Pool) (h : Path (Verdict Pool) (removeLiq p l) (accept Pool q)) =>
+    sym (vdAcc Pool (lqBurn p l) q (rmAt3 p l q h))
+
+-- Governance (S8 Part B, design sec 3 and sec 5, Q-S8-1 to Q-S8-5). The
+-- committee, the certificate, the parameters, the amendment, the state,
+-- the log and the replay. The S7 stand-ins retire (OI-25): the replay
+-- makes the BridgeRule from Params and keeps the NfSet in GovState.
+family Members := mbNil | mbCons (mbHead : Key) (mbTail : Members)
+family Statement := smAmend (smRoot : Root) (smAt : Height)
+family Sigs := csNil | csCons (csKey : Key) (csSig : Sig) (csRest : Sigs)
+family Certificate := certificateOf (ctStmt : Statement) (ctSigs : Sigs)
+family Prices := pcNil | pcCons (pcHead : Amount) (pcTail : Prices)
+family Depths := dpNil | dpCons (dpDomain : Domain) (dpDepth : Height) (dpRest : Depths)
+family PoolSpec := poolSpecOf (psDomain : Domain) (psToken : Token) (psRule : PoolRule)
+family PoolSet := psNil | psCons (psHead : PoolSpec) (psTail : PoolSet)
+family Closes := clNil | clCons (clDomain : Domain) (clToken : Token) (clRest : Closes)
+def keyEq : Key -> Key -> Sum Unit Unit := fun (a b : Key) => flagSum (natEq (keyNat a) (keyNat b))
+def rootEq : Root -> Root -> Sum Unit Unit := fun (a b : Root) => flagSum (natEq (rootNat a) (rootNat b))
+def htInc : Height -> Height := fun (h : Height) => option h (fun (x : Height) => x) (htAdd h (heightOf 1))
+def shAddD : Shares -> Shares -> Shares := fun (a b : Shares) => option a (fun (n : Shares) => n) (shAdd a b)
+-- The certificate (Q-S8-1 (a)). sgOk is the stand-in of the signature
+-- test until S8b (G4 ASSUMED). ctCount m s c counts each member of m once
+-- when c has a good signature of that member on s, thus the keys are
+-- distinct. ctCheck m k s c says yes when c signs s and k <= the count.
+def sgOk : Key -> Statement -> Sig -> Sum Unit Unit := fun (k : Key) (s : Statement) (g : Sig) => sYes
+def mbHas : Key -> Members -> Sum Unit Unit :=
+  fun (k : Key) (m : Members) => elim (fun (t : Members) => Sum Unit Unit) sNo (fun (j : Key) (r : Members) (ih : Sum Unit Unit) => sOr (keyEq k j) ih) m
+def csHas : Key -> Statement -> Sigs -> Sum Unit Unit :=
+  fun (k : Key) (st : Statement) (s : Sigs) => elim (fun (t : Sigs) => Sum Unit Unit) sNo (fun (j : Key) (g : Sig) (r : Sigs) (ih : Sum Unit Unit) => sOr (sAnd (keyEq k j) (sgOk j st g)) ih) s
+def ctCount : Members -> Statement -> Sigs -> Height :=
+  fun (m : Members) (st : Statement) (s : Sigs) =>
+    elim (fun (t : Members) => Height) (heightOf 0)
+      (fun (k : Key) (r : Members) (ih : Height) =>
+        elim (fun (b : Sum Unit Unit) => Height) (fun (u : Unit) => ih) (fun (u : Unit) => htInc ih) (sAnd (csHas k st s) (sNot (mbHas k r)))) m
+def smEq : Statement -> Statement -> Sum Unit Unit :=
+  fun (s t : Statement) => sAnd (rootEq (smRoot s) (smRoot t)) (htEq (smAt s) (smAt t))
+def ctCheck : Members -> Height -> Statement -> Certificate -> Sum Unit Unit :=
+  fun (m : Members) (k : Height) (s : Statement) (c : Certificate) => sAnd (smEq s (ctStmt c)) (htLe k (ctCount m s (ctSigs c)))
+-- The static tests (Q-S0-19 (a), Q-S0-9 (a)). A price is in cents: from 1
+-- ($0.01) to 20 ($0.20). tMin is the floor of the threshold: 2.
+def pcOne : Amount -> Sum Unit Unit := fun (a : Amount) => sAnd (amLe (amountOf 1) a) (amLe a (amountOf 20))
+def pcIn : Prices -> Sum Unit Unit :=
+  fun (p : Prices) => elim (fun (t : Prices) => Sum Unit Unit) sYes (fun (a : Amount) (r : Prices) (ih : Sum Unit Unit) => sAnd (pcOne a) ih) p
+def tMin : Height := heightOf 2
+-- Params (design sec 5): the committee, the threshold t, the pool set, the
+-- finality depth of each domain, the refund delay, the prices and the
+-- committee key that gets the residue of a closed pool (Q-S8-2 (a)).
+-- pmFloor (G3) and pmRange are proof fields.
+family Params := paramsOf (pmMembers : Members) (pmT : Height) (pmPools : PoolSet) (pmDepths : Depths) (pmDelay : Height) (pmPrices : Prices) (pmKey : Key) (pmFloor : Path (Sum Unit Unit) (htLe tMin pmT) (inr unit)) (pmRange : Path (Sum Unit Unit) (pcIn pmPrices) (inr unit))
+family Amendment := amendmentOf (adMembers : Members) (adT : Height) (adPools : PoolSet) (adDepths : Depths) (adDelay : Height) (adPrices : Prices) (adKey : Key) (adClose : Closes) (adRoot : Root)
+-- vdWith A s w gives reject A w when s says no. When s says yes, it gives
+-- k of the path from s to yes: thus k can make a proof field.
+def vdWith : (A : Type 0) -> (s : Sum Unit Unit) -> Reason -> (Path (Sum Unit Unit) s (inr unit) -> Verdict A) -> Verdict A :=
+  fun (A : Type 0) (s : Sum Unit Unit) (w : Reason) =>
+    elim (fun (b : Sum Unit Unit) => (Path (Sum Unit Unit) b (inr unit) -> Verdict A) -> Verdict A)
+      (fun (u : Unit) (g : Path (Sum Unit Unit) (inl u) (inr unit) -> Verdict A) => reject A w)
+      (fun (u : Unit) => elim (fun (v : Unit) => (Path (Sum Unit Unit) (inr v) (inr unit) -> Verdict A) -> Verdict A)
+        (fun (g : Path (Sum Unit Unit) (inr unit) (inr unit) -> Verdict A) => g refl) u) s
+-- The pool close (Q-S8-2 (a)): the next pool set has no closed pool.
+def clHas : Domain -> Token -> Closes -> Sum Unit Unit :=
+  fun (d : Domain) (t : Token) (c : Closes) => elim (fun (u : Closes) => Sum Unit Unit) sNo (fun (e : Domain) (k : Token) (r : Closes) (ih : Sum Unit Unit) => sOr (sAnd (dmEq d e) (tkEq t k)) ih) c
+def psDrop : PoolSet -> Closes -> PoolSet :=
+  fun (s : PoolSet) (c : Closes) => elim (fun (u : PoolSet) => PoolSet) psNil
+    (fun (x : PoolSpec) (r : PoolSet) (ih : PoolSet) => elim (fun (b : Sum Unit Unit) => PoolSet) (fun (u : Unit) => psCons x ih) (fun (u : Unit) => ih) (clHas (psDomain x) (psToken x) c)) s
+-- govAmend p a c h. 1. c signs the amendment at h with t keys of p
+-- (badCert). 2. tMin <= the new t (belowTMin, G3). 3. The new prices are
+-- in the range (badPrice). Then the new Params.
+def govAmend : Params -> Amendment -> Certificate -> Height -> Verdict Params :=
+  fun (p : Params) (a : Amendment) (c : Certificate) (h : Height) =>
+    vdCheck Params (ctCheck (pmMembers p) (pmT p) (smAmend (adRoot a) h) c) badCert
+      (vdWith Params (htLe tMin (adT a)) belowTMin
+        (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) =>
+          vdWith Params (pcIn (adPrices a)) badPrice
+            (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) =>
+              accept Params (paramsOf (adMembers a) (adT a) (psDrop (adPools a) (adClose a)) (adDepths a) (adDelay a) (adPrices a) (adKey a) f g))))
+-- The state (D5). The pools, the open moves (keyed by the nullifier of
+-- the attestation), the share holdings and the payouts are lists.
+family Pools := pzNil | pzCons (pzHead : Pool) (pzTail : Pools)
+family Moves := mzNil | mzCons (mzHead : Move) (mzTail : Moves)
+family Holding := holdingOf (hdDomain : Domain) (hdToken : Token) (hdKey : Key) (hdShares : Shares)
+family Holdings := hzNil | hzCons (hzHead : Holding) (hzTail : Holdings)
+family Payout := payoutOf (poKey : Key) (poDomain : Domain) (poToken : Token) (poAsset : Amount) (poCredit : Amount)
+family Payouts := poNil | poCons (poHead : Payout) (poTail : Payouts)
+family Releases := rlNil | rlCons (rlHead : Release) (rlTail : Releases)
+family GovState := govState (ssCur : Params) (ssNext : Params) (ssAt : Height) (ssPools : Pools) (ssMoves : Moves) (ssNf : NfSet) (ssHold : Holdings) (ssPay : Payouts) (ssRel : Releases)
+family Genesis := genesisOf (gnParams : Params) (gnPools : Pools) (gnHold : Holdings)
+family Entry := enAttest (eaAtt : Attestation) (eaTip : Height) (eaAt : Height) | enQuote (eqNf : Nullifier) (eqQuote : Quote) (eqAt : Height) | enRelease (erNf : Nullifier) (erAt : Height) | enRefund (efNf : Nullifier) (efAt : Height) | enAdd (edKey : Key) (edDomain : Domain) (edToken : Token) (edLiq : Liquidity) (edAt : Height) | enRemove (ewKey : Key) (ewDomain : Domain) (ewToken : Token) (ewLiq : Liquidity) (ewAt : Height) | enAmend (emAmend : Amendment) (emCert : Certificate) (emAt : Height)
+family Log := logNil | logCons (logHead : Entry) (logTail : Log)
+def logApp : Log -> Log -> Log :=
+  fun (a b : Log) => elim (fun (u : Log) => Log) b (fun (e : Entry) (r : Log) (ih : Log) => logCons e ih) a
+-- The lookups. A missing pool, rule or move gives badState; a domain with
+-- no depth gives noDomain (D4).
+def mvNf : Move -> Nullifier := fun (m : Move) => atNull (mvAtt m)
+def mzFind : Nullifier -> Moves -> Verdict Move :=
+  fun (n : Nullifier) (s : Moves) => elim (fun (u : Moves) => Verdict Move) (reject Move badState)
+    (fun (x : Move) (r : Moves) (ih : Verdict Move) => elim (fun (b : Sum Unit Unit) => Verdict Move) (fun (u : Unit) => ih) (fun (u : Unit) => accept Move x) (nfEq n (mvNf x))) s
+def mzDrop : Nullifier -> Moves -> Moves :=
+  fun (n : Nullifier) (s : Moves) => elim (fun (u : Moves) => Moves) mzNil
+    (fun (x : Move) (r : Moves) (ih : Moves) => elim (fun (b : Sum Unit Unit) => Moves) (fun (u : Unit) => mzCons x ih) (fun (u : Unit) => ih) (nfEq n (mvNf x))) s
+def mzPut : Move -> Moves -> Moves := fun (m : Move) (s : Moves) => mzCons m (mzDrop (mvNf m) s)
+def pzSame : Domain -> Token -> Pool -> Sum Unit Unit := fun (d : Domain) (t : Token) (x : Pool) => sAnd (dmEq d (plDomain x)) (tkEq t (plToken x))
+def pzFind : Domain -> Token -> Pools -> Verdict Pool :=
+  fun (d : Domain) (t : Token) (s : Pools) => elim (fun (u : Pools) => Verdict Pool) (reject Pool badState)
+    (fun (x : Pool) (r : Pools) (ih : Verdict Pool) => elim (fun (b : Sum Unit Unit) => Verdict Pool) (fun (u : Unit) => ih) (fun (u : Unit) => accept Pool x) (pzSame d t x)) s
+def pzDrop : Domain -> Token -> Pools -> Pools :=
+  fun (d : Domain) (t : Token) (s : Pools) => elim (fun (u : Pools) => Pools) pzNil
+    (fun (x : Pool) (r : Pools) (ih : Pools) => elim (fun (b : Sum Unit Unit) => Pools) (fun (u : Unit) => pzCons x ih) (fun (u : Unit) => ih) (pzSame d t x)) s
+def pzPut : Pool -> Pools -> Pools := fun (p : Pool) (s : Pools) => pzCons p (pzDrop (plDomain p) (plToken p) s)
+def psFind : Domain -> Token -> PoolSet -> Verdict PoolRule :=
+  fun (d : Domain) (t : Token) (s : PoolSet) => elim (fun (u : PoolSet) => Verdict PoolRule) (reject PoolRule badState)
+    (fun (x : PoolSpec) (r : PoolSet) (ih : Verdict PoolRule) => elim (fun (b : Sum Unit Unit) => Verdict PoolRule) (fun (u : Unit) => ih) (fun (u : Unit) => accept PoolRule (psRule x)) (sAnd (dmEq d (psDomain x)) (tkEq t (psToken x)))) s
+def dpFind : Domain -> Depths -> Verdict Height :=
+  fun (d : Domain) (s : Depths) => elim (fun (u : Depths) => Verdict Height) (reject Height noDomain)
+    (fun (e : Domain) (k : Height) (r : Depths) (ih : Verdict Height) => elim (fun (b : Sum Unit Unit) => Verdict Height) (fun (u : Unit) => ih) (fun (u : Unit) => accept Height k) (dmEq d e)) s
+def hdIs : Domain -> Token -> Key -> Holding -> Sum Unit Unit :=
+  fun (d : Domain) (t : Token) (k : Key) (x : Holding) => sAnd (sAnd (dmEq d (hdDomain x)) (tkEq t (hdToken x))) (keyEq k (hdKey x))
+def hzGet : Domain -> Token -> Key -> Holdings -> Shares :=
+  fun (d : Domain) (t : Token) (k : Key) (s : Holdings) => elim (fun (u : Holdings) => Shares) (sharesOf 0)
+    (fun (x : Holding) (r : Holdings) (ih : Shares) => elim (fun (b : Sum Unit Unit) => Shares) (fun (u : Unit) => ih) (fun (u : Unit) => hdShares x) (hdIs d t k x)) s
+def hzDrop : Domain -> Token -> Key -> Holdings -> Holdings :=
+  fun (d : Domain) (t : Token) (k : Key) (s : Holdings) => elim (fun (u : Holdings) => Holdings) hzNil
+    (fun (x : Holding) (r : Holdings) (ih : Holdings) => elim (fun (b : Sum Unit Unit) => Holdings) (fun (u : Unit) => hzCons x ih) (fun (u : Unit) => ih) (hdIs d t k x)) s
+def hzPut : Holding -> Holdings -> Holdings := fun (h : Holding) (s : Holdings) => hzCons h (hzDrop (hdDomain h) (hdToken h) (hdKey h) s)
+-- gsCur s h (G2): the next Params is in force above the amendment height.
+def gsCur : GovState -> Height -> Params :=
+  fun (s : GovState) (h : Height) =>
+    elim (fun (f : Sum Unit Unit) => Params) (fun (u : Unit) => ssNext s) (fun (u : Unit) => ssCur s) (htLe h (ssAt s))
+def gsWith : GovState -> Pools -> Moves -> NfSet -> Holdings -> Payouts -> GovState :=
+  fun (s : GovState) (p : Pools) (m : Moves) (n : NfSet) (k : Holdings) (y : Payouts) => govState (ssCur s) (ssNext s) (ssAt s) p m n k y (ssRel s)
+-- The close of one pool (Q-S8-5 (a)): the key k must hold all the shares
+-- of the pool, else badClose. The pool and the holding of k go; the whole
+-- residue goes to the payouts of k.
+def gsClose1 : Key -> Domain -> Token -> GovState -> Verdict GovState :=
+  fun (k : Key) (d : Domain) (t : Token) (s : GovState) =>
+    vdBind Pool GovState (pzFind d t (ssPools s)) (fun (p : Pool) =>
+      vdCheck GovState (shEq (hzGet d t k (ssHold s)) (plShares p)) badClose
+        (accept GovState (gsWith s (pzDrop d t (ssPools s)) (ssMoves s) (ssNf s) (hzDrop d t k (ssHold s)) (poCons (payoutOf k d t (plAsset p) (plCredit p)) (ssPay s)))))
+def gsCloses : Key -> Closes -> GovState -> Verdict GovState :=
+  fun (k : Key) (c : Closes) => elim (fun (u : Closes) => GovState -> Verdict GovState) (fun (s : GovState) => accept GovState s)
+    (fun (d : Domain) (t : Token) (r : Closes) (ih : GovState -> Verdict GovState) => fun (s : GovState) => vdBind GovState GovState (gsClose1 k d t s) ih) c
+def gsAmend : GovState -> Amendment -> Certificate -> Height -> Verdict GovState :=
+  fun (s : GovState) (a : Amendment) (c : Certificate) (h : Height) =>
+    vdBind Params GovState (govAmend (gsCur s h) a c h)
+      (fun (n : Params) => gsCloses (pmKey (gsCur s h)) (adClose a) (govState (gsCur s h) n h (ssPools s) (ssMoves s) (ssNf s) (ssHold s) (ssPay s) (ssRel s)))
+-- The bridge entries. attest gets the BridgeRule from Params (OI-25); the
+-- replay adds the nullifier of each accepted move with nfWith.
+def gsAttest : GovState -> Attestation -> Height -> Height -> Verdict GovState :=
+  fun (s : GovState) (a : Attestation) (tip : Height) (h : Height) =>
+    vdBind Height GovState (dpFind (atDomain a) (pmDepths (gsCur s h))) (fun (d : Height) =>
+      vdBind Move GovState (attest (bridgeRuleOf d (pmDelay (gsCur s h))) (ssNf s) a tip h) (fun (m : Move) =>
+        accept GovState (gsWith s (ssPools s) (mzCons m (ssMoves s)) (nfWith (atNull a) (ssNf s)) (ssHold s) (ssPay s))))
+-- If both legs use one pool, the destination swap reads the source swap's
+-- result. The destination result is then the final pool of both legs.
+def gsDstPool : Pool -> Pool -> Quote -> Pool :=
+  fun (ps pd : Pool) (q : Quote) => elim (fun (b : Sum Unit Unit) => Pool) (fun (u : Unit) => pd) (fun (u : Unit) => swPool ps (qtSrc q)) (pzSame (plDomain ps) (plToken ps) pd)
+def gsLegPools : Legs -> Pools -> Pools :=
+  fun (l : Legs) (p : Pools) => elim (fun (b : Sum Unit Unit) => Pools) (fun (u : Unit) => pzPut (lgSrc l) (pzPut (lgDst l) p)) (fun (u : Unit) => pzPut (lgDst l) p) (pzSame (plDomain (lgSrc l)) (plToken (lgSrc l)) (lgDst l))
+def gsQuote : GovState -> Nullifier -> Quote -> Height -> Verdict GovState :=
+  fun (s : GovState) (n : Nullifier) (q : Quote) (h : Height) =>
+    vdBind Move GovState (mzFind n (ssMoves s)) (fun (m : Move) =>
+    vdBind PoolRule GovState (psFind (atDomain (mvAtt m)) (atToken (mvAtt m)) (pmPools (gsCur s h))) (fun (rs : PoolRule) =>
+    vdBind PoolRule GovState (psFind (atDstDomain (mvAtt m)) (atDstToken (mvAtt m)) (pmPools (gsCur s h))) (fun (rd : PoolRule) =>
+    vdBind Pool GovState (pzFind (atDomain (mvAtt m)) (atToken (mvAtt m)) (ssPools s)) (fun (ps : Pool) =>
+    vdBind Pool GovState (pzFind (atDstDomain (mvAtt m)) (atDstToken (mvAtt m)) (ssPools s)) (fun (pd : Pool) =>
+    vdBind Legs GovState (quote rs rd ps (gsDstPool ps pd q) m q h) (fun (l : Legs) =>
+      accept GovState (gsWith s (gsLegPools l (ssPools s)) (mzPut (lgMove l) (ssMoves s)) (ssNf s) (ssHold s) (ssPay s))))))))
+-- Keep the foreign instruction before deleting the move. A Commitment is
+-- the foreign recipient, so these instructions have their own outbox.
+def gsReleased : GovState -> MoveEnd -> GovState :=
+  fun (s : GovState) (e : MoveEnd) => govState (ssCur s) (ssNext s) (ssAt s) (ssPools s) (ssMoves s) (ssNf s) (ssHold s) (ssPay s) (rlCons (elim (fun (u : MoveEnd) => Release) (fun (r : Release) => r) (fun (r : Release) => r) e) (ssRel s))
+def gsRelease : GovState -> Nullifier -> Height -> Verdict GovState :=
+  fun (s : GovState) (n : Nullifier) (h : Height) =>
+    vdBind Move GovState (mzFind n (ssMoves s)) (fun (m : Move) =>
+      vdBind MoveEnd GovState (release m h) (fun (e : MoveEnd) => accept GovState (gsReleased (gsWith s (ssPools s) (mzDrop n (ssMoves s)) (ssNf s) (ssHold s) (ssPay s)) e)))
+def gsRefund : GovState -> Nullifier -> Height -> Verdict GovState :=
+  fun (s : GovState) (n : Nullifier) (h : Height) =>
+    vdBind Move GovState (mzFind n (ssMoves s)) (fun (m : Move) =>
+      vdBind MoveEnd GovState (refund m h) (fun (e : MoveEnd) => accept GovState (gsReleased (gsWith s (ssPools s) (mzDrop n (ssMoves s)) (ssNf s) (ssHold s) (ssPay s)) e)))
+-- The share entries (design sec 4.3). A mint adds s to the holding of the
+-- key. A burn needs s <= the holding (badShares); the amounts go to the
+-- payouts of the key.
+def gsAdd : GovState -> Key -> Domain -> Token -> Liquidity -> Height -> Verdict GovState :=
+  fun (s : GovState) (k : Key) (d : Domain) (t : Token) (l : Liquidity) (h : Height) =>
+    vdBind PoolRule GovState (psFind d t (pmPools (gsCur s h))) (fun (r : PoolRule) =>
+    vdBind Pool GovState (pzFind d t (ssPools s)) (fun (p : Pool) =>
+    vdBind Pool GovState (addLiq r p l) (fun (q : Pool) =>
+      accept GovState (gsWith s (pzPut q (ssPools s)) (ssMoves s) (ssNf s) (hzPut (holdingOf d t k (shAddD (hzGet d t k (ssHold s)) (lqShares l))) (ssHold s)) (ssPay s)))))
+def gsRemove : GovState -> Key -> Domain -> Token -> Liquidity -> Height -> Verdict GovState :=
+  fun (s : GovState) (k : Key) (d : Domain) (t : Token) (l : Liquidity) (h : Height) =>
+    vdBind Pool GovState (pzFind d t (ssPools s)) (fun (p : Pool) =>
+      vdCheck GovState (shLe (lqShares l) (hzGet d t k (ssHold s))) badShares
+        (vdBind Pool GovState (removeLiq p l) (fun (q : Pool) =>
+          accept GovState (gsWith s (pzPut q (ssPools s)) (ssMoves s) (ssNf s) (hzPut (holdingOf d t k (shSub (hzGet d t k (ssHold s)) (lqShares l))) (ssHold s)) (poCons (payoutOf k d t (lqAsset l) (lqCredit l)) (ssPay s))))))
+-- govStep, rpGo and govReplay (D1, D2, Q-S8-3 (a)). The first reject
+-- rejects the replay. The Genesis is the start; it is not an entry.
+def govStep : GovState -> Entry -> Verdict GovState :=
+  fun (s : GovState) (e : Entry) =>
+    elim (fun (u : Entry) => Verdict GovState)
+      (fun (a : Attestation) (tip : Height) (h : Height) => gsAttest s a tip h)
+      (fun (n : Nullifier) (q : Quote) (h : Height) => gsQuote s n q h)
+      (fun (n : Nullifier) (h : Height) => gsRelease s n h)
+      (fun (n : Nullifier) (h : Height) => gsRefund s n h)
+      (fun (k : Key) (d : Domain) (t : Token) (l : Liquidity) (h : Height) => gsAdd s k d t l h)
+      (fun (k : Key) (d : Domain) (t : Token) (l : Liquidity) (h : Height) => gsRemove s k d t l h)
+      (fun (a : Amendment) (c : Certificate) (h : Height) => gsAmend s a c h) e
+def rpGo : Log -> GovState -> Verdict GovState :=
+  fun (l : Log) =>
+    elim (fun (r : Log) => GovState -> Verdict GovState)
+      (fun (s : GovState) => accept GovState s)
+      (fun (e : Entry) (r : Log) (ih : GovState -> Verdict GovState) => fun (s : GovState) => vdBind GovState GovState (govStep s e) ih) l
+def gsStart : Genesis -> GovState :=
+  fun (g : Genesis) => govState (gnParams g) (gnParams g) (heightOf 0) (gnPools g) mzNil nfNone (gnHold g) poNil rlNil
+def govReplay : Genesis -> Log -> Verdict GovState := fun (g : Genesis) (l : Log) => rpGo l (gsStart g)
+-- The laws of governance (S8 step 6, design sec 5). gaNew, gaTail2 and
+-- gaTail are the named tails of govAmend (each is equal to its part of
+-- govAmend by unfolding). vdWithK inverts vdWith: an accept of vdWith A s
+-- w k comes from k f for a path f from s to yes.
+def gaNew : (a : Amendment) -> Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit) -> Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit) -> Params :=
+  fun (a : Amendment) (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => paramsOf (adMembers a) (adT a) (psDrop (adPools a) (adClose a)) (adDepths a) (adDelay a) (adPrices a) (adKey a) f g
+def gaTail2 : (a : Amendment) -> Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit) -> Verdict Params :=
+  fun (a : Amendment) (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) => vdWith Params (pcIn (adPrices a)) badPrice (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => accept Params (gaNew a f g))
+def gaTail : Amendment -> Verdict Params :=
+  fun (a : Amendment) => vdWith Params (htLe tMin (adT a)) belowTMin (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) => gaTail2 a f)
+law def vdWithK : (A : Type 0) -> (Q : A -> Type 0) -> (s : Sum Unit Unit) -> (w : Reason) -> (x : A) -> (k : Path (Sum Unit Unit) s (inr unit) -> Verdict A) -> ((f : Path (Sum Unit Unit) s (inr unit)) -> Path (Verdict A) (k f) (accept A x) -> Q x) -> Path (Verdict A) (vdWith A s w k) (accept A x) -> Q x :=
+  fun (A : Type 0) (Q : A -> Type 0) (s : Sum Unit Unit) (w : Reason) (x : A) =>
+    elim (fun (b : Sum Unit Unit) => (k : Path (Sum Unit Unit) b (inr unit) -> Verdict A) -> ((f : Path (Sum Unit Unit) b (inr unit)) -> Path (Verdict A) (k f) (accept A x) -> Q x) -> Path (Verdict A) (vdWith A b w k) (accept A x) -> Q x)
+      (fun (u : Unit) (k : Path (Sum Unit Unit) (inl u) (inr unit) -> Verdict A) (kk : (f : Path (Sum Unit Unit) (inl u) (inr unit)) -> Path (Verdict A) (k f) (accept A x) -> Q x) (z : Path (Verdict A) (vdWith A (inl u) w k) (accept A x)) => emptyElim (Q x) (vdNoConf A w x z))
+      (fun (u : Unit) => elim (fun (v : Unit) => (k : Path (Sum Unit Unit) (inr v) (inr unit) -> Verdict A) -> ((f : Path (Sum Unit Unit) (inr v) (inr unit)) -> Path (Verdict A) (k f) (accept A x) -> Q x) -> Path (Verdict A) (vdWith A (inr v) w k) (accept A x) -> Q x)
+        (fun (k : Path (Sum Unit Unit) (inr unit) (inr unit) -> Verdict A) (kk : (f : Path (Sum Unit Unit) (inr unit) (inr unit)) -> Path (Verdict A) (k f) (accept A x) -> Q x) (z : Path (Verdict A) (vdWith A (inr unit) w k) (accept A x)) => kk refl z) u) s
+-- T1: the replay of the log a ++ b is the replay of a, then the replay of
+-- b from the state that a gives. Induction on a; at a step, an elim on the
+-- verdict of the entry (the associativity of vdBind at that verdict).
+law def govT1 : (a : Log) -> (b : Log) -> (s : GovState) -> Path (Verdict GovState) (rpGo (logApp a b) s) (vdBind GovState GovState (rpGo a s) (rpGo b)) :=
+  fun (a : Log) (b : Log) =>
+    elim (fun (r : Log) => (s : GovState) -> Path (Verdict GovState) (rpGo (logApp r b) s) (vdBind GovState GovState (rpGo r s) (rpGo b)))
+      (fun (s : GovState) => refl)
+      (fun (e : Entry) (r : Log) (ih : (s : GovState) -> Path (Verdict GovState) (rpGo (logApp r b) s) (vdBind GovState GovState (rpGo r s) (rpGo b))) => fun (s : GovState) =>
+        elim (fun (v : Verdict GovState) => Path (Verdict GovState) (vdBind GovState GovState v (rpGo (logApp r b))) (vdBind GovState GovState (vdBind GovState GovState v (rpGo r)) (rpGo b)))
+          (fun (x : GovState) => ih x)
+          (fun (w : Reason) => refl) (govStep s e)) a
+-- G1 (Q-S8-1 (a)): an accepted amendment has a certificate of t keys of
+-- the Params in force (govG1c). The new Params has the threshold of the
+-- amendment (govG1t) and its pool set without the closed pools (govG1p,
+-- Q-S8-2 (a)).
+law def govG1c : (p : Params) -> (a : Amendment) -> (c : Certificate) -> (h : Height) -> (n : Params) -> Path (Verdict Params) (govAmend p a c h) (accept Params n) -> Path (Sum Unit Unit) (ctCheck (pmMembers p) (pmT p) (smAmend (adRoot a) h) c) (inr unit) :=
+  fun (p : Params) (a : Amendment) (c : Certificate) (h : Height) (n : Params) (z : Path (Verdict Params) (govAmend p a c h) (accept Params n)) =>
+    vdInvF Params (ctCheck (pmMembers p) (pmT p) (smAmend (adRoot a) h) c) badCert (gaTail a) n z
+law def govG1t : (p : Params) -> (a : Amendment) -> (c : Certificate) -> (h : Height) -> (n : Params) -> Path (Verdict Params) (govAmend p a c h) (accept Params n) -> Path Height (pmT n) (adT a) :=
+  fun (p : Params) (a : Amendment) (c : Certificate) (h : Height) (n : Params) (z : Path (Verdict Params) (govAmend p a c h) (accept Params n)) =>
+    vdWithK Params (fun (y : Params) => Path Height (pmT y) (adT a)) (htLe tMin (adT a)) belowTMin n (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) => gaTail2 a f)
+      (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) (z1 : Path (Verdict Params) (gaTail2 a f) (accept Params n)) =>
+        vdWithK Params (fun (y : Params) => Path Height (pmT y) (adT a)) (pcIn (adPrices a)) badPrice n (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => accept Params (gaNew a f g))
+          (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) (z2 : Path (Verdict Params) (accept Params (gaNew a f g)) (accept Params n)) => sym (cong (fun (y : Params) => pmT y) (vdAcc Params (gaNew a f g) n z2)))
+          z1)
+      (vdInvV Params (ctCheck (pmMembers p) (pmT p) (smAmend (adRoot a) h) c) badCert (gaTail a) n z)
+law def govG1p : (p : Params) -> (a : Amendment) -> (c : Certificate) -> (h : Height) -> (n : Params) -> Path (Verdict Params) (govAmend p a c h) (accept Params n) -> Path PoolSet (pmPools n) (psDrop (adPools a) (adClose a)) :=
+  fun (p : Params) (a : Amendment) (c : Certificate) (h : Height) (n : Params) (z : Path (Verdict Params) (govAmend p a c h) (accept Params n)) =>
+    vdWithK Params (fun (y : Params) => Path PoolSet (pmPools y) (psDrop (adPools a) (adClose a))) (htLe tMin (adT a)) belowTMin n (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) => gaTail2 a f)
+      (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) (z1 : Path (Verdict Params) (gaTail2 a f) (accept Params n)) =>
+        vdWithK Params (fun (y : Params) => Path PoolSet (pmPools y) (psDrop (adPools a) (adClose a))) (pcIn (adPrices a)) badPrice n (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => accept Params (gaNew a f g))
+          (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) (z2 : Path (Verdict Params) (accept Params (gaNew a f g)) (accept Params n)) => sym (cong (fun (y : Params) => pmPools y) (vdAcc Params (gaNew a f g) n z2)))
+          z1)
+      (vdInvV Params (ctCheck (pmMembers p) (pmT p) (smAmend (adRoot a) h) c) badCert (gaTail a) n z)
+-- G2: at a height h <= ssAt s (the last amendment height) the Params in
+-- force is ssCur s (govG2c); above it, ssNext s (govG2n). Thus a
+-- certificate at such an h is checked against the old committee (govG2s).
+law def govG2c : (s : GovState) -> (h : Height) -> Path (Sum Unit Unit) (htLe h (ssAt s)) (inr unit) -> Path Params (gsCur s h) (ssCur s) :=
+  fun (s : GovState) (h : Height) (z : Path (Sum Unit Unit) (htLe h (ssAt s)) (inr unit)) =>
+    cong (fun (f : Sum Unit Unit) => elim (fun (g : Sum Unit Unit) => Params) (fun (u : Unit) => ssNext s) (fun (u : Unit) => ssCur s) f) z
+law def govG2n : (s : GovState) -> (h : Height) -> Path (Sum Unit Unit) (htLe h (ssAt s)) (inl unit) -> Path Params (gsCur s h) (ssNext s) :=
+  fun (s : GovState) (h : Height) (z : Path (Sum Unit Unit) (htLe h (ssAt s)) (inl unit)) =>
+    cong (fun (f : Sum Unit Unit) => elim (fun (g : Sum Unit Unit) => Params) (fun (u : Unit) => ssNext s) (fun (u : Unit) => ssCur s) f) z
+law def govG2s : (s : GovState) -> (h : Height) -> (a : Amendment) -> (c : Certificate) -> Path (Sum Unit Unit) (htLe h (ssAt s)) (inr unit) -> Path (Verdict Params) (govAmend (gsCur s h) a c h) (govAmend (ssCur s) a c h) :=
+  fun (s : GovState) (h : Height) (a : Amendment) (c : Certificate) (z : Path (Sum Unit Unit) (htLe h (ssAt s)) (inr unit)) =>
+    cong (fun (p : Params) => govAmend p a c h) (govG2c s h z)
+-- G3 (Q-S0-9 (a)): each Params has tMin <= t (pmFloor, by the type).
+law def govG3 : (p : Params) -> Path (Sum Unit Unit) (htLe tMin (pmT p)) (inr unit) := fun (p : Params) => pmFloor p
+-- G5: an amendment that closes no pool keeps the pools, the open moves,
+-- the nullifiers and the holdings. adKeep a is a with no pool to close.
+family Kept := keptOf (kpPools : Pools) (kpMoves : Moves) (kpNf : NfSet) (kpHold : Holdings)
+def gsKept : GovState -> Kept := fun (s : GovState) => keptOf (ssPools s) (ssMoves s) (ssNf s) (ssHold s)
+def adKeep : Amendment -> Amendment :=
+  fun (a : Amendment) => amendmentOf (adMembers a) (adT a) (adPools a) (adDepths a) (adDelay a) (adPrices a) (adKey a) clNil (adRoot a)
+law def govG5 : (s : GovState) -> (a : Amendment) -> (c : Certificate) -> (h : Height) -> (x : GovState) -> Path (Verdict GovState) (gsAmend s (adKeep a) c h) (accept GovState x) -> Path Kept (gsKept x) (gsKept s) :=
+  fun (s : GovState) (a : Amendment) (c : Certificate) (h : Height) (x : GovState) (z : Path (Verdict GovState) (gsAmend s (adKeep a) c h) (accept GovState x)) =>
+    vdBindInv Params GovState (fun (v : Verdict Params) => Path Kept (gsKept x) (gsKept s))
+      (fun (n : Params) => gsCloses (pmKey (gsCur s h)) (adClose (adKeep a)) (govState (gsCur s h) n h (ssPools s) (ssMoves s) (ssNf s) (ssHold s) (ssPay s) (ssRel s))) x
+      (fun (n : Params) (y : Path (Verdict GovState) (gsCloses (pmKey (gsCur s h)) (adClose (adKeep a)) (govState (gsCur s h) n h (ssPools s) (ssMoves s) (ssNf s) (ssHold s) (ssPay s) (ssRel s))) (accept GovState x)) =>
+        sym (cong (fun (t : GovState) => gsKept t) (vdAcc GovState (govState (gsCur s h) n h (ssPools s) (ssMoves s) (ssNf s) (ssHold s) (ssPay s) (ssRel s)) x y)))
+      (govAmend (gsCur s h) (adKeep a) c h) z
+-- B4 in the replay form: an accepted attest entry adds the nullifier of
+-- the attestation to ssNf. (A second attest of that nullifier gives
+-- reused: the row atWhy 1 4 4 7 of test/eval/gov.lang.)
+law def govB4 : (s : GovState) -> (a : Attestation) -> (tip : Height) -> (h : Height) -> (x : GovState) -> Path (Verdict GovState) (govStep s (enAttest a tip h)) (accept GovState x) -> Path NfSet (ssNf x) (nfWith (atNull a) (ssNf s)) :=
+  fun (s : GovState) (a : Attestation) (tip : Height) (h : Height) (x : GovState) (z : Path (Verdict GovState) (govStep s (enAttest a tip h)) (accept GovState x)) =>
+    vdBindInv Height GovState (fun (v : Verdict Height) => Path NfSet (ssNf x) (nfWith (atNull a) (ssNf s)))
+      (fun (d : Height) => vdBind Move GovState (attest (bridgeRuleOf d (pmDelay (gsCur s h))) (ssNf s) a tip h) (fun (m : Move) => accept GovState (gsWith s (ssPools s) (mzCons m (ssMoves s)) (nfWith (atNull a) (ssNf s)) (ssHold s) (ssPay s)))) x
+      (fun (d : Height) (y : Path (Verdict GovState) (vdBind Move GovState (attest (bridgeRuleOf d (pmDelay (gsCur s h))) (ssNf s) a tip h) (fun (m : Move) => accept GovState (gsWith s (ssPools s) (mzCons m (ssMoves s)) (nfWith (atNull a) (ssNf s)) (ssHold s) (ssPay s)))) (accept GovState x)) =>
+        vdBindInv Move GovState (fun (v : Verdict Move) => Path NfSet (ssNf x) (nfWith (atNull a) (ssNf s)))
+          (fun (m : Move) => accept GovState (gsWith s (ssPools s) (mzCons m (ssMoves s)) (nfWith (atNull a) (ssNf s)) (ssHold s) (ssPay s))) x
+          (fun (m : Move) (y2 : Path (Verdict GovState) (accept GovState (gsWith s (ssPools s) (mzCons m (ssMoves s)) (nfWith (atNull a) (ssNf s)) (ssHold s) (ssPay s))) (accept GovState x)) =>
+            sym (cong (fun (t : GovState) => ssNf t) (vdAcc GovState (gsWith s (ssPools s) (mzCons m (ssMoves s)) (nfWith (atNull a) (ssNf s)) (ssHold s) (ssPay s)) x y2)))
+          (attest (bridgeRuleOf d (pmDelay (gsCur s h))) (ssNf s) a tip h) y)
+      (dpFind (atDomain a) (pmDepths (gsCur s h))) z
+-- G5, the close exception (Q-S8-5 (a)). An accepted gsClose1 k d t s keeps
+-- the open moves and the nullifiers (family CloseKept, govG5m), and the key
+-- k holds all the shares of the closed pool (govG5s). Only the pool, the
+-- holding of k and the payouts change.
+family CloseKept := closeKeptOf (ckMoves : Moves) (ckNf : NfSet)
+def gsCk : GovState -> CloseKept := fun (s : GovState) => closeKeptOf (ssMoves s) (ssNf s)
+def gcOk : Key -> Domain -> Token -> GovState -> Pool -> Sum Unit Unit :=
+  fun (k : Key) (d : Domain) (t : Token) (s : GovState) (p : Pool) => shEq (hzGet d t k (ssHold s)) (plShares p)
+def gcNew : Key -> Domain -> Token -> GovState -> Pool -> GovState :=
+  fun (k : Key) (d : Domain) (t : Token) (s : GovState) (p : Pool) => gsWith s (pzDrop d t (ssPools s)) (ssMoves s) (ssNf s) (hzDrop d t k (ssHold s)) (poCons (payoutOf k d t (plAsset p) (plCredit p)) (ssPay s))
+def gcRest : Key -> Domain -> Token -> GovState -> Pool -> Verdict GovState :=
+  fun (k : Key) (d : Domain) (t : Token) (s : GovState) (p : Pool) => vdCheck GovState (gcOk k d t s p) badClose (accept GovState (gcNew k d t s p))
+law def govG5m : (k : Key) -> (d : Domain) -> (t : Token) -> (s : GovState) -> (x : GovState) -> Path (Verdict GovState) (gsClose1 k d t s) (accept GovState x) -> Path CloseKept (gsCk x) (gsCk s) :=
+  fun (k : Key) (d : Domain) (t : Token) (s : GovState) (x : GovState) (z : Path (Verdict GovState) (gsClose1 k d t s) (accept GovState x)) =>
+    vdBindInv Pool GovState (fun (v : Verdict Pool) => Path CloseKept (gsCk x) (gsCk s)) (gcRest k d t s) x
+      (fun (p : Pool) (y : Path (Verdict GovState) (gcRest k d t s p) (accept GovState x)) =>
+        sym (cong (fun (u : GovState) => gsCk u) (vdAcc GovState (gcNew k d t s p) x (vdInvV GovState (gcOk k d t s p) badClose (accept GovState (gcNew k d t s p)) x y))))
+      (pzFind d t (ssPools s)) z
+law def govG5s : (k : Key) -> (d : Domain) -> (t : Token) -> (s : GovState) -> (x : GovState) -> (p : Pool) -> Path (Verdict Pool) (pzFind d t (ssPools s)) (accept Pool p) -> Path (Verdict GovState) (gsClose1 k d t s) (accept GovState x) -> Path (Sum Unit Unit) (gcOk k d t s p) (inr unit) :=
+  fun (k : Key) (d : Domain) (t : Token) (s : GovState) (x : GovState) (p : Pool) (w : Path (Verdict Pool) (pzFind d t (ssPools s)) (accept Pool p)) (z : Path (Verdict GovState) (gsClose1 k d t s) (accept GovState x)) =>
+    vdBindInv Pool GovState (fun (v : Verdict Pool) => Path (Verdict Pool) v (accept Pool p) -> Path (Sum Unit Unit) (gcOk k d t s p) (inr unit)) (gcRest k d t s) x
+      (fun (a : Pool) (y : Path (Verdict GovState) (gcRest k d t s a) (accept GovState x)) (e : Path (Verdict Pool) (accept Pool a) (accept Pool p)) =>
+        trans (Sum Unit Unit) (gcOk k d t s p) (gcOk k d t s a) (inr unit)
+          (sym (cong (fun (q : Pool) => gcOk k d t s q) (vdAcc Pool a p e)))
+          (vdInvF GovState (gcOk k d t s a) badClose (accept GovState (gcNew k d t s a)) x y))
+      (pzFind d t (ssPools s)) z w

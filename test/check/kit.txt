@@ -89,3 +89,5 @@ wide-add-nat.lang
 wide-mul-wide.lang
 wide-narrow-nat.lang
 wide-partial.lang
+floor-params.lang
+floor-range.lang

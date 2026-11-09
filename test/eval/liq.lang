@@ -1,0 +1,21 @@
+-- Provider shares (S8, design sec 4.3): rows for addLiq and removeLiq.
+-- The kit file reads the base families, so each row gives a Nat. why is 0
+-- for accept, else the place of the reason (overCap 1 .. badShares 9,
+-- lastShare 10). The pool has domain 1 and token 2; the keep fee is 30.
+def lqWhy : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => 0) (fun (w : Reason) => elim (fun (k : Reason) => Nat) 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 w) v
+def lqA : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => amountNat (plAsset q)) (fun (w : Reason) => 0) v
+def lqC : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => amountNat (plCredit q)) (fun (w : Reason) => 0) v
+def lqS : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => sharesNat (plShares q)) (fun (w : Reason) => 0) v
+def mkP : (a c s : Nat) -> Pool := fun (a c s : Nat) => poolOf (domainOf 1) (tokenOf 2) (amountOf a) (amountOf c) (sharesOf s)
+def mkL : (x y s : Nat) -> Liquidity := fun (x y s : Nat) => liquidityOf (amountOf x) (amountOf y) (sharesOf s)
+def addOn : (cap a c s dx dy ds : Nat) -> Verdict Pool :=
+  fun (cap a c s dx dy ds : Nat) => option (reject Pool badState) (fun (r : PoolRule) => addLiq r (mkP a c s) (mkL dx dy ds)) (prMake (amountOf 30) (amountOf cap))
+def addWhy : (cap a c s dx dy ds : Nat) -> Nat := fun (cap a c s dx dy ds : Nat) => lqWhy (addOn cap a c s dx dy ds)
+def addA : (cap a c s dx dy ds : Nat) -> Nat := fun (cap a c s dx dy ds : Nat) => lqA (addOn cap a c s dx dy ds)
+def addC : (cap a c s dx dy ds : Nat) -> Nat := fun (cap a c s dx dy ds : Nat) => lqC (addOn cap a c s dx dy ds)
+def addS : (cap a c s dx dy ds : Nat) -> Nat := fun (cap a c s dx dy ds : Nat) => lqS (addOn cap a c s dx dy ds)
+def rmWhy : (a c s ox oy ds : Nat) -> Nat := fun (a c s ox oy ds : Nat) => lqWhy (removeLiq (mkP a c s) (mkL ox oy ds))
+def rmA : (a c s ox oy ds : Nat) -> Nat := fun (a c s ox oy ds : Nat) => lqA (removeLiq (mkP a c s) (mkL ox oy ds))
+def rmC : (a c s ox oy ds : Nat) -> Nat := fun (a c s ox oy ds : Nat) => lqC (removeLiq (mkP a c s) (mkL ox oy ds))
+def rmS : (a c s ox oy ds : Nat) -> Nat := fun (a c s ox oy ds : Nat) => lqS (removeLiq (mkP a c s) (mkL ox oy ds))
+def newS : Nat -> Nat := fun (a : Nat) => sharesNat (plShares (poolNew (domainOf 1) (tokenOf 2) (amountOf a) (amountOf 7)))

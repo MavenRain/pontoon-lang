@@ -91,8 +91,9 @@ an example program, and each role of section 2 needs a name. `Wide` and
   S6 builds `swap : PoolRule -> Pool -> Swap -> Verdict Pool`. A `PoolRule`
   holds the keep part `g`, the cap and a proof of `g <= 10000` (PLAN
   Q-S6-2 (a)).
-- v1 has no `addLiq` and no `removeLiq`: only the committee supplies
-  liquidity (section 4.3, PLAN Q-S6-3 (b)).
+- `addLiq : PoolRule -> Pool -> Liquidity -> Verdict Pool` and `removeLiq
+  : Pool -> Liquidity -> Verdict Pool`: the provider shares of section 4.3
+  (PLAN Q-S8-4 (c) reverses Q-S6-3 (b)).
 - `attest : Params -> Log -> Attestation -> Certificate -> Height ->
   Verdict Move`. S7 builds `attest : BridgeRule -> NfSet -> Attestation ->
   Height -> Height -> Verdict Move`. The two heights are the source tip and
@@ -115,6 +116,9 @@ an example program, and each role of section 2 needs a name. `Wide` and
 - `amend : Params -> Amendment -> Certificate -> Height -> Verdict Params`.
 - `replay : Params -> Log -> Verdict (Params x State)`: fold the log from
   height 0.
+  S8 builds `govReplay : Genesis -> Log -> Verdict GovState`. Its foreign
+  outbox retains each accepted release or refund instruction, including
+  the recipient commitment, after the move leaves the open set.
 
 ### 4.1 The pool invariant is a CHANGE from the pasted design
 
@@ -169,10 +173,9 @@ The witness `y' + dy = y` replaces a subtraction (PLAN Q-S0-8). A sum in
 
 ### 4.3 Liquidity
 
-In v1 only the committee supplies liquidity (PLAN Q-S6-3 (b) reverses
-Q-S0-10 (a)). v1 has no `addLiq`, no `removeLiq`, no `Liquidity` and no
-shares field in `Pool`. A pool gets shares in the slice that adds provider
-shares (PLAN OI-24). The text below is the design for that slice.
+Providers supply liquidity and get shares (PLAN Q-S8-4 (c), 2026-11-09,
+reverses Q-S6-3 (b)). S8 adds `Liquidity`, `addLiq`, `removeLiq` and the
+shares field `plShares` of `Pool`.
 
 Scaling both reserves by a factor keeps the price, not the product (the
 pasted design says "preserving the product"; bridge-lang `docs/PLAN.md` sec
@@ -325,7 +328,7 @@ barter-lang.
 | P1 | A swap or a deposit gives `x' * y' >= x * y`. | section 4.1; CHANGE from `design/pool-bridge-design.md` "Pool and AMM invariant" |
 | P2 | At most one witness passes the swap test, so `swap` is a function. | section 4.2; bridge-lang `docs/PLAN.md` sec 4.2 |
 | P3 | The fee stays in the pool: the full input enters the reserve. | section 4.2 |
-| P4 | Mint and burn round toward the pool. No mint or burn in v1 (PLAN Q-S6-3 (b)); the law comes with the slice that adds provider shares (PLAN OI-24). | section 4.3 |
+| P4 | Mint and burn round toward the pool (S8: `lawP4m`, `lawP4b`; PLAN Q-S8-4 (c)). | section 4.3 |
 | P5 | No reachable reserve passes the cap, and each product fits `Wide`. | section 4.2 |
 | P6 | Both reserves of each pool in the set are at least 1. | sections 4.2 and 4.3; PLAN Q-S6-4 (b) |
 | B1 | Both legs of a move are in one entry or in none (refl by the shape of the log). Until S8 the entry is the stand-in `Legs` (PLAN Q-S7-1 (a)). | section 4.4; PLAN Q-S7-1 (a) |
@@ -375,8 +378,6 @@ All four are C99 that TinyCC builds.
 - On-chain code of any kind (that is bridge-lang).
 - A rollback entry in the log.
 - A wall clock.
-- Provider liquidity and shares: `addLiq`, `removeLiq`, `Liquidity` and
-  the shares of a pool (PLAN Q-S6-3 (b), OI-24).
 
 A pool close is in v1, but as an S8 amendment, not as a pool operation
 (PLAN Q-S6-4 (b), OI-10).

@@ -174,14 +174,14 @@ how to replace the sample domain.
 
 | Line | What the gate does |
 |---|---|
-| `examples: 34 checked, 0 failed` | `langc check` accepts each `examples/*.lang` file |
+| `examples: 36 checked, 0 failed` | `langc check` accepts each `examples/*.lang` file |
 | `parse refusals: 17 checked` | each `test/parse` file fails with the code in `test/parse/expect.txt`; one file has 1100 nested parentheses |
-| `check refusals: 175 checked` | each `test/check` file fails with the code in `test/check/expect.txt`; the `PATH_END` message shows both normal forms |
+| `check refusals: 177 checked` | each `test/check` file fails with the code in `test/check/expect.txt` (a file in `test/check/kit.txt` is checked with `--kit`, for example the two `REFUSE_FLOOR` rows); the `PATH_END` message shows both normal forms |
 | `kit-only refusals: 11 checked` | each `REFUSE_KIT` row refuses a kit item in guest mode only: `langc --kit check` accepts the file |
 | `time hint: 1 checked` | a `REFUSE_TIME` refusal names the op-count form (`len r`, an `OpPos`) |
-| `evals: 176 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
+| `evals: 251 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
-| `ir: 34 lowered` | `langc ir` lowers each `examples/*.lang` file in the mode that `examples/kit.txt` gives the file, and gives one `func` line for each `abi` line. `examples/functions.lang` gives at least one `func` line |
+| `ir: 36 lowered` | `langc ir` lowers each `examples/*.lang` file in the mode that `examples/kit.txt` gives the file, and gives one `func` line for each `abi` line. `examples/functions.lang` gives at least one `func` line |
 | `ir refusals: 6 checked` | `langc --kit check` accepts `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang` and `hop.lang`, and `langc --kit ir` refuses each one with its code (exit 1) |
 | `ir lowerings: 4 lowered` | `langc --kit check` accepts `test/ir/natops.lang`, `block.lang`, `wide.lang` and `base.lang`, and `langc --kit ir` lowers each one (exit 0). The IR text of `natops.lang` and `block.lang` is `test/ir/natops.ir` and `test/ir/block.ir` |
 | `notrap modules: 4 checked` | `langc build` writes the modules of `test/ir/natops.lang`, `test/ir/block.lang` and `examples/state-no-history.lang`, and `wasm-validate` accepts each one. `build/notraptool` (`test/notraptool.c`) accepts these three modules and the module of `examples/functions.lang`: no `unreachable`, no `memory.grow`, only the opcodes of `src/wasmop.h`, a divisor guard before each `i64.div_u` and `i64.rem_u`, and memory 0 with maximum = minimum. `build` lowers the `state` family of `examples/state-no-history.lang` as a plain family |

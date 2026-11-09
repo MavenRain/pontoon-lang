@@ -5,10 +5,10 @@
 -- is (asset a, credit c); buy is assetIn, sell is creditIn. The file is in
 -- test/eval/, not examples/: the ir and wasm sections of the gate lower
 -- each example, and an elim at a domain family gives REFUSE_LOWER.
-def mkPool : (a c : Nat) -> Pool := fun (a c : Nat) => poolOf (domainOf 1) (tokenOf 2) (amountOf a) (amountOf c)
+def mkPool : (a c : Nat) -> Pool := fun (a c : Nat) => poolOf (domainOf 1) (tokenOf 2) (amountOf a) (amountOf c) (sharesOf a)
 def stepOn : Side -> (g cap a c dx e dy y2 : Nat) -> Verdict Pool :=
   fun (d : Side) (g cap a c dx e dy y2 : Nat) => option (reject Pool stale) (fun (r : PoolRule) => swap r (mkPool a c) (swapOf d (amountOf dx) (amountOf e) (amountOf dy) (amountOf y2))) (prMake (amountOf g) (amountOf cap))
-def why : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => 0) (fun (w : Reason) => elim (fun (k : Reason) => Nat) 1 2 3 4 5 6 7 8 w) v
+def why : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => 0) (fun (w : Reason) => elim (fun (k : Reason) => Nat) 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 w) v
 def newA : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => amountNat (plAsset q)) (fun (w : Reason) => 0) v
 def newC : Verdict Pool -> Nat := fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Nat) (fun (q : Pool) => amountNat (plCredit q)) (fun (w : Reason) => 0) v
 def buyWhy : (g cap a c dx e dy y2 : Nat) -> Nat := fun (g cap a c dx e dy y2 : Nat) => why (stepOn assetIn g cap a c dx e dy y2)
@@ -35,4 +35,4 @@ def wits : PoolRule -> Pool -> Amount -> Amount :=
 def oneWit : PoolRule -> Pool -> Amount -> Amount -> Amount :=
   fun (r : PoolRule) (p : Pool) (dx : Amount) (a : Amount) => elim (fun (k : Sum Unit Unit) => Amount) (fun (u : Unit) => a) (fun (u : Unit) => amSucc a) (amEq (wits r p dx) (amountOf 1))
 def p2Sweep : (g : Nat) -> Nat :=
-  fun (g : Nat) => option 0 (fun (r : PoolRule) => amountNat (each n3 (fun (x : Amount) => each n3 (fun (y : Amount) => each n4 (fun (dx : Amount) (a : Amount) => oneWit r (poolOf (domainOf 1) (tokenOf 2) (amSucc x) (amSucc y)) dx a))) (amountOf 0))) (prMake (amountOf g) (amountOf 1000))
+  fun (g : Nat) => option 0 (fun (r : PoolRule) => amountNat (each n3 (fun (x : Amount) => each n3 (fun (y : Amount) => each n4 (fun (dx : Amount) (a : Amount) => oneWit r (poolOf (domainOf 1) (tokenOf 2) (amSucc x) (amSucc y) (sharesOf 1)) dx a))) (amountOf 0))) (prMake (amountOf g) (amountOf 1000))

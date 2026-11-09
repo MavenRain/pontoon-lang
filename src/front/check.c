@@ -2455,6 +2455,37 @@ static const Core *family_app(Call *k, uint32_t fam) {
   return core_op(c, OP_FAMILY, fam, 0, cores, n);
 }
 
+/* The proof fields of Params (design sec 5). The field type is the law,
+   so a kernel failure of the field already stops the check; the failure
+   gets the code REFUSE_FLOOR for every term (barter-lang LAW_FIELDS is the
+   model). */
+static const struct {
+  const char *family;
+  const char *field;
+  const char *code;
+  const char *law;
+  const char *ruling;
+} LAW_FIELDS[] = {
+  {"Params", "pmFloor", "REFUSE_FLOOR", "G3 (tMin <= pmT, with tMin = 2)", "design sec 5"},
+  {"Params", "pmRange", "REFUSE_FLOOR", "of the price range (each tier in range)", "Q-S0-19 (a)"},
+};
+
+static void law_field(Checker *c, const CtorInfo *ci, uint32_t j) {
+  Diag *d = c->m->diag;
+  const char *fam = c->m->families[ci->family].name;
+  const char *field = ci->fields[j].name;
+  uint32_t i;
+  if (d->code == NULL || strcmp(d->code, "OOM") == 0 || fam == NULL || field == NULL)
+    return;
+  for (i = 0; i < (uint32_t)(sizeof LAW_FIELDS / sizeof LAW_FIELDS[0]); i++) {
+    if (strcmp(fam, LAW_FIELDS[i].family) == 0 && strcmp(field, LAW_FIELDS[i].field) == 0) {
+      d->code = LAW_FIELDS[i].code;
+      snprintf(d->msg, sizeof d->msg, "the proof field %s of %s does not check, so the law %s does not hold; %s", field, ci->name, LAW_FIELDS[i].law, LAW_FIELDS[i].ruling);
+      return;
+    }
+  }
+}
+
 /* A constructor takes the family parameters (the indices), then its fields,
    then its interval arguments (a path constructor). */
 static const Core *ctor_app(Call *k, uint32_t ctor) {
@@ -2477,6 +2508,8 @@ static const Core *ctor_app(Call *k, uint32_t ctor) {
   for (j = 0; j < ci->field_count; j++) {
     const Value *fv;
     cores[p + j] = check(c, k->args[p + j], eval_core(c->m, env, ci->fields[j].type));
+    if (cores[p + j] == NULL)
+      law_field(c, ci, j);
     fv = here(c, cores[p + j]);
     env = fv == NULL ? NULL : env_push(c->m, env, fv);
     if (env == NULL)

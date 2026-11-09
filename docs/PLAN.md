@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S7 DONE (2026-11-08): the bridge move of design sec 4.4 (`attest`, `quote`, `release` and `refund`, the records `Attestation`, `Quote`, `Move` and `MoveEnd`, and the stand-ins `BridgeRule`, `NfSet` and `Legs`) and the laws B1 to B5 as domain law defs are in the domain (section 4). B2, B3 and B5 also have proof notes with eval rows (section 6). Next: S8 (governance: `Params`, `amend`, `replay`; the S7 stand-ins move into `Params`, `State` and the log, OI-25).
+Status: S8 DONE (2026-11-09): governance (`Params`, `Amendment`, `Certificate`, `govAmend`, `GovState`, `Genesis` and `govReplay`; the S7 stand-ins are in `Params`, `GovState` and the log) and the provider shares (`addLiq` and `removeLiq`) are in the domain (section 4). The laws T1, G1 to G3, G5 with the close exception, and P1, P4, P5 and P6 for a deposit and a burn are domain law defs (section 6). REFUSE_FLOOR refuses a `Params` value that has no proof of tMin <= t (section 7). Next: S8b (the crypto prelude part 1: `Word` and `REFUSE_WORD`, BN254, Poseidon, and the signature check that replaces the `sgOk` stand-in, OI-27).
 
 ## 1. Rulings and questions
 
@@ -108,12 +108,17 @@ Status: S7 DONE (2026-11-08): the bridge move of design sec 4.4 (`attest`, `quot
 | 2026-11-08 | Q-S5-8 "(a) Split, defer (Recommended)": the Wasm host does not lower an elim on a run-time `Sum Unit Unit` (`REFUSE_LOWER`). S5 does not change the lowering. `test/ir/base.lang` keeps the `Option` entries, and the elim entries go to the eval-only kit file `test/eval/base.lang`. Edits: section 13 (OI-23). | USER, S5 |
 | 2026-11-08 | Q-S6-1 (a) Domain, inversion: P1, P3, P5 and P6 are domain `law def`s in inversion form. From `swap r p s = accept q` they give each test of design sec 4.2 at yes and the pool `q`, by the lemma `vdInv` and a no-confusion step. The arithmetic steps stay proof notes with eval rows. P2 is a proof note and a kit eval sweep. The read rule stays, and OI-22 closes. Edits: sections 4, 6, 13 (OI-22). | USER, S6 |
 | 2026-11-08 | Q-S6-2 (a) PoolRule + proof: `PoolRule` holds the keep part `g`, the cap and a path field `Path (Sum Unit Unit) (amLe g bps) (inr unit)`, with `bps` the `Amount` 10000. `prMake : Amount -> Amount -> Option PoolRule` gives none when g > 10000 and builds the proof in the domain. The pool operations take a `PoolRule`. Edits: section 4. | USER, S6 |
-| 2026-11-08 | Q-S6-3 (b) Committee only: no provider liquidity in v1. There is no `addLiq`, `removeLiq` or `Liquidity`, and `Pool` has no shares field. P4 has no step in v1 (OI-24). This reverses Q-S0-10 (a) to (b). OI-16 closes for v1, and the sealed reserves stay with S14b. Edits: sections 1.2 (Q-S0-10), 6, 13 (OI-16, OI-24); design sec 4, 4.3, 6, 8. | USER, S6 |
+| 2026-11-08 | Q-S6-3 (b) Committee only (REVERSED to (c) by Q-S8-4 (c) on 2026-11-09): no provider liquidity in v1. There is no `addLiq`, `removeLiq` or `Liquidity`, and `Pool` has no shares field. P4 has no step in v1 (OI-24). This reverses Q-S0-10 (a) to (b). OI-16 closes for v1, and the sealed reserves stay with S14b. Edits: sections 1.2 (Q-S0-10), 6, 13 (OI-16, OI-24); design sec 4, 4.3, 6, 8. | USER, S6 |
 | 2026-11-08 | Q-S6-4 (b) Governance close (S8): a pool close is an S8 amendment. It removes the pool from the set and pays out the residue. P6 reads "each pool in the set", and G5 gets an exception for the close. OI-10 moves to S8. Edits: sections 12 (S8), 13 (OI-10); design sec 6, 8. | USER, S6 |
 | 2026-11-08 | Q-S7-1 (a) Stand-ins: until the `Params`, `State` and log of S8, the bridge steps use three stand-in records. `BridgeRule` holds the finality depth `brDepth` and the delay `brDelay`. `NfSet` is the list of the used nullifiers (`nfNone`, `nfWith`). `Legs` is the log entry of a quote: the two new pools and the move (`lgSrc`, `lgDst`, `lgMove`). Edits: sections 4, 6, 12 (S8), 13 (OI-25); design sec 4, 6. | USER, S7 |
 | 2026-11-08 | Q-S7-2 (a) Intent in the attestation: `Attestation` holds the token and the user intent: the destination domain `atDstDomain`, the destination token `atDstToken` and the floor `atFloor`. `Quote` holds only the two `Swap` legs (`qtSrc`, `qtDst`). Edits: sections 4, 13 (OI-26); design sec 3, 4. | USER, S7 |
 | 2026-11-08 | Q-S7-3 (a) MoveEnd: the result of a move is the domain family `MoveEnd` (`released` and `refunded`, each with a `Release`). `Outcome` is a core name and clashes, so the kernel test slot `Outcome` stays as test data until S8. `Reason` gets `badState` (code 7) and `notDue` (code 8). Edits: sections 4, 13 (OI-21, OI-26); design sec 3, 4.4, 6. | USER, S7 |
 | 2026-11-08 | Q-S7-4 (a) No denominations, the debt stays: v1 has no fixed denominations (OI-8). A `Quoted` move has no timeout and stays a debt (OI-9). `release` of a `Quoted` move has no deadline, and `refund` takes only an `Attested` move. Edits: section 13 (OI-8, OI-9). | USER, S7 |
+| 2026-11-09 | Q-S8-1 (a) Certificate: S8 builds `Statement`, `Sigs`, `Certificate` and `ctCheck` (t distinct committee keys sign the statement). Only the per-signature test `sgOk` is a stand-in until S8b (OI-27). G4 stays ASSUMED. Edits: sections 4, 6, 12, 13 (OI-27). | USER, S8 |
+| 2026-11-09 | Q-S8-2 (a) Pool close in the amendment: `Amendment` holds the pools to close (`adClose`). `govAmend` drops them from the pool set of the next `Params` (in force from h + 1, G2). The step moves the residue (asset and credit) of each closed pool into the payouts, to the committee key `pmKey`. G5 has one exception law. Edits: sections 4, 6, 13 (OI-10). | USER, S8 |
+| 2026-11-09 | Q-S8-3 (a) Genesis: a `Genesis` record (the first `Params`, the first pools and their shares) starts `govReplay`. It is not a log entry. Edits: sections 4, 13 (OI-12). | USER, S8 |
+| 2026-11-09 | Q-S8-4 (c) Provider shares in S8: `Pool` gets the shares field `plShares`, with `Liquidity`, `addLiq`, `removeLiq` and law P4. This reverses Q-S6-3 (b) (committee-only liquidity). Edits: sections 1.2, 1.4, 4, 6, 12, 13 (OI-10, OI-16, OI-24); design sec 3, 4.3, 6, 8. | USER, S8 |
+| 2026-11-09 | Q-S8-5 (a) Close needs all shares: a close is valid only when the committee key holds ALL the shares of the pool. Else the amendment gives `reject badClose`. The whole residue goes to the committee key. Edits: sections 4, 6. | USER, S8 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -191,6 +196,8 @@ The pool:
   RULED (a).
   Reversed to (b) by Q-S6-3 (b) on 2026-11-08: committee-only liquidity in
   v1.
+  Reversed again by Q-S8-4 (c) on 2026-11-09: provider shares are in S8, as
+  in (a).
 - Q-S0-11 The second reserve. Added at the hand build: the brief does not
   say what a pool pairs. (a) A domain asset and a virtual credit reserve
   (bridge-lang `docs/PLAN.md` sec 4.4), so one credit unit links all pools.
@@ -391,6 +398,7 @@ The USER ruled each item on 2026-11-08 (table 1.1).
   record with a proof of `g <= 10000`, and `prMake`. RULED (a).
 - Q-S6-3 The credit side of a liquidity step (OI-16). (b) Committee only:
   no provider liquidity in v1. RULED (b).
+  Reversed to (c) by Q-S8-4 (c) on 2026-11-09: provider shares are in S8.
 - Q-S6-4 The close of a pool (OI-10). (b) A governance close in S8. RULED
   (b).
 
@@ -407,6 +415,23 @@ The USER ruled each item on 2026-11-08 (table 1.1). No item is open.
   the kernel slot `Outcome` stays until S8. RULED (a).
 - Q-S7-4 Denominations and the `Quoted` debt (OI-8, OI-9). (a) No
   denominations; a `Quoted` move stays a debt. RULED (a).
+
+### 1.6 Questions for the USER (S8)
+
+The USER ruled each item on 2026-11-09 (table 1.1). No item is open. The
+defaults D1 to D6 of the S8 survey stand (not asked; section 4).
+
+- Q-S8-1 The certificate of an amendment. (a) `Statement`, `Sigs`,
+  `Certificate` and `ctCheck` in S8; the per-signature test is a stand-in
+  until S8b. RULED (a).
+- Q-S8-2 The place of the pool close (Q-S6-4 (b)). (a) A field of
+  `Amendment`; the residue goes to the payouts. RULED (a).
+- Q-S8-3 The genesis pools (OI-12). (a) A `Genesis` record that starts
+  the replay, not a log entry. RULED (a).
+- Q-S8-4 The provider shares (OI-24). (c) In S8; this reverses Q-S6-3
+  (b). RULED (c).
+- Q-S8-5 A close of a pool with provider shares. (a) Valid only when the
+  committee key holds all the shares. RULED (a).
 
 ## 2. The reading of R0: no runtime error
 
@@ -521,8 +546,8 @@ the S5 kit file `test/eval/base.lang`, OI-23).
 S6 adds the section "Pool (S6, design sec 4.2)" to `domain/domain.lang`.
 `Side` has `assetIn` and `creditIn`. `Swap` has the fields `swSide`,
 `swIn`, `swNet`, `swOut` and `swNew` (dx, e, dy and y' of design sec 4.2).
-`Pool` has `plDomain`, `plToken`, `plAsset` and `plCredit`, and no shares
-field (Q-S6-3 (b)). `bps` is the `Amount` 10000. `PoolRule` has `prKeep`
+`Pool` has `plDomain`, `plToken`, `plAsset` and `plCredit` (S8 adds the
+shares field `plShares`, Q-S8-4 (c)). `bps` is the `Amount` 10000. `PoolRule` has `prKeep`
 (g), `prCap` and the path field `prOk : Path (Sum Unit Unit) (amLe prKeep
 bps) (inr unit)` (Q-S6-2 (a)). The field can depend on an earlier field,
 so there is no Sigma. `prMake : Amount -> Amount -> Option PoolRule` gives
@@ -600,6 +625,70 @@ def that uses a law needs a `Path` or a `Trunc1` codomain. Thus `once` in
 `examples/bridge.lang` applies `emptyElim (Path (Verdict MoveEnd) (release
 m h1) (refund m h2))` to `lawB5`.
 
+S8 adds two sections to `domain/domain.lang`.
+
+The provider shares (Q-S8-4 (c), design sec 4.3): `Pool` gets its fifth
+field `plShares`. `Liquidity` has `lqAsset`, `lqCredit` and `lqShares`.
+The steps `addLiq : PoolRule -> Pool -> Liquidity -> Verdict Pool` and
+`removeLiq : Pool -> Liquidity -> Verdict Pool` use the division-free
+tests of design sec 4.3. `Reason` gets `badShares` (code 9, a failed share
+test) and `lastShare` (code 10, OI-10).
+
+The governance (Q-S8-1 (a), Q-S8-2 (a), Q-S8-3 (a), Q-S8-5 (a) and the
+defaults D1 to D6): `Members`, `Statement` (`smAmend`: the root and the
+height of an amendment), `Sigs`, `Certificate` (`ctStmt`, `ctSigs`),
+`Prices`, `Depths`, `PoolSpec`, `PoolSet`, `Closes`, `Params`,
+`Amendment`, `Pools`, `Moves`, `Holding`, `Holdings`, `Payout`,
+`Payouts`, `Releases`, `GovState`, `Genesis`, `Entry` and `Log` (`logNil`, `logCons`
+and `logApp`). `Params` has two proof fields: `pmFloor` (`htLe tMin pmT`
+at yes, law G3) and `pmRange` (each price in its range, Q-S0-19 (a)).
+`Amendment` holds the next parameters, the pools to close (`adClose`) and
+the root (`adRoot`). The state record is `GovState`, not `State`: the
+checker owns the name `State` (the state form and the history rule).
+`GovState` holds the `Params` in force (`ssCur`), the next `Params`
+(`ssNext`), the height of the last amendment (`ssAt`), the pools, the
+open moves by nullifier, the `NfSet`, the share holdings, the payouts and
+the foreign release instructions (`ssRel`). Release and refund retain the
+complete instruction before removing the move. Other entries preserve this
+outbox. The recipient remains a `Commitment`, separate from a payout key.
+`Entry` has an arm for each step: attest, quote, release, refund, add and
+remove liquidity, and amend. `Reason` gets `badCert` (11), `belowTMin`
+(12), `badPrice` (13), `badClose` (14, Q-S8-5 (a)) and `noDomain` (15, a
+domain with no finality depth).
+
+The steps:
+
+- `ctCheck : Members -> Height -> Statement -> Certificate -> Sum Unit
+  Unit`: t distinct committee keys sign the statement. The per-signature
+  test `sgOk` is a stand-in until S8b (OI-27).
+- `govAmend : Params -> Amendment -> Certificate -> Height -> Verdict
+  Params`. The kernel prelude has `amend`, so the domain step is
+  `govAmend` (default D1, OI-21).
+- `gsCur` reads the `Params` in force at a height (G2). `gsAmend` applies
+  `govAmend`, then closes the pools of `adClose` with `gsCloses` and
+  `gsClose1`. A close needs the committee key `pmKey` to hold all the
+  shares of the pool, and the residue goes to the payouts.
+- `govStep`, `rpGo` and `govReplay : Genesis -> Log -> Verdict GovState`.
+  `gsStart` makes the first state from `Genesis`. The first reject
+  rejects the replay.
+- `gsQuote` uses the source swap's updated pool for the destination leg
+  when both legs name the same domain and token. It retains the final
+  destination pool, so neither leg overwrites the other's reserve update.
+
+The S7 stand-ins (OI-25): `BridgeRule` is a read of `Params` (the depth
+of the domain in `pmDepths`, and `pmDelay` as the refund deadline). The
+replay adds each accepted nullifier to `ssNf` with `nfWith`. `Legs` stays
+only as the result type of `quote`, so the S7 laws hold.
+
+The S8 rows: `examples/liq.lang` and `examples/gov.lang`, the kit files
+`test/eval/liq.lang` (24 eval rows) and `test/eval/gov.lang` (51 eval
+rows), and the `test/check` rows `floor-params.lang` (`pmT` 1 is below
+`tMin` 2) and `floor-range.lang` (a price tier 0). Each floor row gives
+`REFUSE_FLOOR`: the field check of `pmFloor` or `pmRange` in a `paramsOf`
+term fails. The floor rows are kit rows (`test/check/kit.txt`), because
+`Height` is `heightOf Nat` and a `Nat` literal is a kit item. The checker
+has no `REFUSE_BOUND` pass, so S8 has no bound rows.
+
 ## 5. Time
 
 Progress is log height (Q-S0-16). A refund deadline is a height. A foreign
@@ -619,7 +708,7 @@ The laws are design sec 6. Buckets (Q-S0-40):
 
 | Bucket | Laws | Count |
 |---|---|---|
-| DISCHARGED (the checker proves it) | P1, P2, P3, P4 (no mint or burn in v1 (Q-S6-3 (b)); the law comes with the slice that adds provider shares, OI-24), P5, P6, B1, B2, B3, B4, B5, T1, G1, G2, G3, G5 | 16 |
+| DISCHARGED (the checker proves it) | P1, P2, P3, P4 (S8, Q-S8-4 (c)), P5, P6, B1, B2, B3, B4, B5, T1, G1, G2, G3, G5 | 16 |
 | ASSUMED (a stated assumption) | G4 (signature unforgeability), Z1 (soundness of the Noir proofs, with the TFHE share proof; Q-S1-1 (a)), M1 (WRK security; Q-S0-24 (a)), M3 (the OS seed is uniform and fresh for each run; Q-S1-4 (a)), C4 (a certified ciphertext is the T3 evaluation: t honest members; Q-S1-10 (a)) | 5 |
 | AT TARGET (the target shows it; differential tests) | C1 (`open` is a homomorphism at T3 and T4), C2 (the T2 relation agrees with the checker) | 2 |
 | EXTERNAL (outside langc) | B6 (custody and foreign finality), C3 (privacy as indistinguishability), M2 (private, authenticated member links: the TLS proxy of each member; Q-S1-3 (a)) | 3 |
@@ -643,8 +732,7 @@ law has its proof note as a comment. The arithmetic steps above stay
 proof notes, with eval rows in `test/eval/pool.lang`. P2: the proof note
 above and the kit sweep `p2Sweep` (x and y in 1 to 4, dx in 0 to 4, each
 witness in 0 to 4). 80 of 80 cases have exactly one witness that passes,
-at g 9970, 5000 and 10000. P4: no mint or burn in v1 (Q-S6-3 (b)); the
-law comes with the slice that adds provider shares (OI-24).
+at g 9970, 5000 and 10000. P4: the S8 note below.
 
 S7 (Q-S7-1 (a)): the laws B1 to B5 are domain `law def`s, and each one
 closes in the kernel. `vdBindInv` inverts `vdBind`. `qtAt2` to `qtAt7`
@@ -671,14 +759,45 @@ The other laws:
 - B4: `lawB4` gives `atT2 s a` at yes from an accepted `attest`: the
   nullifier is not in the set. `lawB4r` is the forward form: when test 1
   is at yes and the nullifier is in the set, `attest` gives `reject
-  reused`. The replay that adds each nullifier to the set comes in S8
-  (OI-25).
+  reused`. S8 adds the replay form (`govB4`, OI-25).
 - B5: `lawB5` gives `Empty` from an accepted `release m h1` and an
   accepted `refund m h2`, because `release` takes only a `Quoted` move and
   `refund` takes only an `Attested` move. Across steps, a proof note: a
   quote needs `cur < due` (`lawB5q`), a refund needs `due <= cur`, and the
   heights of the log grow. Thus a move that can refund cannot get a quote,
   and a quoted move cannot refund.
+
+S8: the laws are domain `law def`s, and each one closes in the kernel.
+
+- P1, P4, P5 and P6 for the provider shares (Q-S8-4 (c)): `lawP1d` (a
+  deposit does not decrease x * y), `lawP5d` (both new reserves are at
+  most the cap), `lawP4m` and `lawP4b` (the mint and the burn round toward
+  the pool) and `lawP6b` (`s < S`: the last share cannot leave, OI-10).
+- T1: `govT1` gives `rpGo (logApp a b) s` as the replay of `a`, then the
+  replay of `b` from the state that `a` gives. Induction on `a`.
+- G1: `govG1c` (an accepted amendment has a certificate of t keys of the
+  `Params` in force), `govG1t` (the new `Params` has the threshold of the
+  amendment) and `govG1p` (its pool set has no closed pool). G1 is in the
+  `govAmend` form: one amendment, not a fold over the amendments.
+- G2: `govG2c` and `govG2n` (the `Params` in force at a height `h` is
+  `ssCur` when `h <= ssAt`, else `ssNext`) and `govG2s` (a certificate at
+  such an `h` is checked against the old committee). The `htLe` path is a
+  hypothesis, because the domain has no `htLeRefl`.
+- G3: `govG3` gives `tMin <= t` for each `Params` (`pmFloor`, by the
+  type). The check rows `floor-params.lang` and `floor-range.lang` give
+  `REFUSE_FLOOR` (section 7).
+- G4 stays ASSUMED (Q-S8-1 (a), OI-27).
+- G5: `govG5` gives `Kept` (`gsKept`): an accepted amendment with no close
+  (`adKeep`) keeps the pools, the moves, the nullifiers and the holdings.
+  The close exception is on `gsClose1` (one pool), not on the list
+  `gsCloses`. `govG5m`: an accepted close keeps the moves and the
+  nullifiers (`CloseKept`). `govG5s`: for the pool that `pzFind` finds,
+  the test `gcOk` is at yes, thus the committee key holds all its shares
+  (Q-S8-5 (a)).
+- B4 in the replay form: `govB4` (an accepted attest entry adds its
+  nullifier to `ssNf`). The second half is the eval row `atWhy 1 4 4 7 =>
+  4` of `test/eval/gov.lang` (a second attest of that nullifier gives
+  `reused`), not a law.
 
 ## 7. Refusals
 
@@ -705,8 +824,9 @@ Fifteen codes: the fourteen of Q-S0-41 (a) and `REFUSE_WORD` (Q-S0-25 (b)).
 
 From S5, `REFUSE_DIV` (in S5, a read of `Amount`, `Shares` or `Height`) and
 `REFUSE_BASE` (a read of the other eight S5 types) are checker codes (Q-S5-2
-(a)). `REFUSE_CELL` stays a kernel code, and S9 maps it (Q-S4-1 (a)). The
-other codes wait for S9.
+(a)). `REFUSE_CELL` stays a kernel code, and S9 maps it (Q-S4-1 (a)). From S8,
+`REFUSE_FLOOR` is a checker code: a field check of `pmFloor` or `pmRange`
+in a `paramsOf` term fails (section 4). The other codes wait for S9.
 
 ## 8. Route
 
@@ -844,8 +964,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S5 | Base types of design sec 3; the parameter of `Sealed` (Q-S4-3 (a)) | DONE |
 | S6 | Pool operations and laws P1 to P6 | DONE |
 | S7 | The bridge move and laws B1 to B5 | DONE |
-| S8 | Governance: `Params`, `amend`, `replay`, laws T1, G1 to G3, G5; the pool close as an amendment (Q-S6-4 (b), OI-10): it removes the pool from the set and pays out the residue, and G5 gets an exception; the slice of provider shares (OI-24); the S7 stand-ins `BridgeRule`, `NfSet` and `Legs` move into `Params`, `State` and the log (OI-25) | NEXT |
-| S8b | The crypto prelude part 1 (Q-S0-25 (b)): `Word` and `REFUSE_WORD`, the BN254 field and curve, Poseidon (Q-S0-21 (a)), the signature check, the C oracle rows (Q-S1-5 (a)) | |
+| S8 | Governance and provider shares: `Params`, `govAmend`, `govReplay`, laws T1, G1 to G3, G5 with the close exception (Q-S8-2 (a), Q-S8-5 (a), OI-10); the provider shares and laws P1, P4, P5, P6 for a deposit and a burn (Q-S8-4 (c), OI-24); `Genesis` (Q-S8-3 (a), OI-12); the S7 stand-ins move into `Params`, `GovState` and the log (OI-25) | DONE |
+| S8b | The crypto prelude part 1 (Q-S0-25 (b)): `Word` and `REFUSE_WORD`, the BN254 field and curve, Poseidon (Q-S0-21 (a)), the signature check, the C oracle rows (Q-S1-5 (a)) | NEXT |
 | S8c | The crypto prelude part 2 (Q-S1-1 (a)): the BN254 pairing and the Noir verifier (the T2 relations, the TFHE share proof) | |
 | S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
 | S9 | Refusal codes (the kernel code map, Q-S4-1 (a)), `check --json`, `langc fmt` | |
@@ -896,11 +1016,16 @@ No new node, Python or shell harness. The kit's node differential stays.
   step for a pool is a question for S6.
   Q-S6-4 (b): a pool close is an S8 amendment. It removes the pool from the
   set and pays out the residue. OI-10 moves to S8 (section 12).
+  CLOSED in S8 (Q-S8-4 (c), Q-S8-5 (a)): `removeLiq` gives `reject
+  lastShare` when the burn takes the last share (law `lawP6b`), and a close
+  needs the committee key to hold all the shares of the pool.
 - OI-11 `doc-check.pl` was not run at S0 (gavel, ratify and barter S0
   precedent).
 - OI-12 The genesis pools: the first reserves and the first credit amounts
   come from a genesis entry. Its shape is a question for S8. From S14b the
   genesis credit amounts are sealed (Q-S1-9 (a)).
+  CLOSED in S8 (Q-S8-3 (a)): a `Genesis` record starts `govReplay`. It is
+  not a log entry.
 - OI-13 A quote needs a witness that the language cannot compute (no
   division). `pontoond` or a quoter computes it, and the checker's tests
   judge it. Which one does so before S14b is a question for S11. From S14b
@@ -915,6 +1040,9 @@ No new node, Python or shell harness. The kit's node differential stays.
   supplies the credit side is open too. A question for S6 and S14b.
   Q-S6-3 (b): CLOSED for v1. v1 has no provider liquidity, so there is no
   mint or burn under sealed reserves. The sealed reserves stay with S14b.
+  Q-S8-4 (c): S8 adds the provider shares with open reserves. The mint and
+  burn under sealed reserves, and the credit side of a provider, stay open
+  for S14b.
 - OI-17 Sealed move state. By Q-S1-8 (a), `Attested` or `Quoted` is a sealed
   bit until the settlement, so a refund deadline must come after it. A
   question for S7 and S14b.
@@ -933,8 +1061,8 @@ No new node, Python or shell harness. The kit's node differential stays.
   Q-S5-4 (a): S7, not S5, adds `Outcome` and settles that name.
   CLOSED in S7 (Q-S7-3 (a)). `Outcome` is a core name and clashes, so the
   domain names the result of a move `MoveEnd` (`released`, `refunded`).
-  The kernel test slot `Outcome` stays as test data until S8. S8 adds
-  `amend`.
+  S8 (default D1): `amend` is a kernel prelude def, so the domain step is
+  `govAmend`. The kernel test slots `Outcome` and `amend` stay as test data.
 - OI-22 A guest `refl` proof over a domain word (Q-S5-7 (a)). The core of
   `refl` holds the normal form of its ends. A guest `refl` proof whose ends
   unfold a domain word (for example `amLe a b`) reads an S5 field, so it gets
@@ -972,15 +1100,23 @@ No new node, Python or shell harness. The kit's node differential stays.
   burn: there is no `addLiq`, `removeLiq` or `Liquidity`, and `Pool` has no
   shares field. P4 keeps its row in section 6: the law comes with the slice
   that adds provider shares. Which slice does that is a question for S8.
+  CLOSED in S8 (Q-S8-4 (c)): `addLiq`, `removeLiq`, `Liquidity` and
+  `plShares`, with the laws `lawP4m` and `lawP4b` (section 6).
 - OI-25 The S7 stand-ins (Q-S7-1 (a)). The bridge steps take `BridgeRule`
   (the finality depth and the delay) and `NfSet` (the used nullifiers), and
   `quote` gives `Legs` (the log entry of a quote). S8 moves them into
   `Params`, `State` and the log, and the replay adds the nullifier of each
   accepted attestation (`nfWith`). Until S8, law B4 holds for the set that
   the caller gives.
+  CLOSED in S8: `BridgeRule` is a read of `Params`, `ssNf` of `GovState`
+  holds the used nullifiers (`govB4`), and the log entry is `Entry`.
 - OI-26 The design sec 3 change of S7 (Q-S7-2 (a), Q-S7-3 (a)).
   `Attestation` holds the user intent (`atDstDomain`, `atDstToken`,
   `atFloor`), `Quote` holds only the two `Swap` legs, and sec 3 has the new
   row `MoveEnd`. `design/pool-bridge-design.md` stays verbatim. The slices
   that read a quote or a move (the S8 log, the S11 replay, S14b and the S15
   joint quote) use the sec 3 shape.
+- OI-27 The signature stand-in (Q-S8-1 (a)). `ctCheck` counts t distinct
+  committee keys on the statement, but its per-signature test `sgOk` is a
+  stand-in. S8b adds the signature check of the crypto prelude. G4 stays
+  ASSUMED.
