@@ -78,7 +78,7 @@ Section 9 gives the request of the USER, verbatim.
 | `Amendment`, `Ballot` | A proposed new `Params`, and a member vote on it. |
 | `Log` | The certified, height-ordered list of entries. |
 | `State` | The pools, the moves and the nullifier set that `replay` gives. |
-| `Word` | A total 32-bit word for the crypto prelude only (PLAN Q-S0-25 (b)). A user program cannot name it. |
+| `Word` | A total 32-bit word for the crypto prelude only (PLAN Q-S0-25 (b)). A user program cannot name it (`REFUSE_WORD`, S8b). |
 
 R2 runs in both directions (PLAN Q-S0-3). Each name above needs a use in
 an example program, and each role of section 2 needs a name. `Wide` and
@@ -369,6 +369,10 @@ All four are C99 that TinyCC builds.
    guest prelude in the module (PLAN Q-S0-25 (b)). In member mode it opens
    TCP links to the other members, with TLS by a proxy, and reads a 32-byte
    OS seed for each run (PLAN Q-S1-3 (a), Q-S1-4 (a)).
+
+`build/cryptotool` (S8b) is not one of the four. It is a test program,
+the C oracle of the crypto prelude (PLAN Q-S1-5 (a)), and `langc` does
+not link it.
 
 ## 8. Not in v1
 

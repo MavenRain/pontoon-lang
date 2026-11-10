@@ -175,3 +175,5 @@ pool-refl.lang REFUSE_DIV
 bridge-refl.lang REFUSE_DIV
 floor-params.lang REFUSE_FLOOR
 floor-range.lang REFUSE_FLOOR
+word-type.lang REFUSE_WORD
+word-op.lang REFUSE_WORD

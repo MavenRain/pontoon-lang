@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S8 DONE (2026-11-09): governance (`Params`, `Amendment`, `Certificate`, `govAmend`, `GovState`, `Genesis` and `govReplay`; the S7 stand-ins are in `Params`, `GovState` and the log) and the provider shares (`addLiq` and `removeLiq`) are in the domain (section 4). The laws T1, G1 to G3, G5 with the close exception, and P1, P4, P5 and P6 for a deposit and a burn are domain law defs (section 6). REFUSE_FLOOR refuses a `Params` value that has no proof of tMin <= t (section 7). Next: S8b (the crypto prelude part 1: `Word` and `REFUSE_WORD`, BN254, Poseidon, and the signature check that replaces the `sgOk` stand-in, OI-27).
+Status: S8b DONE (2026-11-09): the kernel has the machine `Word` (32 bits, the ops `wAdd` to `wEq`) and `REFUSE_WORD` (section 7: only the domain file and `langc --kit` use `Word`). The domain prelude has the BN254 fields Fr and Fp (`Fe` is 8 Words in Montgomery form with the CIOS multiply, section 4). The gate compares the rows of `test/crypto/crypto.lang` with the C oracle `build/cryptotool` (Q-S1-5 (a)). Next: S8b2 (G1, Poseidon, the Schnorr signature check that replaces the `sgOk` stand-in (OI-27), the `Key` and `Sig` records, and the natives `feMulC` and `ptMulC`).
 
 ## 1. Rulings and questions
 
@@ -119,6 +119,10 @@ Status: S8 DONE (2026-11-09): governance (`Params`, `Amendment`, `Certificate`, 
 | 2026-11-09 | Q-S8-3 (a) Genesis: a `Genesis` record (the first `Params`, the first pools and their shares) starts `govReplay`. It is not a log entry. Edits: sections 4, 13 (OI-12). | USER, S8 |
 | 2026-11-09 | Q-S8-4 (c) Provider shares in S8: `Pool` gets the shares field `plShares`, with `Liquidity`, `addLiq`, `removeLiq` and law P4. This reverses Q-S6-3 (b) (committee-only liquidity). Edits: sections 1.2, 1.4, 4, 6, 12, 13 (OI-10, OI-16, OI-24); design sec 3, 4.3, 6, 8. | USER, S8 |
 | 2026-11-09 | Q-S8-5 (a) Close needs all shares: a close is valid only when the committee key holds ALL the shares of the pool. Else the amendment gives `reject badClose`. The whole residue goes to the committee key. Edits: sections 4, 6. | USER, S8 |
+| 2026-11-09 | Q-S8b-1 (a) Two slices, as in barter-lang: S8b = `Word`, `REFUSE_WORD`, the BN254 fields Fr and Fp and the C oracle (a port of barter-lang 3c93b60). The new slice S8b2 = G1, Poseidon, the signature check that replaces `sgOk` (OI-27) and the natives `feMulC` and `ptMulC` (a port of gavel-lang ecae020). S8c and S8d stay. Edits: sections 4, 12. | USER, S8b |
+| 2026-11-09 | Q-S8b-2 (a) Schnorr on BN254 G1: the key is a G1 point, the signature is (R, s) and the challenge is Poseidon(R, key, message). In S8b2. Edits: section 12. | USER, S8b |
+| 2026-11-09 | Q-S8b-3 (a) `Key` and `Sig` become prelude records: `Key` is a G1 point (two Fp values), `Sig` is an R point and an s in Fr, and `keyEq` is point equality. The S8 governance rows and the three check rows get real keys. In S8b2. Edits: section 12. | USER, S8b |
+| 2026-11-09 | Q-S8b-4 (a) Native `feMulC` and `ptMulC`: C in the evaluator, a `Word` operation with a fixed step charge. The guest `feMul` stays the specification, and oracle rows compare the two. Wasm lowers the guest `feMul`. `ENTRY_PARAMS_MAX` goes from 32 to 64. In S8b2. Edits: section 12. | USER, S8b |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -433,6 +437,20 @@ defaults D1 to D6 of the S8 survey stand (not asked; section 4).
 - Q-S8-5 A close of a pool with provider shares. (a) Valid only when the
   committee key holds all the shares. RULED (a).
 
+### 1.7 Questions for the USER (S8b)
+
+The USER ruled each item on 2026-11-09 (table 1.1). No item is open.
+
+- Q-S8b-1 The split of the crypto prelude part 1. (a) Two slices, as in
+  barter-lang: S8b and a new slice S8b2. RULED (a).
+- Q-S8b-2 The signature scheme. (a) Schnorr on BN254 G1, with a
+  Poseidon challenge. RULED (a).
+- Q-S8b-3 The `Key` and `Sig` types. (a) Prelude records over G1 and Fr.
+  RULED (a).
+- Q-S8b-4 The cost of the field and curve multiply in `langc eval`. (a)
+  Native `feMulC` and `ptMulC`; the guest `feMul` is the specification.
+  RULED (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error. The
@@ -516,6 +534,16 @@ evaluation in member mode (Q-S1-10 (a)), the MPC output check, the WRK rounds
 of one member (Q-S1-2 (a)) and ChaCha20 over the run seed (Q-S1-4 (a)).
 quorum-lang `src/crypto` is the reference and a C oracle in the gate
 (Q-S1-5 (a)). `pontoond` has no crypto code.
+
+S8b (Q-S8b-1 (a)) adds part 1 of the prelude. The kernel has the type
+`Word` and its operations, with the literal forms `7w` and `0x...w`; the
+lexer refuses a literal above 32 bits. The domain has the BN254 fields
+Fr and Fp: `Fe` is 8 Words, the multiply is Montgomery CIOS, and `feInv`
+uses the bits of r - 2 and p - 2. The C oracle `build/cryptotool` is a
+byte copy of quorum-lang `src/crypto` (Q-S1-5 (a)); `langc` does not link
+it. The gate compares each row of `test/crypto/crypto.lang` with the
+oracle. S8b2 adds G1, Poseidon and the signature check (Q-S8b-2 (a) to
+Q-S8b-4 (a)).
 
 S5 (2026-11-08) builds the scalar base types in `domain/domain.lang` (Q-S5-4
 (a)). `Domain`, `Token`, `Amount`, `Shares`, `Height`, `Nullifier`, `Key`,
@@ -610,7 +638,7 @@ in the set), `atT1`, `atT2`, `atDue`, `atTail2` and `attest`; `qtT1` to
 to `qtTail7` and `quote`; `rlRel`, `rfRel`, `release` and `refund`.
 Design sec 4.4 gives the tests of each step in chain order and the reason
 of each test. There is no `Certificate` argument: G4 is an assumption
-until S8b.
+until S8b2.
 
 The S7 rows: `examples/bridge.lang` (a guest program over the S7 types
 and steps), the kit file `test/eval/bridge.lang` and its 56 eval rows, the
@@ -660,7 +688,7 @@ The steps:
 
 - `ctCheck : Members -> Height -> Statement -> Certificate -> Sum Unit
   Unit`: t distinct committee keys sign the statement. The per-signature
-  test `sgOk` is a stand-in until S8b (OI-27).
+  test `sgOk` is a stand-in until S8b2 (OI-27, Q-S8b-1 (a)).
 - `govAmend : Params -> Amendment -> Certificate -> Height -> Verdict
   Params`. The kernel prelude has `amend`, so the domain step is
   `govAmend` (default D1, OI-21).
@@ -820,7 +848,7 @@ Fifteen codes: the fourteen of Q-S0-41 (a) and `REFUSE_WORD` (Q-S0-25 (b)).
 | `REFUSE_LAW` | A stated DISCHARGED law that the checker cannot prove. |
 | `REFUSE_ROLLBACK` | A log entry that undoes a certified entry. |
 | `REFUSE_CODE` | An amendment that carries code. |
-| `REFUSE_WORD` | A user program that names `Word` or a `Word` operation (Q-S0-25 (b)). |
+| `REFUSE_WORD` | A user program that names `Word` or a `Word` operation (Q-S0-25 (b)). In the checker since S8b. |
 
 From S5, `REFUSE_DIV` (in S5, a read of `Amount`, `Shares` or `Height`) and
 `REFUSE_BASE` (a read of the other eight S5 types) are checker codes (Q-S5-2
@@ -965,7 +993,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S6 | Pool operations and laws P1 to P6 | DONE |
 | S7 | The bridge move and laws B1 to B5 | DONE |
 | S8 | Governance and provider shares: `Params`, `govAmend`, `govReplay`, laws T1, G1 to G3, G5 with the close exception (Q-S8-2 (a), Q-S8-5 (a), OI-10); the provider shares and laws P1, P4, P5, P6 for a deposit and a burn (Q-S8-4 (c), OI-24); `Genesis` (Q-S8-3 (a), OI-12); the S7 stand-ins move into `Params`, `GovState` and the log (OI-25) | DONE |
-| S8b | The crypto prelude part 1 (Q-S0-25 (b)): `Word` and `REFUSE_WORD`, the BN254 field and curve, Poseidon (Q-S0-21 (a)), the signature check, the C oracle rows (Q-S1-5 (a)) | NEXT |
+| S8b | The crypto prelude part 1, first commit (Q-S0-25 (b), Q-S8b-1 (a)): `Word` and `REFUSE_WORD`, the BN254 fields Fr and Fp, the C oracle rows (Q-S1-5 (a)) | DONE |
+| S8b2 | The crypto prelude part 1, second commit (Q-S8b-1 (a)): G1, Poseidon (Q-S0-21 (a)), the Schnorr signature check that replaces `sgOk` (Q-S8b-2 (a), OI-27), the `Key` and `Sig` records (Q-S8b-3 (a)), the natives `feMulC` and `ptMulC` (Q-S8b-4 (a)) | NEXT |
 | S8c | The crypto prelude part 2 (Q-S1-1 (a)): the BN254 pairing and the Noir verifier (the T2 relations, the TFHE share proof) | |
 | S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
 | S9 | Refusal codes (the kernel code map, Q-S4-1 (a)), `check --json`, `langc fmt` | |
@@ -1118,5 +1147,5 @@ No new node, Python or shell harness. The kit's node differential stays.
   joint quote) use the sec 3 shape.
 - OI-27 The signature stand-in (Q-S8-1 (a)). `ctCheck` counts t distinct
   committee keys on the statement, but its per-signature test `sgOk` is a
-  stand-in. S8b adds the signature check of the crypto prelude. G4 stays
-  ASSUMED.
+  stand-in. S8b2 adds the signature check of the crypto prelude
+  (Q-S8b-1 (a), Q-S8b-2 (a)). G4 stays ASSUMED.
