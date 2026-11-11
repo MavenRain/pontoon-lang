@@ -1,3 +1,3 @@
 -- REFUSE_FLOOR (Q-S0-19 (a)): the price tier 0 is out of range, so refl is
 -- not a proof of the field pmRange.
-def badRange : Params := paramsOf mbNil (heightOf 2) psNil dpNil (heightOf 10) (pcCons (amountOf 0) pcNil) (keyOf 1) refl refl
+def badRange : Params := paramsOf mbNil (heightOf 2) psNil dpNil (heightOf 10) (pcCons (amountOf 0) pcNil) (keyOf fxKey1) refl refl

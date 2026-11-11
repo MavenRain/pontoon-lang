@@ -57,6 +57,29 @@ uses `natMul`, and the kernel has no `natMul`.
 Many kernel rows in `examples/`, `test/check/` and `test/eval/expect.txt`
 use these names.
 
+## The crypto block (S8b2)
+
+The flag words `sYes` to `sNot` and the crypto block come before
+`-- Base types`, because a def can use only earlier names (rule R3) and
+the base types use the block (USER ruling 2026-11-10, PLAN
+Q-S8b2-U3-ORDER). `Key` is `keyOf (keyPt : Pt1)`, `Sig` is `sigOf (sgR :
+Pt1) (sgS : Fe)`, `keyEq` is `scPtEq` and `sgOk` is `schnorrCheck` (PLAN
+Q-S8b-3 (a)).
+
+| Group | Names |
+|---|---|
+| G1 | `Pt1`, `ptMul`, `scPtEq` (the kernel builtin `ptMulC` computes `ptMul`) |
+| Poseidon | `psFrIn`, `psChallenge` |
+| Schnorr | `scEquation`, `schnorrCheck` |
+| Message | `hsMsg`, `natFe`, `smMsg` |
+| Fixtures | `fxKey1` to `fxKey4`, `fxAmK1R` to `fxAmK3S` |
+
+`natFe` folds over the `Nat`: n `feAdd` steps. That is fine for small
+values, but a root `Nat` near 2^64 does not end. The block makes each
+`langc` run slower (a `check` takes about 1.9 s, 0.4 s before S8b2) and
+larger (about 690 MB), so the arena limit is 2 GiB
+(`docs/host/CAPABILITY.md`).
+
 ## The IR test families
 
 S3 adds `Tree`, `Signal`, `Window`, `Hop` and `Echo` from permit-lang

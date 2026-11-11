@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S8b DONE (2026-11-09): the kernel has the machine `Word` (32 bits, the ops `wAdd` to `wEq`) and `REFUSE_WORD` (section 7: only the domain file and `langc --kit` use `Word`). The domain prelude has the BN254 fields Fr and Fp (`Fe` is 8 Words in Montgomery form with the CIOS multiply, section 4). The gate compares the rows of `test/crypto/crypto.lang` with the C oracle `build/cryptotool` (Q-S1-5 (a)). Next: S8b2 (G1, Poseidon, the Schnorr signature check that replaces the `sgOk` stand-in (OI-27), the `Key` and `Sig` records, and the natives `feMulC` and `ptMulC`).
+Status: S8b2 DONE (2026-11-10): the domain prelude has G1 on BN254 (`Pt1`, `ptMul`), Poseidon2 over Fr (Q-S0-21 (a)) and the Schnorr signature check `schnorrCheck`. `sgOk` is `schnorrCheck` (OI-27 CLOSED). A `Key` is a G1 point and a `Sig` is the pair (R : Pt1, s : Fe) (Q-S8b-3 (a)). The kernel has the natives `feMulC` and `ptMulC` (Q-S8b-4 (a)) and the seal memo (Q-S8b2-2 (a)). The arena is 2 GiB (Q-S8b2-U3-OOM). The gate compares 479 rows with the C oracle `build/cryptotool` (section 4). Next: S8c (the BN254 pairing and the Noir verifier).
 
 ## 1. Rulings and questions
 
@@ -123,6 +123,12 @@ Status: S8b DONE (2026-11-09): the kernel has the machine `Word` (32 bits, the o
 | 2026-11-09 | Q-S8b-2 (a) Schnorr on BN254 G1: the key is a G1 point, the signature is (R, s) and the challenge is Poseidon(R, key, message). In S8b2. Edits: section 12. | USER, S8b |
 | 2026-11-09 | Q-S8b-3 (a) `Key` and `Sig` become prelude records: `Key` is a G1 point (two Fp values), `Sig` is an R point and an s in Fr, and `keyEq` is point equality. The S8 governance rows and the three check rows get real keys. In S8b2. Edits: section 12. | USER, S8b |
 | 2026-11-09 | Q-S8b-4 (a) Native `feMulC` and `ptMulC`: C in the evaluator, a `Word` operation with a fixed step charge. The guest `feMul` stays the specification, and oracle rows compare the two. Wasm lowers the guest `feMul`. `ENTRY_PARAMS_MAX` goes from 32 to 64. In S8b2. Edits: section 12. | USER, S8b |
+| 2026-11-09 | Q-S8b2-1 (b) The Schnorr challenge is a Poseidon hash, not the gavel-lang Keccak. The domain has no guest Keccak, and `schnorrCheck` has no Keccak table argument. The C signer and the fixture code in `test/cryptotool.c` are new code, not a port. Edits: sections 4, 12. | USER, S8b2 |
+| 2026-11-09 | Q-S8b2-2 (a) Port the gavel-lang rulings Q-S8a-8 (`wEq x x` is `inr unit` for an open `x`), Q-S8a-9 (the sealed defs `hsMsg` and `schnorrCheck`) and Q-S8a-10 (the memo of closed sealed applications), with the rows `test/check/seal-open.lang` and `test/check/weq-open.lang`. pontoon-lang has no list family, so `seal_memo_mark` (`src/front/check.c`) marks each sealed def memo-ok before `check_def_body` registers it; the gavel-lang list bound check does not apply. Edits: section 4. | USER, S8b2 |
+| 2026-11-09 | Q-S8b2-3 (a) The amendment message: `smMsg (smAmend r h)` is `hsMsg` with the tag 2 over `natFe (rootNat r)` and `natFe (heightNat h)`. `natFe` is the gavel-lang `szToFe` pattern: a `fold` over the `Nat`, so it costs n `feAdd` steps. Edits: section 4. | USER, S8b2 |
+| 2026-11-09 | Q-S8b2-4 (a) The challenge: x' = x mod r for each Fp coordinate (one conditional subtract, because p < 2r), then e = poseidon2 (poseidon2 (poseidon2 (R.x', R.y'), poseidon2 (P.x', P.y')), m) in Fr. The inputs are in Montgomery form (`feToMont frMod`). e is canonical (`feFromMont frMod`), because `scEquation` reads a canonical scalar. The challenge is 4 Poseidon permutations: the ruling text said 5, but the formula has 4 `poseidon2` applications. The C side uses `poseidon_perm` (`src/crypto/poseidon.h`). Edits: section 4. | USER, S8b2 |
+| 2026-11-10 | Q-S8b2-U3-ORDER The flag words `sYes` to `sNot` and the crypto block move above `-- Base types` in `domain/domain.lang`. The family `Key` uses `Pt1` and `sgOk` uses `schnorrCheck`, and a def can use only earlier names (rule R3). Edits: section 4, `domain/README.md`. | USER, S8b2 |
+| 2026-11-10 | Q-S8b2-U3-OOM Measure the cause, then raise the arena limit of `langc` from 1 GiB to 2 GiB (`ARENA_LIMIT_BYTES`, `src/main.c:12`). Peak RSS: the crypto block adds about 690 MB to each run (the domain load); the `Key` record over `Pt1` with `keyEq = scPtEq` and `sgOk = schnorrCheck` adds about 190 MB more. The pool row `p2Sweep 5000` goes from 781 MB (S8b) to about 1.7 GB. Edits: section 4, `docs/host/CAPABILITY.md`, `docs/host/README.md`. | USER, S8b2 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -451,6 +457,24 @@ The USER ruled each item on 2026-11-09 (table 1.1). No item is open.
   Native `feMulC` and `ptMulC`; the guest `feMul` is the specification.
   RULED (a).
 
+### 1.8 Questions for the USER (S8b2)
+
+The USER ruled each item on 2026-11-09 or 2026-11-10 (table 1.1). No item
+is open.
+
+- Q-S8b2-1 The hash of the Schnorr challenge. (b) Poseidon, with no guest
+  Keccak. RULED (b).
+- Q-S8b2-2 The gavel-lang rulings for the seal, the memo and `wEq x x`.
+  (a) Port them. RULED (a).
+- Q-S8b2-3 The amendment message. (a) `hsMsg` with the tag 2 over
+  `natFe`. RULED (a).
+- Q-S8b2-4 The challenge layout. (a) x mod r, then the `poseidon2` tree,
+  with e canonical. RULED (a).
+- Q-S8b2-U3-ORDER The place of the crypto block. The flag words and the
+  crypto block go above the base types (rule R3). RULED.
+- Q-S8b2-U3-OOM The arena limit after the crypto block. Measure the
+  cause, then set the limit to 2 GiB. RULED.
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error. The
@@ -542,8 +566,28 @@ Fr and Fp: `Fe` is 8 Words, the multiply is Montgomery CIOS, and `feInv`
 uses the bits of r - 2 and p - 2. The C oracle `build/cryptotool` is a
 byte copy of quorum-lang `src/crypto` (Q-S1-5 (a)); `langc` does not link
 it. The gate compares each row of `test/crypto/crypto.lang` with the
-oracle. S8b2 adds G1, Poseidon and the signature check (Q-S8b-2 (a) to
-Q-S8b-4 (a)).
+oracle.
+
+S8b2 (Q-S8b-2 (a) to Q-S8b-4 (a), Q-S8b2-1 (b), Q-S8b2-2 (a) to
+Q-S8b2-4 (a)) adds the BN254 curve G1 (`Pt1`), Poseidon on Fr, the
+Schnorr check `schnorrCheck` and the message words. `Key` is `keyOf
+(keyPt : Pt1)` and `Sig` is `sigOf (sgR : Pt1) (sgS : Fe)` (Q-S8b-3 (a)).
+`keyEq` is `scPtEq` and `sgOk` is `schnorrCheck`. The flag words `sYes`
+to `sNot` and the crypto block come before `-- Base types` (rule R3,
+Q-S8b2-U3-ORDER). The kernel has the C builtins `feMulC` and `ptMulC`
+(Q-S8b-4 (a)) and the sealed defs `hsMsg` and `schnorrCheck` with their
+memo (Q-S8b2-2 (a)). The fixtures `fxKey1` to `fxKey4` and the
+signatures `fxAmK1R` to `fxAmK3S` come from `build/cryptotool fixtures`.
+The gate compares 479 oracle rows.
+
+The costs of S8b2:
+
+- `natFe` is unary: n `feAdd` steps. That is fine for `rootOf 9` and
+  `heightOf 5` in the rows, but a root `Nat` near 2^64 does not end.
+- Time: the domain load makes a `langc check` run take about 1.9 s (0.4 s
+  before S8b2). `amWhy` costs about 1 s for each row.
+- Memory: the crypto block adds about 690 MB to each `langc` run, so the
+  arena limit is 2 GiB (Q-S8b2-U3-OOM, `docs/host/CAPABILITY.md`).
 
 S5 (2026-11-08) builds the scalar base types in `domain/domain.lang` (Q-S5-4
 (a)). `Domain`, `Token`, `Amount`, `Shares`, `Height`, `Nullifier`, `Key`,
@@ -688,7 +732,7 @@ The steps:
 
 - `ctCheck : Members -> Height -> Statement -> Certificate -> Sum Unit
   Unit`: t distinct committee keys sign the statement. The per-signature
-  test `sgOk` is a stand-in until S8b2 (OI-27, Q-S8b-1 (a)).
+  test `sgOk` is the Schnorr check `schnorrCheck` (S8b2, Q-S8b-2 (a)).
 - `govAmend : Params -> Amendment -> Certificate -> Height -> Verdict
   Params`. The kernel prelude has `amend`, so the domain step is
   `govAmend` (default D1, OI-21).
@@ -814,7 +858,8 @@ S8: the laws are domain `law def`s, and each one closes in the kernel.
 - G3: `govG3` gives `tMin <= t` for each `Params` (`pmFloor`, by the
   type). The check rows `floor-params.lang` and `floor-range.lang` give
   `REFUSE_FLOOR` (section 7).
-- G4 stays ASSUMED (Q-S8-1 (a), OI-27).
+- G4 stays ASSUMED (Q-S8-1 (a)). Since S8b2, `sgOk` is the Schnorr check,
+  and unforgeability rests on the discrete log in BN254 G1.
 - G5: `govG5` gives `Kept` (`gsKept`): an accepted amendment with no close
   (`adKeep`) keeps the pools, the moves, the nullifiers and the holdings.
   The close exception is on `gsClose1` (one pool), not on the list
@@ -994,8 +1039,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S7 | The bridge move and laws B1 to B5 | DONE |
 | S8 | Governance and provider shares: `Params`, `govAmend`, `govReplay`, laws T1, G1 to G3, G5 with the close exception (Q-S8-2 (a), Q-S8-5 (a), OI-10); the provider shares and laws P1, P4, P5, P6 for a deposit and a burn (Q-S8-4 (c), OI-24); `Genesis` (Q-S8-3 (a), OI-12); the S7 stand-ins move into `Params`, `GovState` and the log (OI-25) | DONE |
 | S8b | The crypto prelude part 1, first commit (Q-S0-25 (b), Q-S8b-1 (a)): `Word` and `REFUSE_WORD`, the BN254 fields Fr and Fp, the C oracle rows (Q-S1-5 (a)) | DONE |
-| S8b2 | The crypto prelude part 1, second commit (Q-S8b-1 (a)): G1, Poseidon (Q-S0-21 (a)), the Schnorr signature check that replaces `sgOk` (Q-S8b-2 (a), OI-27), the `Key` and `Sig` records (Q-S8b-3 (a)), the natives `feMulC` and `ptMulC` (Q-S8b-4 (a)) | NEXT |
-| S8c | The crypto prelude part 2 (Q-S1-1 (a)): the BN254 pairing and the Noir verifier (the T2 relations, the TFHE share proof) | |
+| S8b2 | The crypto prelude part 1, second commit (Q-S8b-1 (a)): G1, Poseidon (Q-S0-21 (a)), the Schnorr signature check that replaces `sgOk` (Q-S8b-2 (a), OI-27), the `Key` and `Sig` records (Q-S8b-3 (a)), the natives `feMulC` and `ptMulC` (Q-S8b-4 (a)) | DONE |
+| S8c | The crypto prelude part 2 (Q-S1-1 (a)): the BN254 pairing and the Noir verifier (the T2 relations, the TFHE share proof) | NEXT |
 | S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
 | S9 | Refusal codes (the kernel code map, Q-S4-1 (a)), `check --json`, `langc fmt` | |
 | S10 | T1 lowering to one Wasm module | |
@@ -1147,5 +1192,6 @@ No new node, Python or shell harness. The kit's node differential stays.
   joint quote) use the sec 3 shape.
 - OI-27 The signature stand-in (Q-S8-1 (a)). `ctCheck` counts t distinct
   committee keys on the statement, but its per-signature test `sgOk` is a
-  stand-in. S8b2 adds the signature check of the crypto prelude
-  (Q-S8b-1 (a), Q-S8b-2 (a)). G4 stays ASSUMED.
+  stand-in. CLOSED in S8b2: `sgOk` is `schnorrCheck` (Q-S8b-2 (a)),
+  over the records `Key` and `Sig` (Q-S8b-3 (a)). G4 stays ASSUMED
+  (signature unforgeability).

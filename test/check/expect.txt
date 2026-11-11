@@ -177,3 +177,7 @@ floor-params.lang REFUSE_FLOOR
 floor-range.lang REFUSE_FLOOR
 word-type.lang REFUSE_WORD
 word-op.lang REFUSE_WORD
+fe-mul-c.lang REFUSE_WORD
+pt-mul-c.lang REFUSE_WORD
+weq-open.lang PATH_END
+seal-open.lang PATH_END

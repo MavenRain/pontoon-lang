@@ -8,20 +8,25 @@
 def gWhyR : Reason -> Nat := fun (w : Reason) => elim (fun (k : Reason) => Nat) 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 w
 def gWhy : Verdict GovState -> Nat := fun (v : Verdict GovState) => elim (fun (t : Verdict GovState) => Nat) (fun (s : GovState) => 0) (fun (w : Reason) => gWhyR w) v
 def gOn : (GovState -> Nat) -> Verdict GovState -> Nat := fun (f : GovState -> Nat) (v : Verdict GovState) => elim (fun (t : Verdict GovState) => Nat) (fun (s : GovState) => f s) (fun (w : Reason) => 0) v
-def gMem : Members := mbCons (keyOf 1) (mbCons (keyOf 2) (mbCons (keyOf 3) mbNil))
+-- gKey k is the key k: 1, 2 and 3 are the members, each other k is the
+-- outsider key 4. gSig k is the signature of the key k on the amend
+-- statement (each other k gets the signature of the key 1).
+def gKey : Nat -> Key := fun (k : Nat) => flagIf (natEq k 1) (keyOf fxKey1) (flagIf (natEq k 2) (keyOf fxKey2) (flagIf (natEq k 3) (keyOf fxKey3) (keyOf fxKey4)))
+def gSig : Nat -> Sig := fun (k : Nat) => flagIf (natEq k 1) (sigOf fxAmK1R fxAmK1S) (flagIf (natEq k 2) (sigOf fxAmK2R fxAmK2S) (flagIf (natEq k 3) (sigOf fxAmK3R fxAmK3S) (sigOf fxAmK1R fxAmK1S)))
+def gMem : Members := mbCons (keyOf fxKey1) (mbCons (keyOf fxKey2) (mbCons (keyOf fxKey3) mbNil))
 def gRule : PoolRule := poolRuleOf (amountOf 30) (amountOf 100000) refl
 def gSet : PoolSet := psCons (poolSpecOf (domainOf 1) (tokenOf 2) gRule) psNil
 def gDep : Depths := dpCons (domainOf 1) (heightOf 6) dpNil
-def gPar : Params := paramsOf gMem (heightOf 2) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (keyOf 1) refl refl
+def gPar : Params := paramsOf gMem (heightOf 2) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (gKey 1) refl refl
 def gPool : Pool := poolOf (domainOf 1) (tokenOf 2) (amountOf 1000) (amountOf 2000) (sharesOf 1000)
-def gGen : Nat -> Genesis := fun (h1 : Nat) => genesisOf gPar (pzCons gPool pzNil) (hzCons (holdingOf (domainOf 1) (tokenOf 2) (keyOf 1) (sharesOf h1)) (hzCons (holdingOf (domainOf 1) (tokenOf 2) (keyOf 2) (sharesOf (natSub 1000 h1))) hzNil))
+def gGen : Nat -> Genesis := fun (h1 : Nat) => genesisOf gPar (pzCons gPool pzNil) (hzCons (holdingOf (domainOf 1) (tokenOf 2) (gKey 1) (sharesOf h1)) (hzCons (holdingOf (domainOf 1) (tokenOf 2) (gKey 2) (sharesOf (natSub 1000 h1))) hzNil))
 def gLen : Pools -> Nat := fun (s : Pools) => elim (fun (u : Pools) => Nat) 0 (fun (x : Pool) (r : Pools) (ih : Nat) => option 0 (fun (n : Nat) => n) (natAdd ih 1)) s
 def gPay1 : Payouts -> Nat := fun (s : Payouts) => elim (fun (u : Payouts) => Nat) 0 (fun (x : Payout) (r : Payouts) (ih : Nat) => amountNat (poAsset x)) s
 -- The amendment rows: signers k1 and k2, the new t, one new price, cl = 1
 -- closes the pool.
 def gClose : Nat -> Closes := fun (cl : Nat) => flagIf (natEq cl 0) clNil (clCons (domainOf 1) (tokenOf 2) clNil)
-def gAm : (t p cl : Nat) -> Amendment := fun (t p cl : Nat) => amendmentOf gMem (heightOf t) gSet gDep (heightOf 10) (pcCons (amountOf p) pcNil) (keyOf 1) (gClose cl) (rootOf 9)
-def gCert : (k1 k2 : Nat) -> Certificate := fun (k1 k2 : Nat) => certificateOf (smAmend (rootOf 9) (heightOf 5)) (csCons (keyOf k1) (sigOf 0) (csCons (keyOf k2) (sigOf 0) csNil))
+def gAm : (t p cl : Nat) -> Amendment := fun (t p cl : Nat) => amendmentOf gMem (heightOf t) gSet gDep (heightOf 10) (pcCons (amountOf p) pcNil) (gKey 1) (gClose cl) (rootOf 9)
+def gCert : (k1 k2 : Nat) -> Certificate := fun (k1 k2 : Nat) => certificateOf (smAmend (rootOf 9) (heightOf 5)) (csCons (gKey k1) (gSig k1) (csCons (gKey k2) (gSig k2) csNil))
 def gAmRun : (h1 k1 k2 t p cl : Nat) -> Verdict GovState := fun (h1 k1 k2 t p cl : Nat) => govReplay (gGen h1) (logCons (enAmend (gAm t p cl) (gCert k1 k2) (heightOf 5)) logNil)
 def amWhy : (h1 k1 k2 t p cl : Nat) -> Nat := fun (h1 k1 k2 t p cl : Nat) => gWhy (gAmRun h1 k1 k2 t p cl)
 def amT : (h1 k1 k2 t p cl : Nat) -> Nat := fun (h1 k1 k2 t p cl : Nat) => gOn (fun (s : GovState) => heightNat (pmT (ssNext s))) (gAmRun h1 k1 k2 t p cl)
@@ -35,10 +40,10 @@ def rfWhy : (n h : Nat) -> Nat := fun (n h : Nat) => gWhy (govReplay (gGen 1000)
 def rlWhy : (n h : Nat) -> Nat := fun (n h : Nat) => gWhy (govReplay (gGen 1000) (logCons (enAttest (gAtt 1 4) (heightOf 7) (heightOf 3)) (logCons (enRelease (nullifierOf n) (heightOf h)) logNil)))
 -- The share rows: key k mints or burns (x, y, s) on the pool at height 3.
 def gLiq : (x y s : Nat) -> Liquidity := fun (x y s : Nat) => liquidityOf (amountOf x) (amountOf y) (sharesOf s)
-def gAdd : (k x y s : Nat) -> Verdict GovState := fun (k x y s : Nat) => govReplay (gGen 1000) (logCons (enAdd (keyOf k) (domainOf 1) (tokenOf 2) (gLiq x y s) (heightOf 3)) logNil)
-def gRem : (k x y s : Nat) -> Verdict GovState := fun (k x y s : Nat) => govReplay (gGen 1000) (logCons (enRemove (keyOf k) (domainOf 1) (tokenOf 2) (gLiq x y s) (heightOf 3)) logNil)
+def gAdd : (k x y s : Nat) -> Verdict GovState := fun (k x y s : Nat) => govReplay (gGen 1000) (logCons (enAdd (gKey k) (domainOf 1) (tokenOf 2) (gLiq x y s) (heightOf 3)) logNil)
+def gRem : (k x y s : Nat) -> Verdict GovState := fun (k x y s : Nat) => govReplay (gGen 1000) (logCons (enRemove (gKey k) (domainOf 1) (tokenOf 2) (gLiq x y s) (heightOf 3)) logNil)
 def adWhy : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gWhy (gAdd k x y s)
-def adHold : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gOn (fun (g : GovState) => sharesNat (hzGet (domainOf 1) (tokenOf 2) (keyOf k) (ssHold g))) (gAdd k x y s)
+def adHold : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gOn (fun (g : GovState) => sharesNat (hzGet (domainOf 1) (tokenOf 2) (gKey k) (ssHold g))) (gAdd k x y s)
 def rvWhy : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gWhy (gRem k x y s)
 def rvPay : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gOn (fun (g : GovState) => gPay1 (ssPay g)) (gRem k x y s)
 -- The quote rows: a second genesis with two pools (domain 1, token 2 and
@@ -48,7 +53,7 @@ def rvPay : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gOn (fun (g : GovSt
 -- goodQ of test/eval/bridge.lang; ks = 1 gives the wrong source side.
 def gqRule : PoolRule := poolRuleOf (amountOf 9970) (amountOf 1000000) refl
 def gqSet : PoolSet := psCons (poolSpecOf (domainOf 1) (tokenOf 2) gqRule) (psCons (poolSpecOf (domainOf 3) (tokenOf 4) gqRule) psNil)
-def gqPar : Params := paramsOf gMem (heightOf 2) gqSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (keyOf 1) refl refl
+def gqPar : Params := paramsOf gMem (heightOf 2) gqSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (gKey 1) refl refl
 def gqPool : (d t : Nat) -> Pool := fun (d t : Nat) => poolOf (domainOf d) (tokenOf t) (amountOf 1000) (amountOf 1000) (sharesOf 1000)
 def gqGen : Genesis := genesisOf gqPar (pzCons (gqPool 1 2) (pzCons (gqPool 3 4) pzNil)) hzNil
 def gqAtt : Attestation := attestationOf (domainOf 1) (tokenOf 2) (heightOf 1) (amountOf 100) (commitmentOf 1) (nullifierOf 4) (domainOf 3) (tokenOf 4) (amountOf 81)
@@ -69,7 +74,7 @@ def gRelField : Nat -> Release -> Nat := fun (f : Nat) (r : Release) => flagIf (
 def gRelOn : Nat -> Verdict GovState -> Nat := fun (f : Nat) (v : Verdict GovState) => gOn (fun (s : GovState) => elim (fun (u : Releases) => Nat) 0 (fun (r : Release) (rs : Releases) (ih : Nat) => gRelField f r) (ssRel s)) v
 def releasePay : Nat -> Nat := fun (f : Nat) => gRelOn f gReleased
 def refundPay : Nat -> Nat := fun (f : Nat) => gRelOn f gRefunded
-def releaseKeep : Nat := gRelOn 0 (vdBind GovState GovState gReleased (fun (s : GovState) => gsAdd s (keyOf 1) (domainOf 1) (tokenOf 2) (gLiq 0 0 0) (heightOf 5)))
+def releaseKeep : Nat := gRelOn 0 (vdBind GovState GovState gReleased (fun (s : GovState) => gsAdd s (gKey 1) (domainOf 1) (tokenOf 2) (gLiq 0 0 0) (heightOf 5)))
 def releaseAmend : Nat := gRelOn 0 (vdBind GovState GovState gReleased (fun (s : GovState) => gsAmend s (gAm 2 5 0) (gCert 1 2) (heightOf 5)))
 def gRelLen : Releases -> Nat := fun (s : Releases) => elim (fun (u : Releases) => Nat) 0 (fun (r : Release) (rs : Releases) (ih : Nat) => option 0 (fun (n : Nat) => n) (natAdd ih 1)) s
 def releaseTwice : Nat := gWhy (vdBind GovState GovState gReleased (fun (s : GovState) => gsRelease s (nullifierOf 4) (heightOf 6)))

@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "crypto/bn254.h"
+#include "crypto/poseidon.h"
 
 /* The modulus less one and less two, the most significant digit first.
    Source: ratify-lang test/cryptotool.c ORDER_LESS_ONE and PRIME_LESS_TWO.
@@ -323,19 +324,687 @@ static void field_rows(const Field *f, const char *less_one, const char *less_tw
   }
 }
 
+/* The curve rows (S8b2): ptDbl, ptMadd and ptMul of the domain file on BN254
+   G1 against src/crypto/bn254.c (ec0_jac_double, ec0_jac_add_affine,
+   ec0_mul). A row gives the inputs and then the affine value of the C
+   oracle, in canonical form, each coordinate as 8 Words, least significant
+   first. A Jacobian input is (x z^2, y z^3, z) for a point (x, y) and a z
+   from the generator. */
+
+/* A point k G for a k of 32 bytes from the generator, G = (1, 2). */
+static void point_random(G1 *out, Rng *rng) {
+  unsigned char be[32];
+  U256 k;
+  G1 g;
+  size_t i;
+  for (i = 0u; i < 32u; i++)
+    be[i] = (unsigned char)next32(rng);
+  u256_from_be(&k, be);
+  fe_from_u64(&g.x, 1u);
+  fe_from_u64(&g.y, 2u);
+  ec0_mul(out, &g, &k, &BN254_FP);
+}
+
+/* The Jacobian form (x z^2, y z^3, z) of P. */
+static void jac_of(EcJac *out, const G1 *p, const Fe *z) {
+  Fe zz;
+  fe_mul(&zz, z, z, &BN254_FP);
+  fe_mul(&out->x, &p->x, &zz, &BN254_FP);
+  fe_mul(&zz, &zz, z, &BN254_FP);
+  fe_mul(&out->y, &p->y, &zz, &BN254_FP);
+  out->z = *z;
+}
+
+static void put_jac(const EcJac *a) {
+  put_fe(&a->x);
+  put_fe(&a->y);
+  put_fe(&a->z);
+}
+
+static void put_g1(const G1 *p) {
+  put_fe(&p->x);
+  put_fe(&p->y);
+}
+
+static int same_g1(const G1 *a, const G1 *b) {
+  return same(&a->x, &b->x) && same(&a->y, &b->y);
+}
+
+/* The row of ptDbl on A. BAD counts the rows where the affine double
+   (ec0_double) gives a different point. */
+static void dbl_row(const EcJac *a, unsigned *bad) {
+  EcJac d;
+  G1 out;
+  G1 pa;
+  G1 want;
+  ec0_jac_double(&d, a, &BN254_FP);
+  ec0_jac_affine(&out, &d, &BN254_FP);
+  ec0_jac_affine(&pa, a, &BN254_FP);
+  ec0_double(&want, &pa, &BN254_FP);
+  *bad += (unsigned)!same_g1(&out, &want);
+  printf("test/crypto/crypto curveDbl");
+  put_jac(a);
+  put_g1(&out);
+  printf(" => 1\n");
+}
+
+/* The row of ptMadd on A and B. BAD counts the rows where the affine add
+   (ec0_add) gives a different point. */
+static void madd_row(const EcJac *a, const G1 *b, unsigned *bad) {
+  EcJac d;
+  G1 out;
+  G1 pa;
+  G1 want;
+  ec0_jac_add_affine(&d, a, b, &BN254_FP);
+  ec0_jac_affine(&out, &d, &BN254_FP);
+  ec0_jac_affine(&pa, a, &BN254_FP);
+  ec0_add(&want, &pa, b, &BN254_FP);
+  *bad += (unsigned)!same_g1(&out, &want);
+  printf("test/crypto/crypto curveMadd");
+  put_jac(a);
+  put_g1(b);
+  put_g1(&out);
+  printf(" => 1\n");
+}
+
+/* The row of ptMul on the scalar N and the point P. BAD counts a 0 P that
+   is not (0, 0) and a 1 P that is not P. */
+static void mul_row(const G1 *p, uint64_t n, unsigned *bad) {
+  U256 k;
+  G1 out;
+  G1 inf;
+  unsigned i;
+  memset(&inf, 0, sizeof inf);
+  u256_from_u64(&k, n);
+  ec0_mul(&out, p, &k, &BN254_FP);
+  *bad += (unsigned)(n == 0u && !same_g1(&out, &inf));
+  *bad += (unsigned)(n == 1u && !same_g1(&out, p));
+  printf("test/crypto/crypto curveMul");
+  put_word((uint32_t)n);
+  put_word((uint32_t)(n >> 32));
+  for (i = 2u; i < BN_LIMBS; i++)
+    put_word(0u);
+  put_g1(p);
+  put_g1(&out);
+  printf(" => 1\n");
+}
+
+/* 3 double rows (2 from the generator, Z = 0), 6 add rows (2 from the
+   generator, b at infinity, a at infinity, a = b, a = -b) and 4 multiply
+   rows (0, 1, a 16-bit and a 32-bit scalar). */
+static void curve_rows(Rng *rng, unsigned *bad) {
+  G1 p;
+  G1 q;
+  G1 inf;
+  G1 neg;
+  Fe z;
+  EcJac a;
+  EcJac zero;
+  int k;
+  memset(&inf, 0, sizeof inf);
+  memset(&zero, 0, sizeof zero);
+  for (k = 0; k < 2; k++) {
+    point_random(&p, rng);
+    fe_random(&z, rng, &BN254_FP);
+    jac_of(&a, &p, &z);
+    dbl_row(&a, bad);
+  }
+  dbl_row(&zero, bad);
+  for (k = 0; k < 2; k++) {
+    point_random(&p, rng);
+    point_random(&q, rng);
+    fe_random(&z, rng, &BN254_FP);
+    jac_of(&a, &p, &z);
+    madd_row(&a, &q, bad);
+  }
+  madd_row(&a, &inf, bad);
+  madd_row(&zero, &q, bad);
+  madd_row(&a, &p, bad);
+  neg.x = p.x;
+  fe_neg(&neg.y, &p.y, &BN254_FP);
+  madd_row(&a, &neg, bad);
+  point_random(&p, rng);
+  mul_row(&p, 0u, bad);
+  mul_row(&p, 1u, bad);
+  mul_row(&p, (uint64_t)((next32(rng) & 0xffffu) | 0x8000u), bad);
+  mul_row(&p, (uint64_t)(next32(rng) | 0x80000000u), bad);
+}
+
+/* The feMulC rows (S8b2): the C builtin feMulC against the guest feMul on the
+   same A and B. A row gives 1 when the two products are equal, so the C
+   oracle is not used. Each limb of TOP is 0xffffffff: limb 7 of a round
+   wraps (feReduce). */
+static void mulc_row(const Field *f, const Fe *a, const Fe *b) {
+  printf("test/crypto/crypto %sMulC", f->prefix);
+  put_fe(a);
+  put_fe(b);
+  printf(" => 1\n");
+}
+
+static void mulc_rows(const Field *f, Rng *rng) {
+  Fe zero;
+  Fe one;
+  Fe m1;
+  Fe top;
+  Fe a;
+  Fe b;
+  size_t i;
+  memset(&zero, 0, sizeof zero);
+  memset(&one, 0, sizeof one);
+  memset(&top, 0, sizeof top);
+  one.w[0] = 1u;
+  for (i = 0u; i < BN_LIMBS; i++)
+    top.w[i] = 0xffffffffu;
+  fe_sub(&m1, &zero, &one, f->mod);
+  fe_random(&a, rng, f->mod);
+  fe_random(&b, rng, f->mod);
+  mulc_row(f, &a, &b);
+  fe_random(&a, rng, f->mod);
+  mulc_row(f, &a, &a);
+  mulc_row(f, &zero, &b);
+  mulc_row(f, &m1, &m1);
+  mulc_row(f, &top, &top);
+  mulc_row(f, &top, &m1);
+}
+
+/* The Poseidon data and rows (S8b2). `cryptotool poseidon` prints the 195
+   round constants ("rc I") and the 9 MDS values ("mds I J") of
+   poseidon_params on BN254_FR in Montgomery form (x R mod r, R = 2^256), each
+   as 8 Words, least significant first. The data psRcsFr and psMdsFr of
+   domain/domain.lang is this print. A psPerm row gives 3 values and the 3
+   values of poseidon_perm. A psHash row gives x, y and element 0 of the
+   permutation of (0, x, y). The values of the rows are not in Montgomery
+   form. */
+#define PS_KAT "115cc0f5e7d690413df64c6b9662e9cf2a3617f2743245519e19607a4417189a"
+
+/* OUT = A R mod r, with R mod r from 256 doublings of 1. */
+static void ps_mont(Fe *out, const Fe *a) {
+  Fe rm;
+  Fe t;
+  size_t i;
+  memset(&rm, 0, sizeof rm);
+  rm.w[0] = 1u;
+  for (i = 0u; i < 256u; i++) {
+    t = rm;
+    fe_add(&rm, &t, &t, &BN254_FR);
+  }
+  fe_mul(out, a, &rm, &BN254_FR);
+}
+
+static int poseidon_data(void) {
+  PoseidonParams p;
+  Fe m;
+  size_t i;
+  size_t j;
+  poseidon_params(&p, &BN254_FR);
+  for (i = 0u; i < POSEIDON_CONSTANTS; i++) {
+    ps_mont(&m, &p.rc[i]);
+    printf("rc %u", (unsigned)i);
+    put_fe(&m);
+    printf("\n");
+  }
+  for (i = 0u; i < POSEIDON_WIDTH; i++)
+    for (j = 0u; j < POSEIDON_WIDTH; j++) {
+      ps_mont(&m, &p.mds[i][j]);
+      printf("mds %u %u", (unsigned)i, (unsigned)j);
+      put_fe(&m);
+      printf("\n");
+    }
+  return 0;
+}
+
+/* 1 when A is the big-endian hex value HEX (64 digits). */
+static int fe_is_hex(const Fe *a, const char *hex) {
+  char s[65];
+  size_t i;
+  for (i = 0u; i < BN_LIMBS; i++)
+    snprintf(s + 8u * i, 9u, "%08x", (unsigned)a->w[BN_LIMBS - 1u - i]);
+  return strcmp(s, hex) == 0;
+}
+
+static void ps_perm_row(const PoseidonParams *p, const Fe in[POSEIDON_WIDTH], Fe out[POSEIDON_WIDTH]) {
+  size_t i;
+  for (i = 0u; i < POSEIDON_WIDTH; i++)
+    out[i] = in[i];
+  poseidon_perm(out, p);
+  printf("test/crypto/crypto psPerm");
+  for (i = 0u; i < POSEIDON_WIDTH; i++)
+    put_fe(&in[i]);
+  for (i = 0u; i < POSEIDON_WIDTH; i++)
+    put_fe(&out[i]);
+  printf(" => 1\n");
+}
+
+static void ps_hash_row(const PoseidonParams *p, const Fe *x, const Fe *y, Fe *h) {
+  Fe s[POSEIDON_WIDTH];
+  memset(&s[0], 0, sizeof s[0]);
+  s[1] = *x;
+  s[2] = *y;
+  poseidon_perm(s, p);
+  *h = s[0];
+  printf("test/crypto/crypto psHash");
+  put_fe(x);
+  put_fe(y);
+  put_fe(h);
+  printf(" => 1\n");
+}
+
+/* The known answer perm(0, 1, 2) (element 0 = circomlib poseidon(1, 2)) as a
+   psPerm and a psHash row, then psPerm on random values, on r - 1 and on 0,
+   then psHash on random values. */
+static void poseidon_rows(Rng *rng, unsigned *bad) {
+  PoseidonParams p;
+  Fe in[POSEIDON_WIDTH];
+  Fe out[POSEIDON_WIDTH];
+  Fe zero;
+  Fe one;
+  Fe h;
+  size_t i;
+  poseidon_params(&p, &BN254_FR);
+  memset(in, 0, sizeof in);
+  in[1].w[0] = 1u;
+  in[2].w[0] = 2u;
+  ps_perm_row(&p, in, out);
+  if (!fe_is_hex(&out[0], PS_KAT)) {
+    fputs("cryptotool: poseidon perm(0, 1, 2) is not the known answer\n", stderr);
+    (*bad)++;
+  }
+  ps_hash_row(&p, &in[1], &in[2], &h);
+  if (!fe_is_hex(&h, PS_KAT)) {
+    fputs("cryptotool: poseidon hash(1, 2) is not the known answer\n", stderr);
+    (*bad)++;
+  }
+  for (i = 0u; i < POSEIDON_WIDTH; i++)
+    fe_random(&in[i], rng, &BN254_FR);
+  ps_perm_row(&p, in, out);
+  memset(&zero, 0, sizeof zero);
+  memset(&one, 0, sizeof one);
+  one.w[0] = 1u;
+  for (i = 0u; i < POSEIDON_WIDTH; i++)
+    fe_sub(&in[i], &zero, &one, &BN254_FR);
+  ps_perm_row(&p, in, out);
+  memset(in, 0, sizeof in);
+  ps_perm_row(&p, in, out);
+  fe_random(&in[1], rng, &BN254_FR);
+  fe_random(&in[2], rng, &BN254_FR);
+  ps_hash_row(&p, &in[1], &in[2], &h);
+}
+
+/* The Schnorr rows (S8b2): the key P = x G for a secret x, the nonce
+   k = H (x, m), R = k G, e = psChallenge R.x R.y P.x P.y m and
+   s = k + e x mod r, with H = poseidon2 on Fr. A row scCheck gives P, R, s
+   and m (not in Montgomery form), then 1 when the signature is valid, else
+   0. */
+/* H = element 0 of the permutation of (0, X, Y). */
+static void hs_pair(const PoseidonParams *p, Fe *h, const Fe *x, const Fe *y) {
+  Fe s[POSEIDON_WIDTH];
+  memset(s, 0, sizeof s);
+  s[1] = *x;
+  s[2] = *y;
+  poseidon_perm(s, p);
+  *h = s[0];
+}
+/* OUT = X mod r, for X less than p. p is less than 2 r, so this is the one
+   conditional subtract of the guest psFrIn. */
+static void sc_fr_in(Fe *out, const Fe *x) {
+  U256 u;
+  U256 v;
+  fe_to_u256(&u, x);
+  scalar_reduce(&v, &u);
+  (void)fe_from_u256(out, &v, &BN254_FR);
+}
+static void sc_gen(G1 *g) {
+  memset(g, 0, sizeof *g);
+  g->x.w[0] = 1u;
+  g->y.w[0] = 2u;
+}
+static void sc_mul(G1 *out, const G1 *p, const Fe *k) {
+  U256 u;
+  fe_to_u256(&u, k);
+  ec0_mul(out, p, &u, &BN254_FP);
+}
+/* E = psChallenge R.x R.y P.x P.y M of the guest (Q-S8b2-4 (a)):
+   H (H (H (R.x', R.y'), H (P.x', P.y')), M) with x' = x mod r. These are 4
+   permutations. Each value is canonical. */
+static void sc_challenge(Fe *e, const G1 *pk, const G1 *r, const Fe *m) {
+  PoseidonParams p;
+  Fe rx;
+  Fe ry;
+  Fe px;
+  Fe py;
+  Fe hr;
+  Fe hp;
+  Fe h;
+  poseidon_params(&p, &BN254_FR);
+  sc_fr_in(&rx, &r->x);
+  sc_fr_in(&ry, &r->y);
+  sc_fr_in(&px, &pk->x);
+  sc_fr_in(&py, &pk->y);
+  hs_pair(&p, &hr, &rx, &ry);
+  hs_pair(&p, &hp, &px, &py);
+  hs_pair(&p, &h, &hr, &hp);
+  hs_pair(&p, e, &h, m);
+}
+/* The signature (R, s) of the secret key SK on M, and the key P = SK G. The
+   nonce is k = H (SK, M): the gavel rule with Poseidon in place of keccak.
+   R = k G and s = k + e SK mod r, so s G = R + e P. */
+static void sc_sign(G1 *pk, G1 *r, Fe *s, uint64_t sk, const Fe *m) {
+  PoseidonParams p;
+  G1 g;
+  Fe x;
+  Fe k;
+  Fe e;
+  Fe t;
+  sc_gen(&g);
+  fe_from_u64(&x, sk);
+  sc_mul(pk, &g, &x);
+  poseidon_params(&p, &BN254_FR);
+  hs_pair(&p, &k, &x, m);
+  sc_mul(r, &g, &k);
+  sc_challenge(&e, pk, r, m);
+  fe_mul(&t, &e, &x, &BN254_FR);
+  fe_add(s, &k, &t, &BN254_FR);
+}
+/* 1 when P is a point of the curve (not the point at infinity) with each
+   coordinate less than p. */
+static int sc_valid(const G1 *p) {
+  Fe zero;
+  memset(&zero, 0, sizeof zero);
+  return below(&p->x, &BN254_FP) && below(&p->y, &BN254_FP) && !(same(&p->x, &zero) && same(&p->y, &zero)) && g1_on_curve(p);
+}
+/* 1 when (R, s) is a valid signature on M by PK: PK and R valid, s less than
+   r and s G = R + e P. */
+static int sc_verify(const G1 *pk, const G1 *r, const Fe *s, const Fe *m) {
+  G1 g;
+  G1 lhs;
+  G1 ep;
+  G1 rhs;
+  Fe e;
+  if (!sc_valid(pk) || !sc_valid(r) || !below(s, &BN254_FR))
+    return 0;
+  sc_gen(&g);
+  sc_challenge(&e, pk, r, m);
+  sc_mul(&lhs, &g, s);
+  sc_mul(&ep, pk, &e);
+  ec0_add(&rhs, r, &ep, &BN254_FP);
+  return same_g1(&lhs, &rhs);
+}
+static void sc_row(const G1 *pk, const G1 *r, const Fe *s, const Fe *m, int want, unsigned *bad) {
+  if (sc_verify(pk, r, s, m) != want) {
+    fputs("cryptotool: a schnorr row is not the C verdict\n", stderr);
+    (*bad)++;
+  }
+  printf("test/crypto/crypto scCheck");
+  put_g1(pk);
+  put_g1(r);
+  put_fe(s);
+  put_fe(m);
+  printf(" => %d\n", want);
+}
+/* 2 valid rows (sk 7 and sk 8, each on a random m), then 5 invalid rows from
+   the sk 7 row: s + 1, m + 1, the sk 8 key, s + r (not reduced) and -R. */
+static void schnorr_rows(Rng *rng, unsigned *bad) {
+  G1 pk7;
+  G1 r7;
+  G1 pk8;
+  G1 r8;
+  G1 nr;
+  Fe s7;
+  Fe s8;
+  Fe m7;
+  Fe m8;
+  Fe one;
+  Fe t;
+  uint64_t c = 0u;
+  size_t i;
+  fe_random(&m7, rng, &BN254_FR);
+  fe_random(&m8, rng, &BN254_FR);
+  sc_sign(&pk7, &r7, &s7, 7u, &m7);
+  sc_sign(&pk8, &r8, &s8, 8u, &m8);
+  sc_row(&pk7, &r7, &s7, &m7, 1, bad);
+  sc_row(&pk8, &r8, &s8, &m8, 1, bad);
+  memset(&one, 0, sizeof one);
+  one.w[0] = 1u;
+  fe_add(&t, &s7, &one, &BN254_FR);
+  sc_row(&pk7, &r7, &t, &m7, 0, bad);
+  fe_add(&t, &m7, &one, &BN254_FR);
+  sc_row(&pk7, &r7, &s7, &t, 0, bad);
+  sc_row(&pk8, &r7, &s7, &m7, 0, bad);
+  for (i = 0u; i < BN_LIMBS; i++) {
+    c += (uint64_t)s7.w[i] + (uint64_t)BN254_FR.w[i];
+    t.w[i] = (uint32_t)c;
+    c >>= 32;
+  }
+  sc_row(&pk7, &r7, &t, &m7, 0, bad);
+  nr = r7;
+  fe_neg(&nr.y, &r7.y, &BN254_FP);
+  sc_row(&pk7, &nr, &s7, &m7, 0, bad);
+}
+/* The ptMulC rows (S8b2, USER ruling Q-S8b-4 (a)): the C builtin ptMulC
+   against the guest ptMul on the same K and P. A row gives 1 when the two
+   points are equal, so the C oracle is not used. The scalars are 0, 1, a
+   16-bit, a 32-bit and a 254-bit value (less than r), and 2^256 - 1 (not
+   reduced). One 32-bit row takes the point at infinity. */
+static void ptmulc_row(const Fe *k, const G1 *p) {
+  printf("test/crypto/crypto curveMulC");
+  put_fe(k);
+  put_g1(p);
+  printf(" => 1\n");
+}
+
+static void ptmulc_rows(Rng *rng) {
+  G1 p;
+  G1 inf;
+  Fe k;
+  size_t i;
+  memset(&inf, 0, sizeof inf);
+  memset(&k, 0, sizeof k);
+  point_random(&p, rng);
+  ptmulc_row(&k, &p);
+  k.w[0] = 1u;
+  ptmulc_row(&k, &p);
+  k.w[0] = (next32(rng) & 0xffffu) | 0x8000u;
+  ptmulc_row(&k, &p);
+  k.w[0] = next32(rng) | 0x80000000u;
+  ptmulc_row(&k, &p);
+  ptmulc_row(&k, &inf);
+  for (i = 0u; i < BN_LIMBS; i++)
+    k.w[i] = next32(rng);
+  k.w[BN_LIMBS - 1u] = (k.w[BN_LIMBS - 1u] & 0x0fffffffu) | 0x20000000u;
+  ptmulc_row(&k, &p);
+  for (i = 0u; i < BN_LIMBS; i++)
+    k.w[i] = 0xffffffffu;
+  ptmulc_row(&k, &p);
+}
+
+/* The test fixtures (S8b2). The secret keys are 1 to FX_KEYS. FX_MSGS gives
+   each message: the name, HASHED (1: hsMsg (T, X, Y); 0: the tag T), T, X, Y
+   and the keys that sign it (bit K - 1 for the key K). Am is the amend
+   message hsMsg (2, 9, 5), smAmend (rootOf 9) (heightOf 5) of
+   domain/domain.lang (Q-S8b2-3 (a)). FX_HS_KAT is hsMsg (0, 1, 2) of the
+   guest. */
+#define FX_KEYS 4u
+#define FX_HS_KAT "1ab48afe922b8a4977f312071f685e3384546dd6f6ca941f62f277b4c5c9f677"
+
+typedef struct {
+  const char *name;
+  int hashed;
+  uint64_t t;
+  uint64_t x;
+  uint64_t y;
+  unsigned keys;
+} FxMsg;
+
+static const FxMsg FX_MSGS[] = {
+    {"Am", 1, 2u, 9u, 5u, 0x07u},
+};
+#define FX_MSG_COUNT (sizeof FX_MSGS / sizeof FX_MSGS[0])
+
+/* OUT = hsMsg (T, X, Y) = poseidon2 (T, poseidon2 (X, Y)), as the guest. */
+static void hs_msg(const PoseidonParams *p, Fe *out, const Fe *t, const Fe *x, const Fe *y) {
+  Fe inner;
+  hs_pair(p, &inner, x, y);
+  hs_pair(p, out, t, &inner);
+}
+static void fx_msg(const PoseidonParams *p, Fe *m, const FxMsg *g) {
+  Fe t;
+  Fe x;
+  Fe y;
+  fe_from_u64(&t, g->t);
+  fe_from_u64(&x, g->x);
+  fe_from_u64(&y, g->y);
+  *m = t;
+  if (g->hashed)
+    hs_msg(p, m, &t, &x, &y);
+}
+static void fx_point(const char *name, const G1 *p) {
+  printf("def %s : Pt1 := pt1 (fe", name);
+  put_fe(&p->x);
+  printf(") (fe");
+  put_fe(&p->y);
+  printf(")\n");
+}
+static int fixture_data(void) {
+  PoseidonParams p;
+  G1 g;
+  G1 pk;
+  G1 r;
+  Fe x;
+  Fe s;
+  Fe m;
+  char name[32];
+  size_t i;
+  unsigned k;
+  poseidon_params(&p, &BN254_FR);
+  sc_gen(&g);
+  for (i = 0u; i < FX_MSG_COUNT; i++) {
+    fx_msg(&p, &m, &FX_MSGS[i]);
+    printf("msg %s", FX_MSGS[i].name);
+    put_fe(&m);
+    printf("\n");
+  }
+  for (k = 1u; k <= FX_KEYS; k++) {
+    fe_from_u64(&x, k);
+    sc_mul(&pk, &g, &x);
+    snprintf(name, sizeof name, "fxKey%u", k);
+    fx_point(name, &pk);
+  }
+  for (i = 0u; i < FX_MSG_COUNT; i++) {
+    fx_msg(&p, &m, &FX_MSGS[i]);
+    for (k = 1u; k <= FX_KEYS; k++)
+      if (((FX_MSGS[i].keys >> (k - 1u)) & 1u) != 0u) {
+        sc_sign(&pk, &r, &s, k, &m);
+        snprintf(name, sizeof name, "fx%sK%uR", FX_MSGS[i].name, k);
+        fx_point(name, &r);
+        printf("def fx%sK%uS : Fe := fe", FX_MSGS[i].name, k);
+        put_fe(&s);
+        printf("\n");
+      }
+  }
+  return 0;
+}
+static void hs_row(const PoseidonParams *p, const Fe *t, const Fe *x, const Fe *y, Fe *h) {
+  hs_msg(p, h, t, x, y);
+  printf("test/crypto/crypto hsMsgRow");
+  put_fe(t);
+  put_fe(x);
+  put_fe(y);
+  put_fe(h);
+  printf(" => 1\n");
+}
+/* A fixture row that must fail: the C verifier must refuse it too. */
+static void ck_bad(const char *name, const G1 *pk, const G1 *r, const Fe *s, const Fe *m, unsigned *bad) {
+  if (sc_verify(pk, r, s, m)) {
+    fputs("cryptotool: a bad fixture row is valid\n", stderr);
+    (*bad)++;
+  }
+  printf("test/crypto/crypto %s => inl unit\n", name);
+}
+/* hsMsg (0, 1, 2) (the known answer of the guest) and hsMsg on random
+   values, then one row for each fixture signature, each checked first by the
+   C verifier, then the 3 ck_bad rows. */
+static void fixture_rows(Rng *rng, unsigned *bad) {
+  PoseidonParams p;
+  G1 pk;
+  G1 r;
+  G1 pk2;
+  G1 r2;
+  G1 pk4;
+  G1 r4;
+  Fe s;
+  Fe s2;
+  Fe s4;
+  Fe m;
+  Fe t;
+  Fe x;
+  Fe y;
+  Fe h;
+  size_t i;
+  unsigned k;
+  poseidon_params(&p, &BN254_FR);
+  fe_from_u64(&t, 0u);
+  fe_from_u64(&x, 1u);
+  fe_from_u64(&y, 2u);
+  hs_row(&p, &t, &x, &y, &h);
+  if (!fe_is_hex(&h, FX_HS_KAT)) {
+    fputs("cryptotool: hsMsg (0, 1, 2) is not the guest value\n", stderr);
+    (*bad)++;
+  }
+  fe_random(&t, rng, &BN254_FR);
+  fe_random(&x, rng, &BN254_FR);
+  fe_random(&y, rng, &BN254_FR);
+  hs_row(&p, &t, &x, &y, &h);
+  for (i = 0u; i < FX_MSG_COUNT; i++) {
+    fx_msg(&p, &m, &FX_MSGS[i]);
+    for (k = 1u; k <= FX_KEYS; k++)
+      if (((FX_MSGS[i].keys >> (k - 1u)) & 1u) != 0u) {
+        sc_sign(&pk, &r, &s, k, &m);
+        if (!sc_verify(&pk, &r, &s, &m)) {
+          fputs("cryptotool: a fixture signature is not valid\n", stderr);
+          (*bad)++;
+        }
+        printf("test/crypto/crypto ck%sK%u => inr unit\n", FX_MSGS[i].name, k);
+      }
+  }
+  fx_msg(&p, &m, &FX_MSGS[0]);
+  sc_sign(&pk, &r, &s, 1u, &m);
+  sc_sign(&pk2, &r2, &s2, 2u, &m);
+  sc_sign(&pk4, &r4, &s4, 4u, &m);
+  ck_bad("ckAmBadKey", &pk4, &r, &s, &m, bad);
+  ck_bad("ckAmBadHalf", &pk, &r, &s2, &m, bad);
+  fe_from_u64(&t, 2u);
+  fe_from_u64(&x, 9u);
+  fe_from_u64(&y, 6u);
+  hs_msg(&p, &h, &t, &x, &y);
+  ck_bad("ckAmBadMsg", &pk, &r, &s, &h, bad);
+  /* natFe (S8b2): the guest map of a Nat into Fr, in Montgomery form. */
+  printf("test/crypto/crypto ckNat9 => inr unit\n");
+  printf("test/crypto/crypto ckNat0 => inr unit\n");
+}
+
 int main(int argc, char **argv) {
   Rng rng = {0x5338676176656c31ULL};
   const Field fr = {"fr", &BN254_FR};
   const Field fp = {"fp", &BN254_FP};
   unsigned bad = 0u;
-  (void)argv;
+  if (argc == 2 && strcmp(argv[1], "poseidon") == 0)
+    return poseidon_data();
+  if (argc == 2 && strcmp(argv[1], "fixtures") == 0)
+    return fixture_data();
   if (argc != 1) {
-    fputs("usage: cryptotool\n", stderr);
+    fputs("usage: cryptotool [poseidon | fixtures]\n", stderr);
     return 2;
   }
   word_rows(&rng);
   field_rows(&fr, FR_LESS_ONE, FR_LESS_TWO, &rng, &bad);
   field_rows(&fp, FP_LESS_ONE, FP_LESS_TWO, &rng, &bad);
+  curve_rows(&rng, &bad);
+  mulc_rows(&fr, &rng);
+  mulc_rows(&fp, &rng);
+  poseidon_rows(&rng, &bad);
+  schnorr_rows(&rng, &bad);
+  ptmulc_rows(&rng);
+  fixture_rows(&rng, &bad);
   if (bad != 0u) {
     fprintf(stderr, "cryptotool: %u rows of the C oracle are wrong\n", bad);
     return 1;

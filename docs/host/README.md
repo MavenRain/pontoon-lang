@@ -219,7 +219,8 @@ module's IR; node and `langc eval` must agree on every result.
   has no step limit, so a large loop count can run on Wasm and stop in
   `eval`. The grid of `test/grid.awk` uses large values only for
   entries with no loop.
-- The arena of `langc` stops at 1 GiB. The Wasm memory has a fixed size:
+- The arena of `langc` stops at 2 GiB (1 GiB before S8b2; see
+  `CAPABILITY.md`). The Wasm memory has a fixed size:
   minimum = maximum = the pages of the largest heap bound of an entry, at
   least 1 page. An entry with no static heap bound refuses
   (`REFUSE_LOWER`, `test/ir/spine.lang`).

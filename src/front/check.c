@@ -108,6 +108,8 @@ typedef enum {
   RULE_NAT2,
   RULE_WORD2, /* S8b: a Word op (Q-S8b-1 (a)) */
   RULE_LEN, /* S3: len A r */
+  RULE_FE_MUL, /* S8b2: feMulC md a b (Q-S8b-4 (a)) */
+  RULE_PT_MUL, /* S8b2: ptMulC md k p (Q-S8b-4 (a)) */
   RULE_FLAG_IF,
   RULE_NONZERO,       /* S3: NonZero Nat */
   RULE_NONZERO_OF,    /* nonZero x */
@@ -222,6 +224,8 @@ static const Builtin BUILTINS[] = {
   {"wRotr", 2, RULE_WORD2, OP_W_ROTR, OP_WORD, 0, VIS_WORD},
   {"wLt", 2, RULE_WORD2, OP_W_LT, OP_SUM, 0, VIS_WORD},
   {"wEq", 2, RULE_WORD2, OP_W_EQ, OP_SUM, 0, VIS_WORD},
+  {"feMulC", 3, RULE_FE_MUL, OP_FE_MUL, OP_FAMILY, 0, VIS_WORD},
+  {"ptMulC", 3, RULE_PT_MUL, OP_PT_MUL, OP_FAMILY, 0, VIS_WORD},
 };
 
 #define BUILTIN_COUNT ((uint32_t)(sizeof BUILTINS / sizeof BUILTINS[0]))
@@ -2221,6 +2225,47 @@ static const Core *rule_len(Call *k) {
   return args[1] == NULL ? NULL : core_op(c, OP_FM_LEN, 0, 0, args, 2);
 }
 
+/* feMulC md a b (S8b2, USER ruling Q-S8b-4 (a)): the Montgomery product
+   a b R^-1 mod (modM md) of the domain def feMul, as a C builtin. md has the
+   type FeMod, a and b the type Fe. The domain file declares FeMod and Fe. */
+static const Core *rule_fe_mul(Call *k) {
+  Checker *c = k->c;
+  uint32_t mod = find_family(c->m, "FeMod");
+  uint32_t fe = find_family(c->m, "Fe");
+  const Core *args[3];
+  const Value *tm;
+  const Value *tf;
+  if (mod >= c->m->family_count || fe >= c->m->family_count)
+    return NULL;
+  tm = val_op(c->m, VAL_OP, OP_FAMILY, mod, 0, NULL, 0);
+  tf = val_op(c->m, VAL_OP, OP_FAMILY, fe, 0, NULL, 0);
+  args[0] = check(c, k->args[0], tm);
+  args[1] = args[0] == NULL ? NULL : check(c, k->args[1], tf);
+  args[2] = args[1] == NULL ? NULL : check(c, k->args[2], tf);
+  k->type = tf;
+  return args[2] == NULL ? NULL : core_op(c, OP_FE_MUL, 0, 0, args, 3);
+}
+
+/* ptMulC md k p (S8b2, USER ruling Q-S8b-4 (a)): the scalar product k p of
+   the domain def ptMul, as a C builtin. md has the type FeMod, k the type Fe
+   and p the type Pt1. The domain file declares FeMod, Fe and Pt1. */
+static const Core *rule_pt_mul(Call *k) {
+  Checker *c = k->c;
+  uint32_t mod = find_family(c->m, "FeMod");
+  uint32_t fe = find_family(c->m, "Fe");
+  uint32_t pt = find_family(c->m, "Pt1");
+  const Core *args[3];
+  const Value *tp;
+  if (mod >= c->m->family_count || fe >= c->m->family_count || pt >= c->m->family_count)
+    return NULL;
+  tp = val_op(c->m, VAL_OP, OP_FAMILY, pt, 0, NULL, 0);
+  args[0] = check(c, k->args[0], val_op(c->m, VAL_OP, OP_FAMILY, mod, 0, NULL, 0));
+  args[1] = args[0] == NULL ? NULL : check(c, k->args[1], val_op(c->m, VAL_OP, OP_FAMILY, fe, 0, NULL, 0));
+  args[2] = args[1] == NULL ? NULL : check(c, k->args[2], tp);
+  k->type = tp;
+  return args[2] == NULL ? NULL : core_op(c, OP_PT_MUL, 0, 0, args, 3);
+}
+
 /* Fin n: n : Nat, Fin n : Type 0. */
 static const Core *rule_fin(Call *k) {
   const Core *n = check(k->c, k->args[0], nat_type(k->c));
@@ -2431,6 +2476,10 @@ static const Core *rule(Call *k) {
     return rule_prim(k, OP_WORD);
   case RULE_LEN:
     return rule_len(k);
+  case RULE_FE_MUL:
+    return rule_fe_mul(k);
+  case RULE_PT_MUL:
+    return rule_pt_mul(k);
   case RULE_FIN_OP:
     return rule_fin_op(k);
   case RULE_FIN:
@@ -4351,6 +4400,17 @@ static int cell_read(const Checker *c, const Core *type, const Core *body) {
   return scope.sealed != NO_FAMILY && (cell_uses(&scope, type) || cell_uses(&scope, body));
 }
 
+/* Q-S8b2-2 (a): a sealed def gets the memo (memo-ok) only when its body
+   reaches no bounded list family. Then a memo hit hides no list
+   constructor from a bound walk. This language has no bounded list family
+   and no bound walk, thus each sealed def that def_value noted is memo-ok.
+   Each checked def marks the new sealed defs once. */
+static void seal_memo_mark(Machine *m) {
+  uint32_t s;
+  for (s = 0u; s < m->seal_count; s++)
+    m->seal_memo[s] = m->seal_memo[s] == 0u ? 1u : m->seal_memo[s];
+}
+
 /* Register a checked body, including the closed label cores retained by
    cocell_shape. Both callers obtain BODY from the term checker. */
 static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core *syntax_type, const Core *body) {
@@ -4390,6 +4450,7 @@ static int check_def_body(Checker *c, const Decl *d, const Value *tv, const Core
     if (cell_read(c, syntax_type, body))
       return FAIL(c, "REFUSE_CELL", "%s seals a type that is not a base type of design sec 3 (Sealed, seal, Enc, encBind or encMap); Q-S5-3 (a)", d->name);
   }
+  seal_memo_mark(m);
   info->name = d->name;
   info->origin = d->origin;
   info->body = body;
