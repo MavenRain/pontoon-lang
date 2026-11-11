@@ -12,7 +12,7 @@
 #include "front/base.h"
 
 #define EVAL_DEPTH_LIMIT 2000u
-#define EVAL_FUEL_STEPS 20000000u
+#define EVAL_FUEL_STEPS 40000000u
 
 /* The core names: type formers, constructors and operations. */
 typedef enum {
@@ -115,6 +115,9 @@ typedef enum {
   /* S8b2 (USER ruling Q-S8b-4 (a)): ptMulC md k p, the scalar product of
      the domain def ptMul as a C builtin. */
   OP_PT_MUL,
+  /* S8c (USER ruling Q-S8c-2 (a)): pairCheckC md ps, the pairing check of
+     the domain def pairCheck as a C builtin. */
+  OP_PAIR_CHECK,
   /* S8b2 (USER ruling Q-S8b2-2 (a)): a sealed def (eval.c SEALED_DEFS) on
      arguments that are not all closed. A neutral: INST is the def index and
      the args are the arguments of the def, in order. */

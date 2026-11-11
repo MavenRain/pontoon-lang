@@ -83,3 +83,18 @@ def ckAmK3 : Sum Unit Unit := schnorrCheck fxKey3 fxAmK3R fxAmK3S msgAm
 def ckAmBadKey : Sum Unit Unit := schnorrCheck fxKey4 fxAmK1R fxAmK1S msgAm
 def ckAmBadMsg : Sum Unit Unit := schnorrCheck fxKey1 fxAmK1R fxAmK1S msgAmX
 def ckAmBadHalf : Sum Unit Unit := schnorrCheck fxKey1 fxAmK1R fxAmK2S msgAm
+-- The pairCheckC rows (S8c, Q-S8c-2 (a)): the C builtin pairCheckC on the
+-- generators in Montgomery form. pcYes checks e(G1, G2) e(-G1, G2) = 1 and
+-- gives 1 when the result is yes. pcNo checks e(G1, G2) = 1 and gives 1
+-- when the result is no.
+def g1GenM : Pt1 := ptToMont fpMod g1Gen
+def g1NegM : Pt1 := pt1 (p1X g1GenM) (feSub fpMod feZero (p1Y g1GenM))
+def pcYes : Nat := either (fun (u : Unit) => 0) (fun (u : Unit) => 1) (pairCheckC fpMod (plPair g1GenM g2Gen (plPair g1NegM g2Gen plEnd)))
+def pcNo : Nat := either (fun (u : Unit) => 1) (fun (u : Unit) => 0) (pairCheckC fpMod (plPair g1GenM g2Gen plEnd))
+-- pcBadG1 and pcBadG2 give pairCheckC a point that is not on its curve,
+-- (1, 1) in Montgomery form (in G1, then in G2), paired with the point at
+-- infinity (0, 0). pairCheckC skips a pair with the point at infinity, thus
+-- only the point check can make the result no. Each row gives 1 when the
+-- result is no.
+def pcBadG1 : Nat := either (fun (u : Unit) => 1) (fun (u : Unit) => 0) (pairCheckC fpMod (plPair (pt1 (modR1 fpMod) (modR1 fpMod)) (pt2 f2Zero f2Zero) plEnd))
+def pcBadG2 : Nat := either (fun (u : Unit) => 1) (fun (u : Unit) => 0) (pairCheckC fpMod (plPair (pt1 feZero feZero) (pt2 (f2One fpMod) (f2One fpMod)) plEnd))

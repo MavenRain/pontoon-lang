@@ -509,6 +509,12 @@ family Pt1 := pt1 (p1X : Fe) (p1Y : Fe)
 -- A Jac is a point (X, Y, Z) in Jacobian form: the affine point
 -- (X / Z^2, Y / Z^3), in Montgomery form. Z = 0 is the point at infinity.
 family Jac := jac (jcX : Fe) (jcY : Fe) (jcZ : Fe)
+family Fp2 := fp2 (f2a : Fe) (f2b : Fe)
+family Fp6 := fp6 (f6a : Fp2) (f6b : Fp2) (f6c : Fp2)
+family Fp12 := fp12 (f12a : Fp6) (f12b : Fp6)
+family Pt2 := pt2 (p2X : Fp2) (p2Y : Fp2)
+family G2P := g2p (g2X : Fp2) (g2Y : Fp2) (g2Z : Fp2)
+family PairList := plEnd | plPair (plP : Pt1) (plQ : Pt2) (plNext : PairList)
 def jacZero : Jac := jac feZero feZero feZero
 -- p1Eq p q is inr unit when the coordinates of p and q are equal. For
 -- canonical points, this is the point equality.
@@ -720,6 +726,330 @@ def psRcsFr : PsRcs :=
 -- y^2 = x^3 + 3 with each coordinate less than p, and s must be less than r.
 -- Each value is canonical (not in Montgomery form). g1Gen is G = (1, 2).
 def g1Gen : Pt1 := pt1 (fe 1w 0w 0w 0w 0w 0w 0w 0w) (fe 2w 0w 0w 0w 0w 0w 0w 0w)
+-- The generator of G2 (EIP-197) in Montgomery form (S8c): x = (x0, x1) and
+-- y = (y0, y1) in Fp2 (fp2 c0 c1 is c0 + c1 i), each value as 8 Words,
+-- least significant first.
+def g2Gen : Pt2 :=
+  pt2 (fp2 (fe 0x02bc2026w 0x8e83b5d1w 0x497b0172w 0xdceb1935w 0x97811adfw 0xfbb82647w 0xaf96503bw 0x19573841w) (fe 0xa84c6140w 0xafb4737dw 0x5802d8c4w 0x6043dd5aw 0x52a02f86w 0x09e950fcw 0x3aea7b6bw 0x14fef083w))
+    (fp2 (fe 0x886be9f6w 0x619dfa9dw 0xf59e9b78w 0xfe7fd297w 0x231b7dfew 0xff9e1a62w 0xae9e4206w 0x28fd7eebw) (fe 0xc71856eew 0x64095b56w 0x327d3cbbw 0xdc57f922w 0x33351076w 0x55f935bew 0x93fd6482w 0x0da4a0e6w))
+-- The BN254 pairing spec (S8c, USER ruling Q-S8c-2 (a)). The C builtin
+-- pairCheckC is the fast path. These defs are the spec: they do the same
+-- field ops as the C code (src/front/eval.c, Part 2), in the same order. The
+-- tower is Fp2 = Fp[u] / (u^2 + 1), Fp6 = Fp2[v] / (v^3 - xi) with
+-- xi = 9 + u, and Fp12 = Fp6[w] / (w^2 - v). All values are in Montgomery
+-- form. md is the BN254 p modulus (fpMod).
+-- The BN254 pairing constants (Montgomery form). bnHalf is 1 / 2, bnThree
+-- is 3 (the G1 curve b) and bnBt is the twist b' = 3 / xi. bnG1F1 to
+-- bnG1F5 are xi^(k (p - 1) / 6) and bnG2F1 to bnG2F5 are
+-- xi^(k (p^2 - 1) / 6). bnAteBits holds the bits of 6 x + 2 below the top
+-- bit, bnXBits the bits of x and bnRBits the 256 bits of r, the top bit
+-- first.
+def bnHalf : Fe := fe 0x4f060572w 0x87bee7d2w 0x2f1c6ae5w 0xd0fd2addw 0xfcfd4f44w 0x8f5f7492w 0x3d9cbfacw 0x1f37631aw
+def bnThree : Fe := fe 0x50ad28d7w 0x7a17caa9w 0xe15521b9w 0x1f6ac17aw 0x696bd284w 0x334bea4ew 0xce179d8ew 0x2a1f6744w
+def bnBt : Fp2 := fp2 (fe 0x77b802a8w 0x3bf938e3w 0x3633535dw 0x020b1b27w 0x49755260w 0x26b7edf0w 0x4384a86dw 0x2514c632w) (fe 0xd1dcff67w 0x38e7ecccw 0x93ce0d3ew 0x65f0b37dw 0x22ac00aaw 0xd749d0ddw 0x4a688d4dw 0x0141b9cew)
+def bnG1F1 : Fp2 := fp2 (fe 0x33144907w 0xaf9ba696w 0x87afb78aw 0xca6b1d73w 0xf08a2087w 0x11bded5ew 0x1a1f3a7cw 0x02f34d75w) (fe 0x4c492d72w 0xa222ae23w 0x565de15bw 0xd00f02a4w 0x53dfc926w 0xdc2ff3a2w 0xb3899551w 0x10a75716w)
+def bnG1F2 : Fp2 := fp2 (fe 0x4563ab30w 0xb5773b10w 0xa9aa6454w 0x347f91c8w 0x242e0991w 0x7a007127w 0x118214ecw 0x1956bcd8w) (fe 0xa0aa4757w 0x6e849f1ew 0x89f89141w 0xaa1c7b6dw 0xfae0ca3aw 0xb6e713cdw 0x4e82ebc3w 0x26694fbbw)
+def bnG1F3 : Fp2 := fp2 (fe 0x2936b629w 0xe4bbdd0cw 0xe133bacbw 0xbb30f162w 0xf9645366w 0x31a9d1b6w 0xa500f8ddw 0x253570bew) (fe 0x5ffe77c7w 0xa1d77ce4w 0x7826d1dbw 0x07affd11w 0xbb7edc6bw 0x6d16bd27w 0x85defeccw 0x2c872002w)
+def bnG1F4 : Fp2 := fp2 (fe 0x843abe92w 0x7361d77fw 0x273411fbw 0xa5bb2bd3w 0x4b3e2399w 0x9c941f31w 0xbb9fd3ecw 0x15df9cddw) (fe 0x4bd8c949w 0x5dddfd15w 0xa4445b60w 0x62cb29a5w 0x0c7dd2b9w 0x37bc870aw 0x3171f0fdw 0x24830a9dw)
+def bnG1F5 : Fp2 := fp2 (fe 0x41690fe7w 0xc970692fw 0x27694b0bw 0xe2403421w 0x83c459e8w 0x32bee66bw 0x0ab08841w 0x12aabcedw) (fe 0x40aebfa9w 0x0d485d23w 0xab2fcc57w 0x05193418w 0x8a4910f5w 0xd3b0a40bw 0x35d2925aw 0x2f21ebb5w)
+def bnG2F1 : Fe := fe 0x00fa1bf2w 0xca8d8005w 0x68b39769w 0xf0c5d614w 0xad0d4418w 0x0e201271w 0xbad856e6w 0x04290f65w
+def bnG2F2 : Fe := fe 0x13e80b9cw 0x3350c88ew 0xdb5e56b9w 0x7dce557cw 0xb615564aw 0x6001b4b8w 0x020217e0w 0x2682e617w
+def bnG2F3 : Fe := fe 0x12edefaaw 0x68c34889w 0x72aabf4fw 0x8d087f68w 0x09081231w 0x51e1a247w 0x4729c0faw 0x2259d6b1w
+def bnG2F4 : Fe := fe 0xd782e155w 0x71930c11w 0xffbe3323w 0xa6bb947cw 0xd4741444w 0xaa303344w 0x26594943w 0x2c3b3f0dw
+def bnG2F5 : Fe := fe 0xc494f1abw 0x08cfc388w 0x8d1373d4w 0x19b31514w 0xcb6c0213w 0x584e90fdw 0xdf2f8849w 0x09e1685bw
+def bnAteBits1 : FeBits :=
+  fbOne (fbZero (fbOne (fbOne (fbOne (fbOne (fbOne (fbZero (fbZero (fbOne (fbOne (fbOne (fbZero (fbOne (fbOne (fbZero (fbZero (fbZero (fbOne (fbOne (fbOne (fbZero (fbOne (fbOne (fbOne (fbZero (fbOne (fbZero (fbOne (fbZero (fbZero (fbZero (fbEnd))))))))))))))))))))))))))))))))
+def bnAteBits : FeBits :=
+  fbOne (fbZero (fbZero (fbOne (fbOne (fbOne (fbZero (fbOne (fbZero (fbOne (fbOne (fbOne (fbOne (fbZero (fbZero (fbOne (fbZero (fbOne (fbOne (fbOne (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbOne (fbOne (fbOne (fbZero (fbZero (fbOne (bnAteBits1))))))))))))))))))))))))))))))))
+def bnXBits1 : FeBits :=
+  fbOne (fbZero (fbZero (fbOne (fbZero (fbOne (fbZero (fbZero (fbOne (fbOne (fbZero (fbOne (fbZero (fbZero (fbOne (fbZero (fbZero (fbZero (fbZero (fbOne (fbZero (fbZero (fbOne (fbOne (fbOne (fbOne (fbOne (fbZero (fbZero (fbZero (fbOne (fbEnd)))))))))))))))))))))))))))))))
+def bnXBits : FeBits :=
+  fbOne (fbZero (fbZero (fbZero (fbOne (fbZero (fbZero (fbOne (fbOne (fbOne (fbZero (fbOne (fbZero (fbZero (fbOne (fbOne (fbZero (fbZero (fbOne (fbZero (fbZero (fbOne (fbZero (fbOne (fbZero (fbOne (fbOne (fbZero (fbOne (fbZero (fbZero (fbZero (bnXBits1))))))))))))))))))))))))))))))))
+def bnRBits7 : FeBits :=
+  fbOne (fbOne (fbOne (fbOne (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbOne (fbEnd))))))))))))))))))))))))))))))))
+def bnRBits6 : FeBits :=
+  fbZero (fbOne (fbZero (fbZero (fbZero (fbZero (fbOne (fbOne (fbOne (fbOne (fbOne (fbZero (fbZero (fbZero (fbZero (fbOne (fbOne (fbOne (fbOne (fbOne (fbZero (fbOne (fbZero (fbOne (fbOne (fbZero (fbZero (fbOne (fbZero (fbZero (fbOne (fbOne (bnRBits7))))))))))))))))))))))))))))))))
+def bnRBits5 : FeBits :=
+  fbZero (fbOne (fbOne (fbOne (fbOne (fbZero (fbZero (fbOne (fbOne (fbZero (fbOne (fbOne (fbOne (fbZero (fbZero (fbOne (fbZero (fbOne (fbOne (fbOne (fbZero (fbZero (fbZero (fbZero (fbOne (fbZero (fbZero (fbOne (fbZero (fbZero (fbZero (fbOne (bnRBits6))))))))))))))))))))))))))))))))
+def bnRBits4 : FeBits :=
+  fbZero (fbZero (fbOne (fbZero (fbOne (fbZero (fbZero (fbZero (fbZero (fbZero (fbOne (fbOne (fbZero (fbZero (fbOne (fbOne (fbOne (fbOne (fbOne (fbZero (fbOne (fbZero (fbZero (fbZero (fbZero (fbOne (fbZero (fbZero (fbOne (fbZero (fbZero (fbZero (bnRBits5))))))))))))))))))))))))))))))))
+def bnRBits3 : FeBits :=
+  fbOne (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbOne (fbOne (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbOne (fbZero (fbOne (fbZero (fbOne (fbOne (fbZero (fbZero (fbZero (fbZero (fbOne (fbZero (fbOne (fbOne (fbOne (fbZero (fbOne (bnRBits4))))))))))))))))))))))))))))))))
+def bnRBits2 : FeBits :=
+  fbOne (fbZero (fbOne (fbOne (fbOne (fbZero (fbZero (fbZero (fbZero (fbOne (fbZero (fbOne (fbZero (fbZero (fbZero (fbZero (fbZero (fbOne (fbZero (fbZero (fbZero (fbOne (fbZero (fbOne (fbOne (fbZero (fbOne (fbOne (fbZero (fbOne (fbOne (fbZero (bnRBits3))))))))))))))))))))))))))))))))
+def bnRBits1 : FeBits :=
+  fbOne (fbOne (fbOne (fbZero (fbZero (fbZero (fbZero (fbOne (fbZero (fbZero (fbOne (fbOne (fbZero (fbZero (fbZero (fbOne (fbOne (fbZero (fbOne (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbZero (fbOne (fbZero (fbOne (fbZero (fbZero (fbOne (bnRBits2))))))))))))))))))))))))))))))))
+def bnRBits : FeBits :=
+  fbZero (fbZero (fbOne (fbOne (fbZero (fbZero (fbZero (fbZero (fbZero (fbOne (fbOne (fbZero (fbZero (fbOne (fbZero (fbZero (fbZero (fbOne (fbZero (fbZero (fbOne (fbOne (fbOne (fbZero (fbZero (fbOne (fbOne (fbOne (fbZero (fbZero (fbOne (fbZero (bnRBits1))))))))))))))))))))))))))))))))
+family MStep := mstep (msT : G2P) (msF : Fp12)
+-- The let helpers. Each one gives its first argument to its continuation.
+def lFeFe : Fe -> (Fe -> Fe) -> Fe := fun (x : Fe) (k : Fe -> Fe) => k x
+def lFeF2 : Fe -> (Fe -> Fp2) -> Fp2 := fun (x : Fe) (k : Fe -> Fp2) => k x
+def lF2F6 : Fp2 -> (Fp2 -> Fp6) -> Fp6 := fun (x : Fp2) (k : Fp2 -> Fp6) => k x
+def lF6F12 : Fp6 -> (Fp6 -> Fp12) -> Fp12 := fun (x : Fp6) (k : Fp6 -> Fp12) => k x
+def lF12F12 : Fp12 -> (Fp12 -> Fp12) -> Fp12 := fun (x : Fp12) (k : Fp12 -> Fp12) => k x
+def lF2M : Fp2 -> (Fp2 -> MStep) -> MStep := fun (x : Fp2) (k : Fp2 -> MStep) => k x
+def lF12M : Fp12 -> (Fp12 -> MStep) -> MStep := fun (x : Fp12) (k : Fp12 -> MStep) => k x
+def lF2G : Fp2 -> (Fp2 -> G2P) -> G2P := fun (x : Fp2) (k : Fp2 -> G2P) => k x
+-- fe9 md x is 9 x (three doublings and one add).
+def fe9 : FeMod -> Fe -> Fe :=
+  fun (md : FeMod) (x : Fe) => lFeFe (feAdd md x x) (fun (x2 : Fe) => lFeFe (feAdd md x2 x2) (fun (x4 : Fe) => feAdd md (feAdd md x4 x4) x))
+-- mdGate2 md k is k unit. It takes md apart first: on an open md the
+-- checker stops there and does not run the Fp2 arithmetic (USER ruling
+-- Q-S8c-2 (a)). On a closed md it is one elim step.
+def mdGate2 : FeMod -> (Unit -> Fp2) -> Fp2 :=
+  fun (md : FeMod) (k : Unit -> Fp2) => elim (fun (z : FeMod) => Fp2) (fun (gm : Fe) (gn : Word) (gr2 : Fe) (gr1 : Fe) (ge : FeBits) => k unit) md
+-- Fp2: a = f2a a + f2b a u.
+def f2Zero : Fp2 := fp2 feZero feZero
+def f2One : FeMod -> Fp2 := fun (md : FeMod) => fp2 (modR1 md) feZero
+def f2IsZero : Fp2 -> Sum Unit Unit := fun (a : Fp2) => sAnd (feIsZero (f2a a)) (feIsZero (f2b a))
+def f2Eq : Fp2 -> Fp2 -> Sum Unit Unit := fun (a : Fp2) (b : Fp2) => sAnd (feEq (f2a a) (f2a b)) (feEq (f2b a) (f2b b))
+def f2Add : FeMod -> Fp2 -> Fp2 -> Fp2 := fun (md : FeMod) (a : Fp2) (b : Fp2) => mdGate2 md (fun (gu : Unit) => fp2 (feAdd md (f2a a) (f2a b)) (feAdd md (f2b a) (f2b b)))
+def f2Sub : FeMod -> Fp2 -> Fp2 -> Fp2 := fun (md : FeMod) (a : Fp2) (b : Fp2) => mdGate2 md (fun (gu : Unit) => fp2 (feSub md (f2a a) (f2a b)) (feSub md (f2b a) (f2b b)))
+def f2Neg : FeMod -> Fp2 -> Fp2 := fun (md : FeMod) (a : Fp2) => mdGate2 md (fun (gu : Unit) => fp2 (feSub md feZero (f2a a)) (feSub md feZero (f2b a)))
+def f2Conj : FeMod -> Fp2 -> Fp2 := fun (md : FeMod) (a : Fp2) => mdGate2 md (fun (gu : Unit) => fp2 (f2a a) (feSub md feZero (f2b a)))
+-- f2Mul (Karatsuba, 3 Montgomery products): v0 = a0 b0, v1 = a1 b1,
+-- (v0 - v1) + ((a0 + a1) (b0 + b1) - v0 - v1) u.
+def f2Mul : FeMod -> Fp2 -> Fp2 -> Fp2 :=
+  fun (md : FeMod) (a : Fp2) (b : Fp2) => mdGate2 md (fun (gu : Unit) =>
+    lFeF2 (feMulC md (f2a a) (f2a b)) (fun (v0 : Fe) =>
+    lFeF2 (feMulC md (f2b a) (f2b b)) (fun (v1 : Fe) =>
+    fp2 (feSub md v0 v1) (feSub md (feSub md (feMulC md (feAdd md (f2a a) (f2b a)) (feAdd md (f2a b) (f2b b))) v0) v1))))
+def f2Scale : FeMod -> Fp2 -> Fe -> Fp2 := fun (md : FeMod) (a : Fp2) (s : Fe) => mdGate2 md (fun (gu : Unit) => fp2 (feMulC md (f2a a) s) (feMulC md (f2b a) s))
+-- f2Xi md a is a xi = (9 a0 - a1) + (9 a1 + a0) u.
+def f2Xi : FeMod -> Fp2 -> Fp2 :=
+  fun (md : FeMod) (a : Fp2) => mdGate2 md (fun (gu : Unit) => fp2 (feSub md (fe9 md (f2a a)) (f2b a)) (feAdd md (fe9 md (f2b a)) (f2a a)))
+-- f2Inv md a is conj(a) / (a0^2 + a1^2), with one feInv (Fermat). 0 gives 0.
+def f2Inv : FeMod -> Fp2 -> Fp2 :=
+  fun (md : FeMod) (a : Fp2) => mdGate2 md (fun (gu : Unit) =>
+    lFeF2 (feInv md (feAdd md (feMulC md (f2a a) (f2a a)) (feMulC md (f2b a) (f2b a)))) (fun (n : Fe) =>
+    fp2 (feMulC md (f2a a) n) (feSub md feZero (feMulC md (f2b a) n))))
+-- Fp6: a = f6a a + f6b a v + f6c a v^2.
+def f6Zero : Fp6 := fp6 f2Zero f2Zero f2Zero
+def f6Add : FeMod -> Fp6 -> Fp6 -> Fp6 := fun (md : FeMod) (a : Fp6) (b : Fp6) => fp6 (f2Add md (f6a a) (f6a b)) (f2Add md (f6b a) (f6b b)) (f2Add md (f6c a) (f6c b))
+def f6Sub : FeMod -> Fp6 -> Fp6 -> Fp6 := fun (md : FeMod) (a : Fp6) (b : Fp6) => fp6 (f2Sub md (f6a a) (f6a b)) (f2Sub md (f6b a) (f6b b)) (f2Sub md (f6c a) (f6c b))
+def f6Neg : FeMod -> Fp6 -> Fp6 := fun (md : FeMod) (a : Fp6) => fp6 (f2Neg md (f6a a)) (f2Neg md (f6b a)) (f2Neg md (f6c a))
+-- f6MulV md a is a v = xi c + a v + b v^2.
+def f6MulV : FeMod -> Fp6 -> Fp6 := fun (md : FeMod) (a : Fp6) => fp6 (f2Xi md (f6c a)) (f6a a) (f6b a)
+-- f6Mul (Karatsuba, 6 f2Mul): v0 = a0 b0, v1 = a1 b1, v2 = a2 b2,
+-- c0 = v0 + xi ((a1 + a2) (b1 + b2) - v1 - v2),
+-- c1 = (a0 + a1) (b0 + b1) - v0 - v1 + xi v2,
+-- c2 = (a0 + a2) (b0 + b2) - v0 - v2 + v1.
+def f6Mul : FeMod -> Fp6 -> Fp6 -> Fp6 :=
+  fun (md : FeMod) (a : Fp6) (b : Fp6) =>
+    lF2F6 (f2Mul md (f6a a) (f6a b)) (fun (v0 : Fp2) =>
+    lF2F6 (f2Mul md (f6b a) (f6b b)) (fun (v1 : Fp2) =>
+    lF2F6 (f2Mul md (f6c a) (f6c b)) (fun (v2 : Fp2) =>
+    fp6 (f2Add md v0 (f2Xi md (f2Sub md (f2Sub md (f2Mul md (f2Add md (f6b a) (f6c a)) (f2Add md (f6b b) (f6c b))) v1) v2)))
+      (f2Add md (f2Sub md (f2Sub md (f2Mul md (f2Add md (f6a a) (f6b a)) (f2Add md (f6a b) (f6b b))) v0) v1) (f2Xi md v2))
+      (f2Add md (f2Sub md (f2Sub md (f2Mul md (f2Add md (f6a a) (f6c a)) (f2Add md (f6a b) (f6c b))) v0) v2) v1))))
+-- f6Inv: t0 = a^2 - xi b c, t1 = xi c^2 - a b, t2 = b^2 - a c,
+-- n = a t0 + xi (c t1 + b t2), the inverse is (t0, t1, t2) / n.
+def f6Inv : FeMod -> Fp6 -> Fp6 :=
+  fun (md : FeMod) (a : Fp6) =>
+    lF2F6 (f2Sub md (f2Mul md (f6a a) (f6a a)) (f2Xi md (f2Mul md (f6b a) (f6c a)))) (fun (t0 : Fp2) =>
+    lF2F6 (f2Sub md (f2Xi md (f2Mul md (f6c a) (f6c a))) (f2Mul md (f6a a) (f6b a))) (fun (t1 : Fp2) =>
+    lF2F6 (f2Sub md (f2Mul md (f6b a) (f6b a)) (f2Mul md (f6a a) (f6c a))) (fun (t2 : Fp2) =>
+    lF2F6 (f2Inv md (f2Add md (f2Mul md (f6a a) t0) (f2Xi md (f2Add md (f2Mul md (f6c a) t1) (f2Mul md (f6b a) t2))))) (fun (n : Fp2) =>
+    fp6 (f2Mul md t0 n) (f2Mul md t1 n) (f2Mul md t2 n)))))
+-- Fp12: a = f12a a + f12b a w. The coefficient of w^k is, for k = 0 to 5:
+-- a.a, b.a, a.b, b.b, a.c, b.c.
+def f12One : FeMod -> Fp12 := fun (md : FeMod) => fp12 (fp6 (f2One md) f2Zero f2Zero) f6Zero
+def f12IsOne : FeMod -> Fp12 -> Sum Unit Unit :=
+  fun (md : FeMod) (a : Fp12) =>
+    sAnd (sAnd (f2Eq (f6a (f12a a)) (f2One md)) (sAnd (f2IsZero (f6b (f12a a))) (f2IsZero (f6c (f12a a)))))
+      (sAnd (f2IsZero (f6a (f12b a))) (sAnd (f2IsZero (f6b (f12b a))) (f2IsZero (f6c (f12b a)))))
+-- f12Mul (Karatsuba, 3 f6Mul): v0 = a0 b0, v1 = a1 b1,
+-- (v0 + v v1) + ((a0 + a1) (b0 + b1) - v0 - v1) w.
+def f12Mul : FeMod -> Fp12 -> Fp12 -> Fp12 :=
+  fun (md : FeMod) (a : Fp12) (b : Fp12) =>
+    lF6F12 (f6Mul md (f12a a) (f12a b)) (fun (v0 : Fp6) =>
+    lF6F12 (f6Mul md (f12b a) (f12b b)) (fun (v1 : Fp6) =>
+    fp12 (f6Add md v0 (f6MulV md v1)) (f6Sub md (f6Sub md (f6Mul md (f6Add md (f12a a) (f12b a)) (f6Add md (f12a b) (f12b b))) v0) v1)))
+def f12Conj : FeMod -> Fp12 -> Fp12 := fun (md : FeMod) (a : Fp12) => fp12 (f12a a) (f6Neg md (f12b a))
+-- f12Inv: (a - b w) / (a^2 - v b^2).
+def f12Inv : FeMod -> Fp12 -> Fp12 :=
+  fun (md : FeMod) (a : Fp12) =>
+    lF6F12 (f6Inv md (f6Sub md (f6Mul md (f12a a) (f12a a)) (f6MulV md (f6Mul md (f12b a) (f12b a))))) (fun (s : Fp6) =>
+    fp12 (f6Mul md (f12a a) s) (f6Neg md (f6Mul md (f12b a) s)))
+-- f12Frob: the p power, c_k -> conj(c_k) xi^(k (p - 1) / 6).
+def f12Frob : FeMod -> Fp12 -> Fp12 :=
+  fun (md : FeMod) (x : Fp12) =>
+    fp12 (fp6 (f2Conj md (f6a (f12a x))) (f2Mul md (f2Conj md (f6b (f12a x))) bnG1F2) (f2Mul md (f2Conj md (f6c (f12a x))) bnG1F4))
+      (fp6 (f2Mul md (f2Conj md (f6a (f12b x))) bnG1F1) (f2Mul md (f2Conj md (f6b (f12b x))) bnG1F3) (f2Mul md (f2Conj md (f6c (f12b x))) bnG1F5))
+-- f12Frob2: the p^2 power, c_k -> c_k xi^(k (p^2 - 1) / 6) (an Fp value).
+def f12Frob2 : FeMod -> Fp12 -> Fp12 :=
+  fun (md : FeMod) (x : Fp12) =>
+    fp12 (fp6 (f6a (f12a x)) (f2Scale md (f6b (f12a x)) bnG2F2) (f2Scale md (f6c (f12a x)) bnG2F4))
+      (fp6 (f2Scale md (f6a (f12b x)) bnG2F1) (f2Scale md (f6b (f12b x)) bnG2F3) (f2Scale md (f6c (f12b x)) bnG2F5))
+-- f12PowFrom md a e x is x^(2^n) a^e for the n bits of e (the top bit
+-- first), as fePowFrom. f12Pow starts from 1.
+def f12PowFrom : FeMod -> Fp12 -> FeBits -> Fp12 -> Fp12 :=
+  fun (md : FeMod) (a : Fp12) (e : FeBits) => elim (fun (k : FeBits) => Fp12 -> Fp12)
+    (fun (x : Fp12) => x)
+    (fun (t : FeBits) (ih : Fp12 -> Fp12) => fun (x : Fp12) => ih (f12Mul md x x))
+    (fun (t : FeBits) (ih : Fp12 -> Fp12) => fun (x : Fp12) => ih (f12Mul md (f12Mul md x x) a)) e
+def f12Pow : FeMod -> Fp12 -> FeBits -> Fp12 := fun (md : FeMod) (a : Fp12) (e : FeBits) => f12PowFrom md a e (f12One md)
+-- finalExp md f is f^((p^12 - 1) / r): the easy part f^((p^6 - 1) (p^2 + 1)),
+-- then the hard part (p^4 - p^2 + 1) / r with three powers of x (Beuchat et
+-- al. 2010, Algorithm 1 steps 13 to 15).
+-- finalExpB takes the bits of x as a parameter: the checker evaluates
+-- each argument of an application, and a fixed bit chain unrolls the
+-- loop on open values. millerB, g2ValidB and pairLoop do the same.
+def finalExpB : FeMod -> FeBits -> Fp12 -> Fp12 :=
+  fun (md : FeMod) (xb : FeBits) (f : Fp12) =>
+    lF12F12 (f12Mul md (f12Conj md f) (f12Inv md f)) (fun (e1 : Fp12) =>
+    lF12F12 (f12Mul md e1 (f12Frob2 md e1)) (fun (t1 : Fp12) =>
+    lF12F12 (f12Frob2 md t1) (fun (fp2v : Fp12) =>
+    lF12F12 (f12Pow md t1 xb) (fun (fu : Fp12) =>
+    lF12F12 (f12Pow md fu xb) (fun (fu2 : Fp12) =>
+    lF12F12 (f12Pow md fu2 xb) (fun (fu3 : Fp12) =>
+    lF12F12 (f12Mul md (f12Mul md (f12Frob md t1) fp2v) (f12Frob md fp2v)) (fun (y0 : Fp12) =>
+    lF12F12 (f12Conj md (f12Mul md fu (f12Frob md fu2))) (fun (y4 : Fp12) =>
+    lF12F12 (f12Conj md (f12Mul md fu3 (f12Frob md fu3))) (fun (y6 : Fp12) =>
+    lF12F12 (f12Conj md fu2) (fun (y5 : Fp12) =>
+    lF12F12 (f12Mul md (f12Mul md (f12Mul md y6 y6) y4) y5) (fun (t0 : Fp12) =>
+    lF12F12 (f12Mul md (f12Mul md (f12Conj md (f12Frob md fu)) y5) t0) (fun (u1 : Fp12) =>
+    lF12F12 (f12Mul md t0 (f12Frob2 md fu2)) (fun (u0 : Fp12) =>
+    lF12F12 (f12Mul md (f12Mul md u1 u1) u0) (fun (u2 : Fp12) =>
+    lF12F12 (f12Mul md u2 u2) (fun (u3 : Fp12) =>
+    lF12F12 (f12Mul md u3 (f12Conj md t1)) (fun (v0 : Fp12) =>
+    f12Mul md (f12Mul md v0 v0) (f12Mul md u3 y0)))))))))))))))))
+def finalExp : FeMod -> Fp12 -> Fp12 := fun (md : FeMod) (f : Fp12) => finalExpB md bnXBits f
+-- mDbl: T = 2 T and f = f^2 l, l the tangent line at T at the point
+-- (px, py) of G1 (Aranha et al. 2011, homogeneous form, D-type twist):
+-- A = X Y / 2, B = Y^2, C = Z^2, E = 3 b' C, F = 3 E, G = (B + F) / 2,
+-- H = (Y + Z)^2 - (B + C), J = X^2; T = (A (B - F), G^2 - 3 E^2, B H);
+-- l = -H py + 3 J px w + (E - B) v w.
+def mDbl : FeMod -> Fe -> Fe -> G2P -> Fp12 -> MStep :=
+  fun (md : FeMod) (px : Fe) (py : Fe) (t : G2P) (f : Fp12) =>
+    lF2M (f2Scale md (f2Mul md (g2X t) (g2Y t)) bnHalf) (fun (a : Fp2) =>
+    lF2M (f2Mul md (g2Y t) (g2Y t)) (fun (b : Fp2) =>
+    lF2M (f2Mul md (g2Z t) (g2Z t)) (fun (c : Fp2) =>
+    lF2M (f2Mul md bnBt (f2Add md (f2Add md c c) c)) (fun (e : Fp2) =>
+    lF2M (f2Add md (f2Add md e e) e) (fun (ff : Fp2) =>
+    lF2M (f2Scale md (f2Add md b ff) bnHalf) (fun (g : Fp2) =>
+    lF2M (f2Sub md (f2Mul md (f2Add md (g2Y t) (g2Z t)) (f2Add md (g2Y t) (g2Z t))) (f2Add md b c)) (fun (h : Fp2) =>
+    lF2M (f2Mul md (g2X t) (g2X t)) (fun (j : Fp2) =>
+    lF2M (f2Mul md e e) (fun (es : Fp2) =>
+    lF12M (f12Mul md f f) (fun (fsq : Fp12) =>
+    mstep (g2p (f2Mul md a (f2Sub md b ff)) (f2Sub md (f2Mul md g g) (f2Add md (f2Add md es es) es)) (f2Mul md b h))
+      (f12Mul md fsq (fp12 (fp6 (f2Scale md (f2Sub md f2Zero h) py) f2Zero f2Zero) (fp6 (f2Scale md (f2Add md (f2Add md j j) j) px) (f2Sub md e b) f2Zero)))))))))))))
+-- mAdd: T = T + Q and f = f l, l the line through T and the affine Q:
+-- theta = Y - qy Z, lambda = X - qx Z, C = theta^2, D = lambda^2,
+-- E = lambda D, F = Z C, G = X D, H = E + F - 2 G;
+-- T = (lambda H, theta (G - H) - Y E, Z E);
+-- l = lambda py - theta px w + (theta qx - lambda qy) v w.
+def mAdd : FeMod -> Fe -> Fe -> Pt2 -> G2P -> Fp12 -> MStep :=
+  fun (md : FeMod) (px : Fe) (py : Fe) (q : Pt2) (t : G2P) (f : Fp12) =>
+    lF2M (f2Sub md (g2Y t) (f2Mul md (p2Y q) (g2Z t))) (fun (th : Fp2) =>
+    lF2M (f2Sub md (g2X t) (f2Mul md (p2X q) (g2Z t))) (fun (la : Fp2) =>
+    lF2M (f2Mul md th th) (fun (c : Fp2) =>
+    lF2M (f2Mul md la la) (fun (dd : Fp2) =>
+    lF2M (f2Mul md la dd) (fun (e : Fp2) =>
+    lF2M (f2Mul md (g2X t) dd) (fun (g : Fp2) =>
+    lF2M (f2Sub md (f2Sub md (f2Add md e (f2Mul md (g2Z t) c)) g) g) (fun (h : Fp2) =>
+    mstep (g2p (f2Mul md la h) (f2Sub md (f2Mul md th (f2Sub md g h)) (f2Mul md (g2Y t) e)) (f2Mul md (g2Z t) e))
+      (f12Mul md f (fp12 (fp6 (f2Scale md la py) f2Zero f2Zero) (fp6 (f2Scale md (f2Neg md th) px) (f2Sub md (f2Mul md th (p2X q)) (f2Mul md la (p2Y q))) f2Zero))))))))))
+def mDblS : FeMod -> Fe -> Fe -> MStep -> MStep :=
+  fun (md : FeMod) (px : Fe) (py : Fe) (s : MStep) => mDbl md px py (msT s) (msF s)
+def mAddS : FeMod -> Fe -> Fe -> Pt2 -> MStep -> MStep :=
+  fun (md : FeMod) (px : Fe) (py : Fe) (q : Pt2) (s : MStep) => mAdd md px py q (msT s) (msF s)
+-- millerBits walks the bits of 6 x + 2 below the top bit (the top bit
+-- first): each bit does mDbl, and a 1 bit then does mAdd with Q.
+def millerBits : FeMod -> Fe -> Fe -> Pt2 -> FeBits -> MStep -> MStep :=
+  fun (md : FeMod) (px : Fe) (py : Fe) (q : Pt2) (e : FeBits) => elim (fun (k : FeBits) => MStep -> MStep)
+    (fun (s : MStep) => s)
+    (fun (k : FeBits) (ih : MStep -> MStep) => fun (s : MStep) => ih (mDblS md px py s))
+    (fun (k : FeBits) (ih : MStep -> MStep) => fun (s : MStep) => ih (mAddS md px py q (mDblS md px py s))) e
+-- miller md p q is the Miller loop of the optimal ate pairing, then the lines
+-- to pi(Q) = (conj(qx) xi^((p - 1) / 3), conj(qy) xi^((p - 1) / 2)) and
+-- -pi^2(Q) = (qx xi^((p^2 - 1) / 3), qy).
+def millerB : FeMod -> FeBits -> Pt1 -> Pt2 -> Fp12 :=
+  fun (md : FeMod) (ab : FeBits) (p : Pt1) (q : Pt2) =>
+    msF (mAddS md (p1X p) (p1Y p) (pt2 (f2Scale md (p2X q) bnG2F2) (p2Y q))
+      (mAddS md (p1X p) (p1Y p) (pt2 (f2Mul md (f2Conj md (p2X q)) bnG1F2) (f2Mul md (f2Conj md (p2Y q)) bnG1F3))
+        (millerBits md (p1X p) (p1Y p) q ab (mstep (g2p (p2X q) (p2Y q) (f2One md)) (f12One md)))))
+def miller : FeMod -> Pt1 -> Pt2 -> Fp12 := fun (md : FeMod) (p : Pt1) (q : Pt2) => millerB md bnAteBits p q
+-- G2 in Jacobian form (Z = 0 is the point at infinity), as ptDbl and ptMadd.
+def g2Zero : G2P := g2p f2Zero f2Zero f2Zero
+def g2DblRaw : FeMod -> G2P -> G2P :=
+  fun (md : FeMod) (a : G2P) =>
+    lF2G (f2Mul md (g2Y a) (g2Y a)) (fun (yy : Fp2) =>
+    lF2G (f2Mul md (g2X a) yy) (fun (s1 : Fp2) =>
+    lF2G (f2Add md (f2Add md s1 s1) (f2Add md s1 s1)) (fun (s : Fp2) =>
+    lF2G (f2Mul md (g2X a) (g2X a)) (fun (xx : Fp2) =>
+    lF2G (f2Add md (f2Add md xx xx) xx) (fun (mm : Fp2) =>
+    lF2G (f2Sub md (f2Sub md (f2Mul md mm mm) s) s) (fun (x3 : Fp2) =>
+    lF2G (f2Mul md yy yy) (fun (yq : Fp2) =>
+    lF2G (f2Add md (f2Add md yq yq) (f2Add md yq yq)) (fun (y4 : Fp2) =>
+    lF2G (f2Mul md (g2Y a) (g2Z a)) (fun (yz : Fp2) =>
+    g2p x3 (f2Sub md (f2Mul md mm (f2Sub md s x3)) (f2Add md y4 y4)) (f2Add md yz yz))))))))))
+def g2Dbl : FeMod -> G2P -> G2P :=
+  fun (md : FeMod) (a : G2P) =>
+    either (fun (u : Unit) => g2DblRaw md a) (fun (u : Unit) => g2Zero) (sOr (f2IsZero (g2Z a)) (f2IsZero (g2Y a)))
+def g2MaddH : FeMod -> G2P -> Fp2 -> Fp2 -> G2P :=
+  fun (md : FeMod) (a : G2P) (h : Fp2) (r : Fp2) =>
+    lF2G (f2Mul md h h) (fun (hh : Fp2) =>
+    lF2G (f2Mul md h hh) (fun (hhh : Fp2) =>
+    lF2G (f2Mul md (g2X a) hh) (fun (v : Fp2) =>
+    lF2G (f2Sub md (f2Sub md (f2Sub md (f2Mul md r r) hhh) v) v) (fun (x3 : Fp2) =>
+    g2p x3 (f2Sub md (f2Mul md r (f2Sub md v x3)) (f2Mul md (g2Y a) hhh)) (f2Mul md (g2Z a) h)))))
+def g2MaddRaw : FeMod -> G2P -> Pt2 -> G2P :=
+  fun (md : FeMod) (a : G2P) (b : Pt2) =>
+    lF2G (f2Mul md (g2Z a) (g2Z a)) (fun (zz : Fp2) =>
+    lF2G (f2Sub md (f2Mul md (p2X b) zz) (g2X a)) (fun (h : Fp2) =>
+    lF2G (f2Sub md (f2Mul md (f2Mul md (p2Y b) zz) (g2Z a)) (g2Y a)) (fun (r : Fp2) =>
+    either (fun (u : Unit) => g2MaddH md a h r)
+      (fun (u : Unit) => either (fun (v : Unit) => g2Zero) (fun (v : Unit) => g2Dbl md a) (f2IsZero r))
+      (f2IsZero h))))
+def p2IsInf : Pt2 -> Sum Unit Unit := fun (p : Pt2) => sAnd (f2IsZero (p2X p)) (f2IsZero (p2Y p))
+def g2Madd : FeMod -> G2P -> Pt2 -> G2P :=
+  fun (md : FeMod) (a : G2P) (b : Pt2) =>
+    either (fun (u : Unit) =>
+      either (fun (v : Unit) => g2MaddRaw md a b) (fun (v : Unit) => g2p (p2X b) (p2Y b) (f2One md)) (f2IsZero (g2Z a)))
+      (fun (u : Unit) => a) (p2IsInf b)
+-- g2MulBits md q e x is the double-and-add walk of e (the top bit first).
+def g2MulBits : FeMod -> Pt2 -> FeBits -> G2P -> G2P :=
+  fun (md : FeMod) (q : Pt2) (e : FeBits) => elim (fun (k : FeBits) => G2P -> G2P)
+    (fun (x : G2P) => x)
+    (fun (k : FeBits) (ih : G2P -> G2P) => fun (x : G2P) => ih (g2Dbl md x))
+    (fun (k : FeBits) (ih : G2P -> G2P) => fun (x : G2P) => ih (g2Madd md (g2Dbl md x) q)) e
+-- The point checks (USER ruling Q-S8c-4 (a)). (0, 0) is valid. Else each
+-- coordinate is below p and the point is on the curve; a G2 point also gives
+-- r Q = O.
+def feBelowMod : FeMod -> Fe -> Sum Unit Unit := fun (md : FeMod) (x : Fe) => feLt x (modM md)
+def g1Valid : FeMod -> Pt1 -> Sum Unit Unit :=
+  fun (md : FeMod) (p : Pt1) =>
+    either (fun (u : Unit) =>
+      either (fun (v : Unit) => feNo)
+        (fun (v : Unit) => feEq (feMulC md (p1Y p) (p1Y p)) (feAdd md (feMulC md (feMulC md (p1X p) (p1X p)) (p1X p)) bnThree))
+        (sAnd (feBelowMod md (p1X p)) (feBelowMod md (p1Y p))))
+      (fun (u : Unit) => feYes) (p1IsInf p)
+def p2Below : FeMod -> Pt2 -> Sum Unit Unit :=
+  fun (md : FeMod) (q : Pt2) =>
+    sAnd (sAnd (feBelowMod md (f2a (p2X q))) (feBelowMod md (f2b (p2X q)))) (sAnd (feBelowMod md (f2a (p2Y q))) (feBelowMod md (f2b (p2Y q))))
+def g2OnCurve : FeMod -> Pt2 -> Sum Unit Unit :=
+  fun (md : FeMod) (q : Pt2) => f2Eq (f2Mul md (p2Y q) (p2Y q)) (f2Add md (f2Mul md (f2Mul md (p2X q) (p2X q)) (p2X q)) bnBt)
+def g2ValidB : FeMod -> FeBits -> Pt2 -> Sum Unit Unit :=
+  fun (md : FeMod) (rb : FeBits) (q : Pt2) =>
+    either (fun (u : Unit) =>
+      either (fun (v : Unit) => feNo)
+        (fun (v : Unit) => either (fun (w : Unit) => feNo) (fun (w : Unit) => f2IsZero (g2Z (g2MulBits md q rb g2Zero))) (g2OnCurve md q))
+        (p2Below md q))
+      (fun (u : Unit) => feYes) (p2IsInf q)
+def g2Valid : FeMod -> Pt2 -> Sum Unit Unit := fun (md : FeMod) (q : Pt2) => g2ValidB md bnRBits q
+-- pairCheck md l is inr unit when each point of l is valid and the product of
+-- the pairings e(P_i, Q_i) is 1. A pair with a point at infinity gives 1.
+-- One Miller loop for each pair, then one final exponentiation.
+def pairLoop : FeMod -> FeBits -> FeBits -> FeBits -> PairList -> Fp12 -> Sum Unit Unit :=
+  fun (md : FeMod) (ab : FeBits) (xb : FeBits) (rb : FeBits) (l : PairList) => elim (fun (k : PairList) => Fp12 -> Sum Unit Unit)
+    (fun (acc : Fp12) => f12IsOne md (finalExpB md xb acc))
+    (fun (p : Pt1) (q : Pt2) (k : PairList) (ih : Fp12 -> Sum Unit Unit) => fun (acc : Fp12) =>
+      either (fun (u : Unit) => feNo)
+        (fun (u : Unit) => either (fun (v : Unit) => ih (f12Mul md acc (millerB md ab p q))) (fun (v : Unit) => ih acc) (sOr (p1IsInf p) (p2IsInf q)))
+        (sAnd (g1Valid md p) (g2ValidB md rb q))) l
+def pairCheck : FeMod -> PairList -> Sum Unit Unit := fun (md : FeMod) (l : PairList) => pairLoop md bnAteBits bnXBits bnRBits l (f12One md)
 def scOnCurve : Pt1 -> Sum Unit Unit :=
   fun (p : Pt1) => (fun (q : Pt1) => feEq (feMulC fpMod (p1Y q) (p1Y q)) (feAdd fpMod (feMulC fpMod (feMulC fpMod (p1X q) (p1X q)) (p1X q)) (feToMont fpMod (fe 3w 0w 0w 0w 0w 0w 0w 0w)))) (ptToMont fpMod p)
 def scValid : Pt1 -> Sum Unit Unit :=
@@ -743,6 +1073,51 @@ def psChallenge : Fe -> Fe -> Fe -> Fe -> Fe -> Fe :=
 def schnorrCheck : Pt1 -> Pt1 -> Fe -> Fe -> Sum Unit Unit :=
   fun (pk : Pt1) (r : Pt1) (s : Fe) (m : Fe) =>
     sAnd (scValid pk) (sAnd (scValid r) (sAnd (feLt s (modM frMod)) (scEquation (psChallenge (p1X r) (p1Y r) (p1X pk) (p1Y pk) m) (ptToMont fpMod pk) (ptToMont fpMod r) s)))
+-- The Groth16 verifier (S8c, USER rulings Q-S8c-1 (a) and Q-S8c-2 (a)).
+-- A verification key holds alpha, beta, gamma, delta and the points IC_0 to
+-- IC_n; a proof holds A, B and C. The values are raw (not in Montgomery
+-- form), as snarkjs writes them. The check is e(-A, B) e(alpha, beta)
+-- e(vk_x, gamma) e(C, delta) = 1 with vk_x = IC_0 + x_1 IC_1 + ... + x_n
+-- IC_n. The scalar products use ptMulC and the check uses pairCheckC.
+family G16Ics := icEnd | icNext (icHead : Pt1) (icTail : G16Ics)
+family G16Pubs := pbEnd | pbNext (pbHead : Fe) (pbTail : G16Pubs)
+family G16Vk := g16Vk (vkAlpha : Pt1) (vkBeta : Pt2) (vkGamma : Pt2) (vkDelta : Pt2) (vkIc0 : Pt1) (vkIcs : G16Ics)
+def f2ToMont : FeMod -> Fp2 -> Fp2 := fun (md : FeMod) (a : Fp2) => fp2 (feToMont md (f2a a)) (feToMont md (f2b a))
+def p2ToMont : FeMod -> Pt2 -> Pt2 := fun (md : FeMod) (q : Pt2) => pt2 (f2ToMont md (p2X q)) (f2ToMont md (p2Y q))
+-- The proof points must be canonical: each raw coordinate is below p.
+def p1Canon : Pt1 -> Sum Unit Unit := fun (p : Pt1) => sAnd (feLt (p1X p) (modM fpMod)) (feLt (p1Y p) (modM fpMod))
+def f2Canon : Fp2 -> Sum Unit Unit := fun (a : Fp2) => sAnd (feLt (f2a a) (modM fpMod)) (feLt (f2b a) (modM fpMod))
+def p2Canon : Pt2 -> Sum Unit Unit := fun (q : Pt2) => sAnd (f2Canon (p2X q)) (f2Canon (p2Y q))
+def g16Neg : FeMod -> Pt1 -> Pt1 := fun (md : FeMod) (p : Pt1) => pt1 (p1X p) (feSub md feZero (p1Y p))
+-- g16IcEnd ics a is inr a when ics is empty (each public has its IC point).
+def g16IcEnd : G16Ics -> Jac -> Sum Unit Jac :=
+  fun (ics : G16Ics) (a : Jac) => elim (fun (k : G16Ics) => Sum Unit Jac) (inr a) (fun (p : Pt1) (k : G16Ics) (ih : Sum Unit Jac) => inl unit) ics
+-- g16IcStep md x k ics a adds x IC to a, with IC the head of ics, then
+-- continues with k on the tail. An empty ics gives inl tt.
+def g16IcStep : FeMod -> Fe -> (G16Ics -> Jac -> Sum Unit Jac) -> G16Ics -> Jac -> Sum Unit Jac :=
+  fun (md : FeMod) (x : Fe) (k : G16Ics -> Jac -> Sum Unit Jac) (ics : G16Ics) (a : Jac) =>
+    elim (fun (q : G16Ics) => Sum Unit Jac) (inl unit) (fun (p : Pt1) (q : G16Ics) (ih : Sum Unit Jac) => k q (ptMadd md a (ptMulC md x (ptToMont md p)))) ics
+-- g16Msm md ps ics a is a + x_1 IC_1 + ... + x_n IC_n in Montgomery form.
+-- It is inl tt when ps and ics do not have the same length, or when a
+-- public is not below r (a public x + r gives the same vk_x as x).
+def g16Msm : FeMod -> G16Pubs -> G16Ics -> Jac -> Sum Unit Jac :=
+  fun (md : FeMod) (ps : G16Pubs) => elim (fun (k : G16Pubs) => G16Ics -> Jac -> Sum Unit Jac)
+    (fun (ics : G16Ics) (a : Jac) => g16IcEnd ics a)
+    (fun (x : Fe) (k : G16Pubs) (ih : G16Ics -> Jac -> Sum Unit Jac) => fun (ics : G16Ics) (a : Jac) =>
+      either (fun (u : Unit) => inl unit) (fun (u : Unit) => g16IcStep md x ih ics a) (feLt x (modM frMod))) ps
+-- g16Verify vk ps a b c is inr tt when (a, b, c) is a valid proof for the
+-- publics ps under vk. It is a sealed def (Q-S8b2-2 (a)): the checker does
+-- not open it on open values.
+def g16Verify : G16Vk -> G16Pubs -> Pt1 -> Pt2 -> Pt1 -> Sum Unit Unit :=
+  fun (vk : G16Vk) (ps : G16Pubs) (a : Pt1) (b : Pt2) (c : Pt1) =>
+    sAnd (sAnd (p1Canon a) (sAnd (p2Canon b) (p1Canon c)))
+      (either (fun (u : Unit) => feNo)
+        (fun (x : Jac) => pairCheckC fpMod
+          (plPair (g16Neg fpMod (ptToMont fpMod a)) (p2ToMont fpMod b)
+          (plPair (ptToMont fpMod (vkAlpha vk)) (p2ToMont fpMod (vkBeta vk))
+          (plPair (ptToAffine fpMod x) (p2ToMont fpMod (vkGamma vk))
+          (plPair (ptToMont fpMod c) (p2ToMont fpMod (vkDelta vk)) plEnd)))))
+        (g16Msm fpMod ps (vkIcs vk) (ptMadd fpMod jacZero (ptToMont fpMod (vkIc0 vk)))))
 -- natFe n is the Nat n in Fr, in Montgomery form: n adds of modR1 frMod
 -- (the Montgomery form of 1). The cost is n steps (S8b2).
 def natFe : Nat -> Fe := fun (n : Nat) => fold (fun (ih : Fe) => feAdd frMod ih (modR1 frMod)) feZero n

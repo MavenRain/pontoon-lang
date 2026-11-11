@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S8b2 DONE (2026-11-10): the domain prelude has G1 on BN254 (`Pt1`, `ptMul`), Poseidon2 over Fr (Q-S0-21 (a)) and the Schnorr signature check `schnorrCheck`. `sgOk` is `schnorrCheck` (OI-27 CLOSED). A `Key` is a G1 point and a `Sig` is the pair (R : Pt1, s : Fe) (Q-S8b-3 (a)). The kernel has the natives `feMulC` and `ptMulC` (Q-S8b-4 (a)) and the seal memo (Q-S8b2-2 (a)). The arena is 2 GiB (Q-S8b2-U3-OOM). The gate compares 479 rows with the C oracle `build/cryptotool` (section 4). Next: S8c (the BN254 pairing and the Noir verifier).
+Status: S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S8c2 (the pontoon Noir circuits: the T2 relations and the TFHE share proof, Q-S8c-2 (a)).
 
 ## 1. Rulings and questions
 
@@ -129,6 +129,11 @@ Status: S8b2 DONE (2026-11-10): the domain prelude has G1 on BN254 (`Pt1`, `ptMu
 | 2026-11-09 | Q-S8b2-4 (a) The challenge: x' = x mod r for each Fp coordinate (one conditional subtract, because p < 2r), then e = poseidon2 (poseidon2 (poseidon2 (R.x', R.y'), poseidon2 (P.x', P.y')), m) in Fr. The inputs are in Montgomery form (`feToMont frMod`). e is canonical (`feFromMont frMod`), because `scEquation` reads a canonical scalar. The challenge is 4 Poseidon permutations: the ruling text said 5, but the formula has 4 `poseidon2` applications. The C side uses `poseidon_perm` (`src/crypto/poseidon.h`). Edits: section 4. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-U3-ORDER The flag words `sYes` to `sNot` and the crypto block move above `-- Base types` in `domain/domain.lang`. The family `Key` uses `Pt1` and `sgOk` uses `schnorrCheck`, and a def can use only earlier names (rule R3). Edits: section 4, `domain/README.md`. | USER, S8b2 |
 | 2026-11-10 | Q-S8b2-U3-OOM Measure the cause, then raise the arena limit of `langc` from 1 GiB to 2 GiB (`ARENA_LIMIT_BYTES`, `src/main.c:12`). Peak RSS: the crypto block adds about 690 MB to each run (the domain load); the `Key` record over `Pt1` with `keyEq = scPtEq` and `sgOk = schnorrCheck` adds about 190 MB more. The pool row `p2Sweep 5000` goes from 781 MB (S8b) to about 1.7 GB. Edits: section 4, `docs/host/CAPABILITY.md`, `docs/host/README.md`. | USER, S8b2 |
+| 2026-11-11 | Q-S8c-1 (a) The proof system of the Noir verifier is Groth16 on the Noir R1CS, as in gavel-lang. nargo, the Groth16 back end and snarkjs are generation tools only; the gate does not run them. The verifier is the sealed def `g16Verify`. Edits: section 4. | USER, S8c |
+| 2026-11-11 | Q-S8c-2 (a) The cut of the crypto prelude part 2. S8c is the BN254 pairing, the C builtin `pairCheckC`, `g16Verify`, the C oracle rows and the spec rows. S8c2 is the pontoon Noir circuits (the T2 relations, the TFHE share proof), their verify keys and wrappers. Edits: section 12. | USER, S8c |
+| 2026-11-11 | Q-S8c-3 (a) The golden vector of S8c is the gavel-lang `elig` verify key, proof and public inputs as test-only constants in `test/crypto/g16.lang`, with no domain def. Thus `g16Verify` has a known answer in S8c. | USER, S8c |
+| 2026-11-11 | Q-S8c-4 (a) Keep the two gavel-lang rules that the port carries: (1) `EVAL_FUEL_STEPS` goes from 20000000 to 40000000, and each declaration starts with the full fuel; (2) the G2 point check of `pairCheckC` and of the domain point checks: the point is on the curve and r q is the point at infinity. Edits: section 4. | USER, S8c |
+| 2026-11-11 | Q-S8c-5 (a) The mutant m8 (the bits of `finalExp`) stays LIVE in S8c: no row runs the full spec loop of `pairCheck`, because it hits the arena limit (the same in gavel-lang). The arena limit does not change. S8c2 adds a C `final_exp` digest row that kills m8. Edits: section 12. | USER, S8c |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -475,6 +480,23 @@ is open.
 - Q-S8b2-U3-OOM The arena limit after the crypto block. Measure the
   cause, then set the limit to 2 GiB. RULED.
 
+### 1.9 Questions for the USER (S8c)
+
+The USER ruled each item on 2026-11-11 (table 1.1). No item is open.
+
+- Q-S8c-1 The proof system of the Noir verifier. (a) Groth16 on the Noir
+  R1CS, as in gavel-lang. RULED (a).
+- Q-S8c-2 The cut. (a) S8c is the pairing, `pairCheckC`, `g16Verify` and
+  the oracle; S8c2 is the pontoon circuits and the share proof. RULED (a).
+- Q-S8c-3 The golden vector of S8c. (a) The gavel-lang `elig` vector as
+  test-only constants in `test/crypto/g16.lang`. RULED (a).
+- Q-S8c-4 The two gavel-lang rules that the port carries: the fuel of
+  40000000 steps for each declaration and the G2 point check. (a) Keep
+  both. RULED (a).
+- Q-S8c-5 The mutant m8 (the bits of `finalExp`) is LIVE: no row runs the
+  full spec loop of `pairCheck` under the arena limit. (a) Accept it in
+  S8c; S8c2 adds a C `final_exp` digest row. RULED (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error. The
@@ -588,6 +610,19 @@ The costs of S8b2:
   before S8b2). `amWhy` costs about 1 s for each row.
 - Memory: the crypto block adds about 690 MB to each `langc` run, so the
   arena limit is 2 GiB (Q-S8b2-U3-OOM, `docs/host/CAPABILITY.md`).
+
+S8c (Q-S8c-1 (a) to Q-S8c-5 (a)) adds the BN254 pairing: G2 (`Pt2`) over
+Fp2, the tower to `Fp12`, the Miller loop and the final exponentiation.
+These guest defs are the spec. The kernel has the C builtin `pairCheckC`
+(the fast path) with the point checks of Q-S8c-4 (a). The Groth16
+verifier `g16Verify` is a sealed def (Q-S8c-1 (a), Q-S8b2-2 (a)).
+`test/crypto/g16.lang` holds the gavel-lang `elig` verify key, proof and
+public inputs as test-only constants (Q-S8c-3 (a)). Each declaration
+starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate
+compares 506 oracle rows. No row runs the full spec loop of `pairCheck`
+under the arena limit: S8c2 adds a C `final_exp` digest row (Q-S8c-5
+(a)). No C code checks a Noir proof in S8c; the C Groth16 check comes in
+S8c2.
 
 S5 (2026-11-08) builds the scalar base types in `domain/domain.lang` (Q-S5-4
 (a)). `Domain`, `Token`, `Amount`, `Shares`, `Height`, `Nullifier`, `Key`,
@@ -1040,7 +1075,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S8 | Governance and provider shares: `Params`, `govAmend`, `govReplay`, laws T1, G1 to G3, G5 with the close exception (Q-S8-2 (a), Q-S8-5 (a), OI-10); the provider shares and laws P1, P4, P5, P6 for a deposit and a burn (Q-S8-4 (c), OI-24); `Genesis` (Q-S8-3 (a), OI-12); the S7 stand-ins move into `Params`, `GovState` and the log (OI-25) | DONE |
 | S8b | The crypto prelude part 1, first commit (Q-S0-25 (b), Q-S8b-1 (a)): `Word` and `REFUSE_WORD`, the BN254 fields Fr and Fp, the C oracle rows (Q-S1-5 (a)) | DONE |
 | S8b2 | The crypto prelude part 1, second commit (Q-S8b-1 (a)): G1, Poseidon (Q-S0-21 (a)), the Schnorr signature check that replaces `sgOk` (Q-S8b-2 (a), OI-27), the `Key` and `Sig` records (Q-S8b-3 (a)), the natives `feMulC` and `ptMulC` (Q-S8b-4 (a)) | DONE |
-| S8c | The crypto prelude part 2 (Q-S1-1 (a)): the BN254 pairing and the Noir verifier (the T2 relations, the TFHE share proof) | NEXT |
+| S8c | The crypto prelude part 2 (Q-S1-1 (a), Q-S8c-2 (a)): the BN254 pairing, the C builtin `pairCheckC` (Q-S8c-4 (a)), the Groth16 verifier `g16Verify` (Q-S8c-1 (a)) with the gavel-lang `elig` vector (Q-S8c-3 (a)), the C oracle rows | DONE |
+| S8c2 | The crypto prelude part 2, second commit (Q-S8c-2 (a)): the pontoon Noir circuits (the T2 relations, the TFHE share proof), their verify keys and wrappers, `test/noir/`, the C Groth16 check (the gavel-lang `noir` mode, the `nr_*` reader), the C `final_exp` digest row (Q-S8c-5 (a)) | NEXT |
 | S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
 | S9 | Refusal codes (the kernel code map, Q-S4-1 (a)), `check --json`, `langc fmt` | |
 | S10 | T1 lowering to one Wasm module | |

@@ -1,0 +1,37 @@
+-- The Groth16 rows (S8c). The verify key, the proof and the 3 publics
+-- are one golden vector (USER ruling Q-S8c-3 (a)). They are test-only
+-- constants of this file: the domain has no def for them. g16Elig is
+-- the valid proof (inr). The other rows must be inl: public 0 + 1,
+-- public 2 + 1, public 0 + r (an alias of public 0), a short public
+-- list, A and C swapped, and A.x + p (the same point mod p, not
+-- canonical).
+-- The verify key (from one fixed phase-2 contribution).
+def eligVkAlpha : Pt1 := pt1 (fe 0xbe6df2e2w 0x22f599a2w 0xb16c643bw 0xdbea33fbw 0x07949d05w 0x41749d55w 0xe302d9dfw 0x2d4d9aa7w) (fe 0x004d1926w 0xf076caffw 0x19230301w 0xce89830aw 0x209fe345w 0x61d8ec60w 0x3c37ceb0w 0x14bedd50w)
+def eligVkBeta : Pt2 := pt2 (fp2 (fe 0xc13db7abw 0x0213bc7fw 0xe071241ew 0x7dd68bc0w 0x2bf50184w 0x74d0d673w 0xad4c7983w 0x0e187847w) (fe 0x3bf3060cw 0xa9794cbcw 0x53f2decaw 0xd38480a6w 0x8877f182w 0xafc985f8w 0xcbf776d1w 0x0967032fw)) (fp2 (fe 0x7ad0cec8w 0xd57f0654w 0x3eea05a9w 0xf896b7c6w 0x4d2f9192w 0x313123d2w 0xa457a8c7w 0x1739c1b1w) (fe 0x112346a7w 0x9da69a4dw 0x6b7a0d37w 0xaafddec4w 0xd93f8c3cw 0x99f5e847w 0xe08a704aw 0x304cfbd1w))
+def eligVkGamma : Pt2 := pt2 (fp2 (fe 0xd992f6edw 0x46debd5cw 0xf75edaddw 0x674322d4w 0x5e5c4479w 0x426a0066w 0x121f1e76w 0x1800deefw) (fe 0xaef312c2w 0x97e485b7w 0x35a9e712w 0xf1aa4933w 0x31fb5d25w 0x7260bfb7w 0x920d483aw 0x198e9393w)) (fp2 (fe 0x66fa7daaw 0x4ce6cc01w 0x0c43d37bw 0xe3d1e769w 0x8dcb408fw 0x4aab7180w 0xdb8c6debw 0x12c85ea5w) (fe 0xd122975bw 0x55acdadcw 0x70b38ef3w 0xbc4b3133w 0x690c3395w 0xec9e99adw 0x585ff075w 0x090689d0w))
+def eligVkDelta : Pt2 := pt2 (fp2 (fe 0x75fa0b1cw 0x04c6c506w 0xa88ed33dw 0x38610da0w 0x4a16e7b4w 0x9c75b106w 0x8d6ec32dw 0x18ab9ba9w) (fe 0x18cc9558w 0xb79b310ew 0xa695228dw 0x70d057c5w 0x8eb3cd64w 0x1c52a645w 0xd2fce644w 0x234d668fw)) (fp2 (fe 0xe3070897w 0xa57e1117w 0xafdd2bbdw 0x064e25e8w 0x51ac2bdcw 0xabf16309w 0x45243173w 0x28135d35w) (fe 0xe3567bb1w 0x56bb8df4w 0x0bfcf4edw 0x4899ff7bw 0x10c88ee3w 0x406b1fd8w 0x6ccd83faw 0x00d0df26w))
+def eligVkIc0 : Pt1 := pt1 (fe 0x2ae60b8fw 0xfc12884bw 0x4fd1574dw 0x6fd0879dw 0xa4b22167w 0x4cc057a1w 0x421f6abbw 0x07806bd9w) (fe 0xd1d68dd5w 0xd1744e04w 0xee175640w 0xeea97924w 0x9fd80fbbw 0x7443cdbcw 0xd837df5dw 0x1b0573f9w)
+def eligVkIc1 : Pt1 := pt1 (fe 0xc0fdee8bw 0x96f77911w 0x5dd1d277w 0xc07f48a3w 0x7e36ff27w 0xf44562b7w 0x7384b8a5w 0x0187e115w) (fe 0x93fb0748w 0x10b5bb7bw 0x5abe6d1aw 0xb4a399daw 0xc92497d1w 0xad08ddaew 0xbc58eebbw 0x19c6442dw)
+def eligVkIc2 : Pt1 := pt1 (fe 0x4096eb6bw 0xadff0932w 0xe77ebfeaw 0xea6c6566w 0x31b70323w 0xf4a79981w 0x781eef0cw 0x0ee82405w) (fe 0xd32a1567w 0x5e8d5044w 0xe30a780ew 0xe3f61eb6w 0x940b4cdcw 0xbc6350e3w 0x7212ca81w 0x10e773d0w)
+def eligVkIc3 : Pt1 := pt1 (fe 0x1af2434bw 0x3d6acd7fw 0x63a0fd29w 0xfc0f9d76w 0x1e3f9ce1w 0x34f25cb0w 0x1b96270cw 0x2757835cw) (fe 0x6d800d5dw 0xbe2683f3w 0xce240412w 0xd2c798bfw 0xc24ef39bw 0xa1bd288aw 0x1a424b0dw 0x0010cafew)
+def eligVk : G16Vk := g16Vk eligVkAlpha eligVkBeta eligVkGamma eligVkDelta eligVkIc0 (icNext eligVkIc1 (icNext eligVkIc2 (icNext eligVkIc3 icEnd)))
+-- The proof and its 3 publics.
+def eligPrfA : Pt1 := pt1 (fe 0x8e26d215w 0x12123298w 0x25d89572w 0x5b6d0c13w 0xdb04c68dw 0xec659d72w 0xe66b64f0w 0x0b81dae3w) (fe 0x74441d55w 0x5d0d01dcw 0x64decbfew 0xeeae3d5fw 0x5fd4694bw 0x0b030d92w 0x3ae57a73w 0x2aaac682w)
+def eligPrfB : Pt2 := pt2 (fp2 (fe 0x7602b884w 0xc7bfcbe7w 0x0a971157w 0x7c2600e9w 0x03d61832w 0x167a4c0fw 0x46a2920ew 0x1b81ef42w) (fe 0xe5909496w 0x2f3a7a7fw 0xf9a643b8w 0x875669a0w 0x68693e24w 0x4e82d1aaw 0x96c94fe7w 0x0bb0d792w)) (fp2 (fe 0xa31d63efw 0x3cabfbafw 0x56b7bec2w 0x1d23c136w 0x8d49be99w 0x61b858baw 0x0cce3f80w 0x2a876d65w) (fe 0xd68cd633w 0x2e9dc16fw 0xb664e2baw 0xbe109992w 0x9bca6d52w 0x46033a5aw 0xa85de27ew 0x273a5afcw))
+def eligPrfC : Pt1 := pt1 (fe 0xfb7855ecw 0x378dc43aw 0x155c95daw 0x55b24dbdw 0x2bd84115w 0x5d6a06dew 0x30f42de4w 0x27abdd3bw) (fe 0xf88e0d09w 0x7eb3d69ew 0x20653b68w 0xfadace27w 0x1b192fdcw 0x10a95f88w 0x6768eb79w 0x2d8aefe9w)
+def eligPub0 : Fe := fe 0x01c257faw 0xc6f142c2w 0xbe07f625w 0x4d23537dw 0x6fccee79w 0x70dc0c38w 0xe5744ff7w 0x29a72ffew
+def eligPub1 : Fe := fe 0xaa984ef2w 0x07a32114w 0xcec42604w 0x3513b74cw 0xbf6edbc4w 0xf712fcd5w 0x3699dcbew 0x2c346202w
+def eligPub2 : Fe := fe 0x75aef4d9w 0x761babe9w 0x5c759e15w 0x48a8be3dw 0x0243fee4w 0x7e32287aw 0x816e1268w 0x12f8384cw
+-- The changed inputs of the inl rows.
+def g16PrfANc : Pt1 := pt1 (fe 0x66a3cf5cw 0x4e32beafw 0x8e4a5fffw 0xf2ee76a4w 0x5c861eeaw 0xa4b5e329w 0xc79d051aw 0x3be62956w) (fe 0x74441d55w 0x5d0d01dcw 0x64decbfew 0xeeae3d5fw 0x5fd4694bw 0x0b030d92w 0x3ae57a73w 0x2aaac682w)
+def g16P0One : Fe := fe 0x01c257fbw 0xc6f142c2w 0xbe07f625w 0x4d23537dw 0x6fccee79w 0x70dc0c38w 0xe5744ff7w 0x29a72ffew
+def g16P2One : Fe := fe 0x75aef4daw 0x761babe9w 0x5c759e15w 0x48a8be3dw 0x0243fee4w 0x7e32287aw 0x816e1268w 0x12f8384cw
+def g16P0Alias : Fe := fe 0xf1c257fbw 0x0ad33855w 0x37c166b7w 0x75573bc6w 0xf14e46d6w 0x292c51eew 0xc6a5f021w 0x5a0b7e71w
+-- The rows. build/cryptotool prints the expected result of each one.
+def g16Elig : Sum Unit Unit := g16Verify eligVk (pbNext eligPub0 (pbNext eligPub1 (pbNext eligPub2 pbEnd))) eligPrfA eligPrfB eligPrfC
+def g16PubOne : Sum Unit Unit := g16Verify eligVk (pbNext g16P0One (pbNext eligPub1 (pbNext eligPub2 pbEnd))) eligPrfA eligPrfB eligPrfC
+def g16Pub2One : Sum Unit Unit := g16Verify eligVk (pbNext eligPub0 (pbNext eligPub1 (pbNext g16P2One pbEnd))) eligPrfA eligPrfB eligPrfC
+def g16PubAlias : Sum Unit Unit := g16Verify eligVk (pbNext g16P0Alias (pbNext eligPub1 (pbNext eligPub2 pbEnd))) eligPrfA eligPrfB eligPrfC
+def g16Short : Sum Unit Unit := g16Verify eligVk (pbNext eligPub0 (pbNext eligPub1 pbEnd)) eligPrfA eligPrfB eligPrfC
+def g16SwapAC : Sum Unit Unit := g16Verify eligVk (pbNext eligPub0 (pbNext eligPub1 (pbNext eligPub2 pbEnd))) eligPrfC eligPrfB eligPrfA
+def g16NonCanon : Sum Unit Unit := g16Verify eligVk (pbNext eligPub0 (pbNext eligPub1 (pbNext eligPub2 pbEnd))) g16PrfANc eligPrfB eligPrfC
