@@ -131,6 +131,34 @@ while IFS= read -r line; do
 done <"$tmp/crypto.txt"
 echo "crypto oracle: $crypto rows, $cryptobad mismatches"
 
+# `build/cryptotool noir NAME DIR` does the Groth16 check of the golden proof
+# in DIR in C and prints the 14 `def` lines of its domain data (S8c2, Q-S8c2-1
+# (b)). Each golden dir of test/noir must give exit 0 and 14 `def` lines.
+noir=0
+for name in elig elig2 outcome share; do
+  status=0
+  build/cryptotool noir "$name" "test/noir/$name" >"$tmp/noir.txt" 2>"$tmp/err" || status=$?
+  defs=$(rg -c '^def ' "$tmp/noir.txt" || true)
+  if [ "$status" -eq 0 ] && [ "$defs" = "14" ]; then
+    noir=$((noir + 1))
+  else
+    echo "FAIL noir $name: want exit 0 and 14 def lines, got exit $status and ${defs:-0}: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  fi
+done
+echo "noir: $noir golden proofs passed"
+
+# The cmp row (S8c2, D5): the 14 `def` lines of the elig dir must be equal
+# to the 14 elig defs of test/crypto/g16.lang. Thus the C reader and the
+# guest vector have one source.
+build/cryptotool noir elig test/noir/elig 2>/dev/null | rg '^def ' >"$tmp/noir.txt" || true
+rg '^def elig(Vk(Alpha|Beta|Gamma|Delta|Ic[0-9])|Prf[ABC]|Pub[0-9]) ' test/crypto/g16.lang >"$tmp/g16.txt" || true
+if [ -s "$tmp/g16.txt" ] && cmp -s "$tmp/noir.txt" "$tmp/g16.txt"; then
+  echo "noir cmp: the elig defs are equal to test/crypto/g16.lang"
+else
+  echo "FAIL noir cmp: the elig defs of build/cryptotool and test/crypto/g16.lang differ"
+  fail=$((fail + 1))
+fi
 
 # eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval examples/entries.lang
 # NAME ARGS` must exit STATUS and print `langc: CODE: NAME: ...` on stderr.

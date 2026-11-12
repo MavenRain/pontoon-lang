@@ -2136,6 +2136,327 @@ static void g16_rows(void) {
     printf("test/crypto/g16 %s => %s unit\n", ROWS[i].name, ROWS[i].valid ? "inr" : "inl");
 }
 
+/* The Noir golden files (S8c2, Q-S8c2-1 (b); gavel-lang 3e6e011).
+   `cryptotool noir NAME DIR` reads the snarkjs files verification_key.json,
+   proof.json and public.json of DIR. Each value is a decimal string: a
+   coordinate is below p, a public input is below r. snarkjs writes an Fp2
+   value as [re, im] (F2 a, b) and a point with its z (1, or [1, 0] for G2).
+   The tool checks the Groth16 equation e(-A, B) e(alpha, beta) e(vk_x,
+   gamma) e(C, delta) = 1 with vk_x = IC_0 + x_1 IC_1 + ... + x_n IC_n
+   (pair_check also checks the points: G1 on the curve, G2 on the twist and
+   in the subgroup). Then it prints the domain data defs of NAME, each value
+   not in Montgomery form. A file or check failure gives rc 1. */
+#define NR_TEXT_MAX 16384u
+#define NR_PUB_MAX 8u
+
+typedef struct {
+  char text[NR_TEXT_MAX];
+  size_t size;
+  size_t at;
+} NrFile;
+
+typedef struct {
+  uint32_t alpha[2][8];
+  uint32_t beta[2][2][8];
+  uint32_t gamma[2][2][8];
+  uint32_t delta[2][2][8];
+  uint32_t ic[NR_PUB_MAX + 1u][2][8];
+  uint32_t a[2][8];
+  uint32_t b[2][2][8];
+  uint32_t c[2][8];
+  uint32_t pub[NR_PUB_MAX][8];
+  unsigned n;
+} NrSet;
+
+/* Reads DIR/FILE into F. 0 when the file is not there, is too large or has
+   a 0 byte. */
+static int nr_read(NrFile *f, const char *dir, const char *file) {
+  char path[1024];
+  FILE *h;
+  int more;
+  if (snprintf(path, sizeof path, "%s/%s", dir, file) >= (int)sizeof path)
+    return 0;
+  h = fopen(path, "rb");
+  if (h == NULL)
+    return 0;
+  f->size = fread(f->text, 1u, NR_TEXT_MAX - 1u, h);
+  f->text[f->size] = '\0';
+  f->at = 0u;
+  more = fgetc(h) != EOF || ferror(h) != 0;
+  fclose(h);
+  return !more && memchr(f->text, '\0', f->size) == NULL;
+}
+
+/* Moves F->at past the key KEY. 0 when KEY is not in F one time. */
+static int nr_key(NrFile *f, const char *key) {
+  char q[32];
+  const char *s;
+  if (snprintf(q, sizeof q, "\"%s\"", key) >= (int)sizeof q)
+    return 0;
+  s = strstr(f->text, q);
+  if (s == NULL || strstr(s + 1, q) != NULL)
+    return 0;
+  f->at = (size_t)(s - f->text) + strlen(q);
+  return 1;
+}
+
+/* Reads the next string of F as a decimal value below the modulus M into W
+   (word 0 lowest). 0 when the string is not such a value. */
+static int nr_dec(NrFile *f, const Modulus *m, uint32_t *w) {
+  const char *s = strchr(f->text + f->at, '"');
+  const char *e;
+  const char *i;
+  Fe x;
+  unsigned k;
+  uint64_t c;
+  if (s == NULL)
+    return 0;
+  e = strchr(s + 1, '"');
+  if (e == NULL || e == s + 1 || e - s > 79)
+    return 0;
+  memset(w, 0, 8u * sizeof *w);
+  for (i = s + 1; i < e; i++) {
+    if (*i < '0' || *i > '9')
+      return 0;
+    c = (uint64_t)(*i - '0');
+    for (k = 0u; k < 8u; k++) {
+      c += (uint64_t)w[k] * 10u;
+      w[k] = (uint32_t)c;
+      c >>= 32;
+    }
+    if (c != 0u)
+      return 0;
+  }
+  f->at = (size_t)(e + 1 - f->text);
+  memcpy(x.w, w, sizeof x.w);
+  return below(&x, m);
+}
+
+/* Reads the next value of F. 0 when it is not V. */
+static int nr_small(NrFile *f, uint32_t v) {
+  uint32_t w[8];
+  if (!nr_dec(f, &BN254_FP, w) || w[0] != v)
+    return 0;
+  w[0] = 0u;
+  return fe_zero(w);
+}
+
+/* A G1 point [x, y, 1] into P. */
+static int nr_g1(NrFile *f, uint32_t (*p)[8]) {
+  return nr_dec(f, &BN254_FP, p[0]) && nr_dec(f, &BN254_FP, p[1]) && nr_small(f, 1u);
+}
+
+/* A G2 point [[x a, x b], [y a, y b], [1, 0]] into Q. */
+static int nr_g2(NrFile *f, uint32_t (*q)[2][8]) {
+  return nr_dec(f, &BN254_FP, q[0][0]) && nr_dec(f, &BN254_FP, q[0][1]) && nr_dec(f, &BN254_FP, q[1][0]) &&
+         nr_dec(f, &BN254_FP, q[1][1]) && nr_small(f, 1u) && nr_small(f, 0u);
+}
+
+/* Moves F->at past N closing brackets, each after white space. */
+static int nr_close(NrFile *f, unsigned n) {
+  unsigned k;
+  for (k = 0u; k < n; k++) {
+    f->at += strspn(f->text + f->at, " \t\r\n");
+    if (f->text[f->at] != ']')
+      return 0;
+    f->at++;
+  }
+  return 1;
+}
+
+/* The bare count after the key nPublic: 1 to NR_PUB_MAX. */
+static int nr_count(NrFile *f, unsigned *n) {
+  const char *s = f->text + f->at;
+  s += strspn(s, " \t\r\n:");
+  *n = 0u;
+  while (*s >= '0' && *s <= '9' && *n <= NR_PUB_MAX) {
+    *n = *n * 10u + (unsigned)(*s - '0');
+    s++;
+  }
+  return *n >= 1u && *n <= NR_PUB_MAX;
+}
+
+/* Reads the 3 snarkjs files of DIR into S. IC has nPublic + 1 points and
+   public.json has nPublic values. */
+static int nr_load(NrSet *s, const char *dir) {
+  static NrFile f;
+  unsigned i;
+  int ok;
+  ok = nr_read(&f, dir, "verification_key.json") && strstr(f.text, "\"groth16\"") != NULL &&
+       strstr(f.text, "\"bn128\"") != NULL && nr_key(&f, "nPublic") && nr_count(&f, &s->n) &&
+       nr_key(&f, "vk_alpha_1") && nr_g1(&f, s->alpha) && nr_key(&f, "vk_beta_2") && nr_g2(&f, s->beta) &&
+       nr_key(&f, "vk_gamma_2") && nr_g2(&f, s->gamma) && nr_key(&f, "vk_delta_2") && nr_g2(&f, s->delta) &&
+       nr_key(&f, "IC");
+  for (i = 0u; ok && i <= s->n; i++)
+    ok = nr_g1(&f, s->ic[i]);
+  ok = ok && nr_close(&f, 2u) && nr_read(&f, dir, "proof.json") && strstr(f.text, "\"groth16\"") != NULL &&
+       strstr(f.text, "\"bn128\"") != NULL && nr_key(&f, "pi_a") && nr_g1(&f, s->a) && nr_key(&f, "pi_b") &&
+       nr_g2(&f, s->b) && nr_key(&f, "pi_c") && nr_g1(&f, s->c) && nr_read(&f, dir, "public.json");
+  for (i = 0u; ok && i < s->n; i++)
+    ok = nr_dec(&f, &BN254_FR, s->pub[i]);
+  return ok && nr_close(&f, 1u);
+}
+
+/* T = X R mod p, the Montgomery form of X (below p). R^2 mod p comes from
+   the Montgomery one R mod p by 256 doublings. */
+static void nr_mont(const PtMod *d, const uint32_t *x, uint32_t *t) {
+  uint32_t r2[8];
+  uint32_t u[8];
+  unsigned k;
+  fe_copy(r2, BN_ONE);
+  for (k = 0u; k < 256u; k++) {
+    pt_add(d, r2, r2, u);
+    fe_copy(r2, u);
+  }
+  pt_fm(d, x, r2, t);
+}
+
+static void nr_u256(U256 *u, const uint32_t *w) {
+  unsigned k;
+  for (k = 0u; k < 4u; k++)
+    u->limb[k] = (uint64_t)w[2u * k] | ((uint64_t)w[2u * k + 1u] << 32);
+}
+
+static void nr_words(uint32_t *w, const U256 *u) {
+  unsigned k;
+  for (k = 0u; k < 4u; k++) {
+    w[2u * k] = (uint32_t)u->limb[k];
+    w[2u * k + 1u] = (uint32_t)(u->limb[k] >> 32);
+  }
+}
+
+static int nr_g1_of(G1 *g, const uint32_t (*p)[8]) {
+  U256 x;
+  U256 y;
+  nr_u256(&x, p[0]);
+  nr_u256(&y, p[1]);
+  return g1_from_words(g, &x, &y);
+}
+
+static void nr_g2m(const PtMod *d, const uint32_t (*q)[2][8], G2A *t) {
+  nr_mont(d, q[0][0], t->x.a);
+  nr_mont(d, q[0][1], t->x.b);
+  nr_mont(d, q[1][0], t->y.a);
+  nr_mont(d, q[1][1], t->y.b);
+}
+
+/* 1 when e(-A, B) e(alpha, beta) e(vk_x, gamma) e(C, delta) = 1. Also checks
+   that the Montgomery form of 1 is BN_ONE. */
+static int nr_groth16(const NrSet *s) {
+  PtMod d;
+  G1 x;
+  G1 t;
+  G1 ic;
+  U256 k;
+  U256 u;
+  U256 v;
+  uint32_t w[8];
+  uint32_t pp[4][2][8];
+  G2A qq[4];
+  unsigned i;
+  int ok;
+  fe_copy(d.m, BN_P);
+  d.n0 = BN_N0;
+  memset(w, 0, sizeof w);
+  w[0] = 1u;
+  nr_mont(&d, w, pp[0][0]);
+  ok = fe_same(pp[0][0], BN_ONE) && nr_g1_of(&x, s->ic[0]);
+  for (i = 0u; ok && i < s->n; i++) {
+    nr_u256(&k, s->pub[i]);
+    ok = nr_g1_of(&ic, s->ic[i + 1u]);
+    if (ok) {
+      g1_mul(&t, &ic, &k);
+      g1_add(&x, &x, &t);
+    }
+  }
+  if (!ok)
+    return 0;
+  g1_to_words(&u, &v, &x);
+  nr_words(w, &u);
+  nr_mont(&d, w, pp[2][0]);
+  nr_words(w, &v);
+  nr_mont(&d, w, pp[2][1]);
+  nr_mont(&d, s->a[0], pp[0][0]);
+  nr_mont(&d, s->a[1], w);
+  fp_neg(&d, w, pp[0][1]);
+  nr_mont(&d, s->alpha[0], pp[1][0]);
+  nr_mont(&d, s->alpha[1], pp[1][1]);
+  nr_mont(&d, s->c[0], pp[3][0]);
+  nr_mont(&d, s->c[1], pp[3][1]);
+  nr_g2m(&d, s->b, &qq[0]);
+  nr_g2m(&d, s->beta, &qq[1]);
+  nr_g2m(&d, s->gamma, &qq[2]);
+  nr_g2m(&d, s->delta, &qq[3]);
+  return pair_check(&d, 4u, (const uint32_t (*)[2][8])pp, qq);
+}
+
+static void nr_fe(const uint32_t *w) {
+  unsigned k;
+  printf("(fe");
+  for (k = 0u; k < 8u; k++)
+    put_word(w[k]);
+  printf(")");
+}
+
+static void nr_pt1(const char *name, const char *part, const uint32_t (*p)[8]) {
+  printf("def %s%s : Pt1 := pt1 ", name, part);
+  nr_fe(p[0]);
+  printf(" ");
+  nr_fe(p[1]);
+  printf("\n");
+}
+
+static void nr_pt2(const char *name, const char *part, const uint32_t (*q)[2][8]) {
+  printf("def %s%s : Pt2 := pt2 (fp2 ", name, part);
+  nr_fe(q[0][0]);
+  printf(" ");
+  nr_fe(q[0][1]);
+  printf(") (fp2 ");
+  nr_fe(q[1][0]);
+  printf(" ");
+  nr_fe(q[1][1]);
+  printf(")\n");
+}
+
+static int noir_data(const char *name, const char *dir) {
+  static NrSet set;
+  const NrSet *s = &set;
+  char part[16];
+  unsigned i;
+  unsigned k;
+  if (name[0] < 'a' || name[0] > 'z' || strlen(name) > 24u ||
+      strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != strlen(name)) {
+    fputs("cryptotool: noir NAME: a lower case letter, then letters and digits\n", stderr);
+    return 2;
+  }
+  if (!nr_load(&set, dir)) {
+    fprintf(stderr, "cryptotool: %s: the snarkjs files are not valid\n", dir);
+    return 1;
+  }
+  if (!nr_groth16(s)) {
+    fprintf(stderr, "cryptotool: %s: the Groth16 check fails\n", dir);
+    return 1;
+  }
+  nr_pt1(name, "VkAlpha", s->alpha);
+  nr_pt2(name, "VkBeta", s->beta);
+  nr_pt2(name, "VkGamma", s->gamma);
+  nr_pt2(name, "VkDelta", s->delta);
+  for (i = 0u; i <= s->n; i++) {
+    snprintf(part, sizeof part, "VkIc%u", i);
+    nr_pt1(name, part, s->ic[i]);
+  }
+  nr_pt1(name, "PrfA", s->a);
+  nr_pt2(name, "PrfB", s->b);
+  nr_pt1(name, "PrfC", s->c);
+  for (i = 0u; i < s->n; i++) {
+    printf("def %sPub%u : Fe := fe", name, i);
+    for (k = 0u; k < 8u; k++)
+      put_word(s->pub[i][k]);
+    printf("\n");
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   Rng rng = {0x5338676176656c31ULL};
   const Field fr = {"fr", &BN254_FR};
@@ -2145,8 +2466,10 @@ int main(int argc, char **argv) {
     return poseidon_data();
   if (argc == 2 && strcmp(argv[1], "fixtures") == 0)
     return fixture_data();
+  if (argc == 4 && strcmp(argv[1], "noir") == 0)
+    return noir_data(argv[2], argv[3]);
   if (argc != 1) {
-    fputs("usage: cryptotool [poseidon | fixtures]\n", stderr);
+    fputs("usage: cryptotool [poseidon | fixtures | noir NAME DIR]\n", stderr);
     return 2;
   }
   word_rows(&rng);
