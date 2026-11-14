@@ -2457,6 +2457,207 @@ static int noir_data(const char *name, const char *dir) {
   return 0;
 }
 
+/* The elig statement of test/noir/elig (Prover.toml, Q-S8b-13 (c) and
+   Q-S8b-14 (a)), from gavel-lang 3e6e011 (S8c2b, D6): C_u = hsMsg (7, rho_u,
+   0), the leaf hsMsg (3, a_u, C_u), the root over the Merkle path (tag 4;
+   index bit 1: the node is the right child), hu = hsMsg (5, rho_u, AucID)
+   and cm = hsMsg (6, tx, C_u) must be the 3 public inputs of
+   test/noir/elig/public.json. */
+#define EL_ROOT "29a72ffee5744ff770dc0c386fccee794d23537dbe07f625c6f142c201c257fa"
+#define EL_HU "2c3462023699dcbef712fcd5bf6edbc43513b74ccec4260407a32114aa984ef2"
+#define EL_CM "12f8384c816e12687e32287a0243fee448a8be3d5c759e15761babe975aef4d9"
+#define EL_RHO 11u
+#define EL_AUC 1u
+#define EL_A 2u
+#define EL_TX 13u
+#define EL_BITS 0x4du
+static const uint64_t EL_PATH[8] = {101u, 102u, 103u, 104u, 105u, 106u, 107u, 108u};
+
+/* The second elig statement of test/noir/elig2 (Q-S8b-17 (a)): the same
+   deposit and handle as test/noir/elig and a second bid. Only tx and cm
+   change, thus root_s and hu are the EL_ values. */
+#define EL2_CM "018c6232ff2c55441f25f371fc2c5f7de743492ab55d5cc1ed2e6bd82a433cec"
+#define EL2_TX 14u
+
+static void el_msg(const PoseidonParams *p, Fe *out, uint64_t t, const Fe *x, const Fe *y) {
+  Fe f;
+  fe_from_u64(&f, t);
+  hs_msg(p, out, &f, x, y);
+}
+
+/* A row of test/crypto/t2 (S8c2b). GOT must be the hex WANT. The row
+   `test/crypto/t2 NAME W0 ... W7 => 1` makes the DL def NAME compare
+   the 8 words with its own value. Thus the gate also checks the DL defs (the
+   gavel elig rows do not print). */
+static void t2_want(unsigned *bad, const char *name, const Fe *got, const char *want) {
+  char s[65];
+  size_t i;
+  for (i = 0u; i < BN_LIMBS; i++)
+    snprintf(s + 8u * i, 9u, "%08x", (unsigned)got->w[BN_LIMBS - 1u - i]);
+  if (strcmp(s, want) != 0) {
+    fprintf(stderr, "cryptotool: t2 oracle row wrong: %s %s\n", name, s);
+    *bad += 1u;
+  }
+}
+
+/* Check GOT (t2_want) and print its row. */
+static void t2_row(unsigned *bad, const char *name, const Fe *got, const char *want) {
+  t2_want(bad, name, got, want);
+  printf("test/crypto/t2 %s", name);
+  put_fe(got);
+  printf(" => 1\n");
+}
+
+static void elig_rows(unsigned *bad) {
+  PoseidonParams p;
+  Fe x;
+  Fe y;
+  Fe cu;
+  Fe cur;
+  Fe sib;
+  Fe h;
+  unsigned i;
+  poseidon_params(&p, &BN254_FR);
+  fe_from_u64(&x, EL_RHO);
+  fe_from_u64(&y, 0u);
+  el_msg(&p, &cu, 7u, &x, &y);
+  fe_from_u64(&x, EL_A);
+  el_msg(&p, &cur, 3u, &x, &cu);
+  for (i = 0u; i < 8u; i++) {
+    fe_from_u64(&sib, EL_PATH[i]);
+    if (((EL_BITS >> i) & 1u) != 0u)
+      el_msg(&p, &h, 4u, &sib, &cur);
+    else
+      el_msg(&p, &h, 4u, &cur, &sib);
+    cur = h;
+  }
+  t2_row(bad, "t2ElRootRow", &cur, EL_ROOT);
+  fe_from_u64(&x, EL_RHO);
+  fe_from_u64(&y, EL_AUC);
+  el_msg(&p, &h, 5u, &x, &y);
+  t2_row(bad, "t2ElHuRow", &h, EL_HU);
+  fe_from_u64(&x, EL_TX);
+  el_msg(&p, &h, 6u, &x, &cu);
+  t2_row(bad, "t2ElCmRow", &h, EL_CM);
+  fe_from_u64(&x, EL2_TX);
+  el_msg(&p, &h, 6u, &x, &cu);
+  t2_row(bad, "t2El2CmRow", &h, EL2_CM);
+}
+
+/* The digest chain of the t2 circuits (S8c2b, survey sec 4) over the K
+   words V with the circuit tag TAG: d1 = hsMsg (tag, v1, v2) and d(i+1) =
+   hsMsg (d(i), v(2i+1), v(2i+2)). An odd last word pairs with 0. Each link
+   prints one row (USER ruling s23, route (a)): first `t2Head TAG V1 V2 D1
+   => 1`, then `t2Link D(i) X Y D(i+1) => 1`. D gets the last digest. */
+static void t2_dig(const PoseidonParams *p, Fe *d, uint64_t tag, const Fe *v, size_t k) {
+  Fe t;
+  Fe z;
+  size_t i;
+  fe_from_u64(&t, tag);
+  fe_from_u64(&z, 0u);
+  for (i = 0u; i < k; i += 2u) {
+    const Fe *y = i + 1u < k ? &v[i + 1u] : &z;
+    hs_msg(p, d, &t, &v[i], y);
+    if (i == 0u) {
+      printf("test/crypto/t2 t2Head %u", (unsigned)tag);
+    } else {
+      printf("test/crypto/t2 t2Link");
+      put_fe(&t);
+    }
+    put_fe(&v[i]);
+    put_fe(y);
+    put_fe(d);
+    printf(" => 1\n");
+    t = *d;
+  }
+}
+
+/* The root of the sorted nullifier tree of {3, 7, 12} (test/crypto/t2.lang
+   t2RootHand): the leaves hsMsg (14, v, next) of the slots (0, 3), (3, 7),
+   (7, 12) and (12, 0), 12 empty slots of the word 0, and the nodes hsMsg (4,
+   left, right) over 4 levels. */
+static void t2_nf_root(const PoseidonParams *p, Fe *root) {
+  static const uint64_t slot[8] = {0u, 3u, 3u, 7u, 7u, 12u, 12u, 0u};
+  Fe x;
+  Fe y;
+  Fe leaf[4];
+  Fe a;
+  Fe b;
+  Fe z1;
+  Fe z2;
+  Fe z3;
+  size_t i;
+  for (i = 0u; i < 4u; i++) {
+    fe_from_u64(&x, slot[2u * i]);
+    fe_from_u64(&y, slot[2u * i + 1u]);
+    el_msg(p, &leaf[i], 14u, &x, &y);
+  }
+  el_msg(p, &a, 4u, &leaf[0], &leaf[1]);
+  el_msg(p, &b, 4u, &leaf[2], &leaf[3]);
+  el_msg(p, &x, 4u, &a, &b);
+  fe_from_u64(&y, 0u);
+  el_msg(p, &z1, 4u, &y, &y);
+  el_msg(p, &z2, 4u, &z1, &z1);
+  el_msg(p, &z3, 4u, &z2, &z2);
+  el_msg(p, &a, 4u, &x, &z2);
+  el_msg(p, root, 4u, &a, &z3);
+}
+
+/* The digests of the t2 circuits on the vectors of test/crypto/t2.lang. Each
+   pin is the public input of the golden proof of its circuit. elig: the
+   gavel words; share: id 1, idx 2, cm 3; attest: the rule (depth 2, delay
+   5), the nullifier root of {3, 7, 12}, the attestation t2Att 9, tip 10 and
+   cur 11; swap, quote and relref: the words of t2Swap, t2Quote and t2Relref
+   in the input order of dgSwap, dgQuote and dgRelref. Each row gives the 8
+   words of a digest to the DL def t2XDig, which compares them with the
+   public input t2XPub0 of the golden proof. */
+#define T2_ELIG_DIG "300de2f042d552925ffc7f15b473887baaeaa862248e6382ae04cd7b8af0f891"
+#define T2_SHARE_DIG "2201ed753abb882cff63a97f357d1de79e192f662bf7fa8eeb650811533e06a6"
+#define T2_ATTEST_DIG "2827927e1005ca0f6f247e2bc082ab85453871bb41069bdb4fd57282ba2f4c6a"
+#define T2_SWAP_DIG "033334cb582735b5ce88689ad254bce554eb08e792a05aa271956a4a97471153"
+#define T2_QUOTE_DIG "02da8ff701a9c5c8c63d61f4bfcea5704043d1eaa7760f642cdd381f30a9e0eb"
+#define T2_RELREF_DIG "0e35964b7cd3a54cb66cbb36353a243bfcc14270a7fef20fa2556f0dbc03631b"
+static void t2_rows(unsigned *bad) {
+  static const uint64_t share[3] = {1u, 2u, 3u};
+  static const uint64_t attest[14] = {2u, 5u, 0u, 1u, 2u, 3u, 4u, 5u, 9u, 6u, 7u, 8u, 10u, 11u};
+  static const uint64_t swap_w[12] = {5000u, 100u, 1u, 2u, 30u, 60u, 7u, 0u, 20u, 10u, 15u, 45u};
+  static const uint64_t quote_w[37] = {5000u, 100u, 5000u, 100u, 1u, 2u, 30u, 60u, 7u, 6u, 7u, 84u,
+      35u, 9u, 1u, 2u, 3u, 20u, 5u, 9u, 6u, 7u, 12u, 0u, 0u, 20u, 0u, 20u, 10u, 15u, 45u, 1u,
+      15u, 7u, 14u, 70u, 11u};
+  static const uint64_t relref_w[14] = {0u, 1u, 2u, 3u, 20u, 5u, 9u, 6u, 7u, 12u, 1u, 14u, 20u, 11u};
+  PoseidonParams p;
+  Fe v[37];
+  Fe d;
+  size_t i;
+  poseidon_params(&p, &BN254_FR);
+  fe_hex(&v[0], EL_ROOT);
+  fe_hex(&v[1], EL_HU);
+  fe_hex(&v[2], EL_CM);
+  t2_dig(&p, &d, 12u, v, 3u);
+  t2_row(bad, "t2EligDig", &d, T2_ELIG_DIG);
+  for (i = 0u; i < 3u; i++)
+    fe_from_u64(&v[i], share[i]);
+  t2_dig(&p, &d, 13u, v, 3u);
+  t2_row(bad, "t2ShareDig", &d, T2_SHARE_DIG);
+  for (i = 0u; i < 14u; i++)
+    fe_from_u64(&v[i], attest[i]);
+  t2_nf_root(&p, &v[2]);
+  t2_dig(&p, &d, 9u, v, 14u);
+  t2_row(bad, "t2AttestDig", &d, T2_ATTEST_DIG);
+  for (i = 0u; i < 12u; i++)
+    fe_from_u64(&v[i], swap_w[i]);
+  t2_dig(&p, &d, 8u, v, 12u);
+  t2_row(bad, "t2SwapDig", &d, T2_SWAP_DIG);
+  for (i = 0u; i < 37u; i++)
+    fe_from_u64(&v[i], quote_w[i]);
+  t2_dig(&p, &d, 10u, v, 37u);
+  t2_row(bad, "t2QuoteDig", &d, T2_QUOTE_DIG);
+  for (i = 0u; i < 14u; i++)
+    fe_from_u64(&v[i], relref_w[i]);
+  t2_dig(&p, &d, 11u, v, 14u);
+  t2_row(bad, "t2RelrefDig", &d, T2_RELREF_DIG);
+}
+
 int main(int argc, char **argv) {
   Rng rng = {0x5338676176656c31ULL};
   const Field fr = {"fr", &BN254_FR};
@@ -2485,6 +2686,8 @@ int main(int argc, char **argv) {
   pairc_rows();
   fixture_rows(&rng, &bad);
   g16_rows();
+  elig_rows(&bad);
+  t2_rows(&bad);
   if (bad != 0u) {
     fprintf(stderr, "cryptotool: %u rows of the C oracle are wrong\n", bad);
     return 1;

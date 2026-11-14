@@ -1,0 +1,195 @@
+-- The rows of the pontoon circuits (S8c2b). A row is inr (yes) unless its
+-- comment says inl. The U1 rows have no proof: they check the domain defs
+-- of the elig relation, the sorted nullifier tree and the share stub.
+--
+-- The gavel elig vector (gavel-lang 3e6e011, test/cryptotool.c EL_*): rho
+-- 11, id 1, weight 2, vote 13, the path siblings 101 to 108 and the index
+-- bits 0x4d (bit i is level i, level 0 is the leaf). The 3 words are
+-- canonical, low limb first. elig2 changes only the vote (14) and cm.
+def elRoot : Fe := fe 0x01c257faw 0xc6f142c2w 0xbe07f625w 0x4d23537dw 0x6fccee79w 0x70dc0c38w 0xe5744ff7w 0x29a72ffew
+def elHu : Fe := fe 0xaa984ef2w 0x07a32114w 0xcec42604w 0x3513b74cw 0xbf6edbc4w 0xf712fcd5w 0x3699dcbew 0x2c346202w
+def elCm : Fe := fe 0x75aef4d9w 0x761babe9w 0x5c759e15w 0x48a8be3dw 0x0243fee4w 0x7e32287aw 0x816e1268w 0x12f8384cw
+def el2Cm : Fe := fe 0x2a433cecw 0xed2e6bd8w 0xb55d5cc1w 0xe743492aw 0xfc2c5f7dw 0x1f25f371w 0xff2c5544w 0x018c6232w
+def elBallot : Ballot := ballotOf (natFe 11) (natFe 1) (natFe 2) (natFe 13)
+def el2Ballot : Ballot := ballotOf (natFe 11) (natFe 1) (natFe 2) (natFe 14)
+-- 0x4d: the levels 0 to 7 have the bits 1, 0, 1, 1, 0, 0, 1, 0.
+def elPath : MkPath := mkStep (natFe 101) sYes (mkStep (natFe 102) sNo (mkStep (natFe 103) sYes (mkStep (natFe 104) sYes (mkStep (natFe 105) sNo (mkStep (natFe 106) sNo (mkStep (natFe 107) sYes (mkStep (natFe 108) sNo mkEnd)))))))
+def t2Elig : Sum Unit Unit := eligT elRoot elHu elCm elBallot elPath
+def t2Elig2 : Sum Unit Unit := eligT elRoot elHu el2Cm el2Ballot elPath
+-- inl: the vote 14 with the cm of the vote 13.
+def t2EligBadCm : Sum Unit Unit := eligT elRoot elHu elCm el2Ballot elPath
+--
+-- The nullifier tree of the set {12, 3, 7}. The set is not sorted: nfRoot4
+-- sorts it. The sorted slots are (0, 3), (3, 7), (7, 12), (12, 0) and 12
+-- empty slots. The low leaf of 9 is slot 2, (7, 12). Its path is slot 3
+-- (left), the node of the slots 0 and 1 (right), then 2 empty subtrees
+-- (left, left). Each sibling is in Montgomery form.
+def t2Set : NfSet := nfWith (nullifierOf 12) (nfWith (nullifierOf 3) (nfWith (nullifierOf 7) nfNone))
+def t2Root : Fe := nfRoot4 t2Set
+def t2Z2 : Fe := nfNode (nfNode feZero feZero) (nfNode feZero feZero)
+def t2Z3 : Fe := nfNode t2Z2 t2Z2
+def t2RootHand : Sum Unit Unit := feEq t2Root (nfNode (nfNode (nfNode (nfNode (nfLeaf 0 3) (nfLeaf 3 7)) (nfNode (nfLeaf 7 12) (nfLeaf 12 0))) t2Z2) t2Z3)
+def t2Low : NfLow := nfLowOf (nullifierOf 7) (nullifierOf 12)
+def t2Path : MkPath := mkStep (feToMont frMod (nfLeaf 12 0)) sNo (mkStep (feToMont frMod (nfNode (nfLeaf 0 3) (nfLeaf 3 7))) sYes (mkStep (feToMont frMod t2Z2) sNo (mkStep (feToMont frMod t2Z3) sNo mkEnd)))
+def t2Att : Nat -> Attestation := fun (n : Nat) => attestationOf (domainOf 1) (tokenOf 2) (heightOf 3) (amountOf 4) (commitmentOf 5) (nullifierOf n) (domainOf 6) (tokenOf 7) (amountOf 8)
+def t2Nf9 : Sum Unit Unit := atT2x t2Root (t2Att 9) t2Low t2Path
+-- inl: 7 is a member, and 7 < 7 is false.
+def t2Nf7 : Sum Unit Unit := atT2x t2Root (t2Att 7) t2Low t2Path
+def t2Old9 : Sum Unit Unit := atT2 t2Set (t2Att 9)
+-- inl: atT2 rejects the member 7.
+def t2Old7 : Sum Unit Unit := atT2 t2Set (t2Att 7)
+--
+-- The share stub: 1 + 2 * 2 + 3 * 3 = 14.
+def t2Stub : Sum Unit Unit := shStubT (natFe 1) (natFe 2) (natFe 3) (natFe 14)
+-- inl: w = 15.
+def t2StubBad : Sum Unit Unit := shStubT (natFe 1) (natFe 2) (natFe 3) (natFe 15)
+--
+-- The C rows (S8c2b, D6 and survey sec 4). build/cryptotool computes each
+-- value with its own chain and prints a row `test/crypto/t2 NAME ARGS => 1`.
+-- A Word arg is a word of a canonical Fe, low word first. An entry gives 1
+-- when its equation holds, else 0 (the Nat form of s23 F3).
+def t2Nat : Sum Unit Unit -> Nat := fun (s : Sum Unit Unit) => elim (fun (k : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) s
+-- t2Is v compares the Fe of the 8 words with v.
+def t2Is : Fe -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := fun (v : Fe) (w0 w1 w2 w3 w4 w5 w6 w7 : Word) => t2Nat (feEq (fe w0 w1 w2 w3 w4 w5 w6 w7) v)
+def t2ElRootRow : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := t2Is (mkRoot (blLeaf elBallot) elPath)
+def t2ElHuRow : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := t2Is (blHandle elBallot)
+def t2ElCmRow : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := t2Is (blCm elBallot)
+def t2El2CmRow : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := t2Is (blCm el2Ballot)
+
+-- The digest chain rows (survey D4, USER ruling s23 route (a)). A row
+-- checks one link with one hsMsg. t2Head t x y e: hsMsg (t, x, y) = e, the
+-- first digest d1. t2Link d x y e: dgStep d x y = e, the next digest. d and
+-- e are canonical. x and y are canonical too, thus the entry applies
+-- feToMont (hsMsg and dgStep take them in Montgomery form). The vectors:
+-- elig: the 3 canonical gavel words; share: id 1, idx 2 and cm 3; attest:
+-- the rule (depth 2, delay 5), the root t2Root, t2Att 9, tip 10 and cur 11.
+-- An odd last input pairs with 0.
+def t2AttRule : BridgeRule := bridgeRuleOf (heightOf 2) (heightOf 5)
+def t2Head : Nat -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := fun (t : Nat) (x0 x1 x2 x3 x4 x5 x6 x7 : Word) (y0 y1 y2 y3 y4 y5 y6 y7 : Word) (e0 e1 e2 e3 e4 e5 e6 e7 : Word) => t2Nat (feEq (hsMsg (natFe t) (feToMont frMod (fe x0 x1 x2 x3 x4 x5 x6 x7)) (feToMont frMod (fe y0 y1 y2 y3 y4 y5 y6 y7))) (fe e0 e1 e2 e3 e4 e5 e6 e7))
+def t2Link : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := fun (d0 d1 d2 d3 d4 d5 d6 d7 : Word) (x0 x1 x2 x3 x4 x5 x6 x7 : Word) (y0 y1 y2 y3 y4 y5 y6 y7 : Word) (e0 e1 e2 e3 e4 e5 e6 e7 : Word) => t2Nat (feEq (dgStep (fe d0 d1 d2 d3 d4 d5 d6 d7) (feToMont frMod (fe x0 x1 x2 x3 x4 x5 x6 x7)) (feToMont frMod (fe y0 y1 y2 y3 y4 y5 y6 y7))) (fe e0 e1 e2 e3 e4 e5 e6 e7))
+-- The attest vector passes atT1: 3 + 2 <= 10.
+def t2AttT1 : Sum Unit Unit := atT1 t2AttRule (t2Att 9) (heightOf 10)
+
+-- The swap, quote and relref vectors (survey D2; route (a) and F5: one
+-- checker row for each vector and the digest rows, no full-chain digest
+-- defs). One rule (keep 5000, cap 100) for each pool. swap: the pool
+-- (domain 1, token 2, asset 30, credit 60, shares 7) and the swap assetIn
+-- 20, net 10, out 15, new 45. quote: the source leg is the swap vector. The
+-- destination pool is (domain 6, token 7, asset 84, credit 35, shares 9) and
+-- its swap is creditIn 15, net 7, out 14, new 70. The move is Attested
+-- (amount 20, floor 12) with due 20, and cur is 11. relref: the release of
+-- the same move when it is Quoted 14. Each checker row gives inr unit.
+def t2Acc : (A : Type 0) -> Verdict A -> Sum Unit Unit :=
+  fun (A : Type 0) (v : Verdict A) => elim (fun (t : Verdict A) => Sum Unit Unit) (fun (a : A) => sYes) (fun (r : Reason) => sNo) v
+def t2SwapPool : Pool := poolOf (domainOf 1) (tokenOf 2) (amountOf 30) (amountOf 60) (sharesOf 7)
+def t2SwapSwap : Swap := swapOf assetIn (amountOf 20) (amountOf 10) (amountOf 15) (amountOf 45)
+def t2Swap : Sum Unit Unit := option sNo (fun (r : PoolRule) => t2Acc Pool (swap r t2SwapPool t2SwapSwap)) (prMake (amountOf 5000) (amountOf 100))
+def t2QuotePool : Pool := poolOf (domainOf 6) (tokenOf 7) (amountOf 84) (amountOf 35) (sharesOf 9)
+def t2QuoteSwap : Swap := swapOf creditIn (amountOf 15) (amountOf 7) (amountOf 14) (amountOf 70)
+def t2QuoteAtt : Attestation := attestationOf (domainOf 1) (tokenOf 2) (heightOf 3) (amountOf 20) (commitmentOf 5) (nullifierOf 9) (domainOf 6) (tokenOf 7) (amountOf 12)
+def t2QuoteMove : Move := moveOf t2QuoteAtt mvAttested (heightOf 20)
+def t2Quote : Sum Unit Unit := option sNo (fun (r : PoolRule) => t2Acc Legs (quote r r t2SwapPool t2QuotePool t2QuoteMove (quoteOf t2SwapSwap t2QuoteSwap) (heightOf 11))) (prMake (amountOf 5000) (amountOf 100))
+def t2RelrefMove : Move := moveOf t2QuoteAtt (mvQuoted (amountOf 14)) (heightOf 20)
+def t2Relref : Sum Unit Unit := t2Acc MoveEnd (release t2RelrefMove (heightOf 11))
+
+-- The golden proofs of the 6 circuits (S8c2b U4). The gate compares the
+-- 10 defs of each circuit with the output of `build/cryptotool noir t2X
+-- test/noir/t2/DIR`. t2XDig compares the public input t2XPub0 with the 8
+-- words of the C digest of the vector: build/cryptotool prints the row
+-- t2XDig with these words, and its link rows check each link of the same
+-- chain (route (a)). t2XPrf is the Groth16 check of the golden proof.
+--
+-- swap: test/noir/t2/swap.
+def t2SwapVkAlpha : Pt1 := pt1 (fe 0xbe6df2e2w 0x22f599a2w 0xb16c643bw 0xdbea33fbw 0x07949d05w 0x41749d55w 0xe302d9dfw 0x2d4d9aa7w) (fe 0x004d1926w 0xf076caffw 0x19230301w 0xce89830aw 0x209fe345w 0x61d8ec60w 0x3c37ceb0w 0x14bedd50w)
+def t2SwapVkBeta : Pt2 := pt2 (fp2 (fe 0xc13db7abw 0x0213bc7fw 0xe071241ew 0x7dd68bc0w 0x2bf50184w 0x74d0d673w 0xad4c7983w 0x0e187847w) (fe 0x3bf3060cw 0xa9794cbcw 0x53f2decaw 0xd38480a6w 0x8877f182w 0xafc985f8w 0xcbf776d1w 0x0967032fw)) (fp2 (fe 0x7ad0cec8w 0xd57f0654w 0x3eea05a9w 0xf896b7c6w 0x4d2f9192w 0x313123d2w 0xa457a8c7w 0x1739c1b1w) (fe 0x112346a7w 0x9da69a4dw 0x6b7a0d37w 0xaafddec4w 0xd93f8c3cw 0x99f5e847w 0xe08a704aw 0x304cfbd1w))
+def t2SwapVkGamma : Pt2 := pt2 (fp2 (fe 0xd992f6edw 0x46debd5cw 0xf75edaddw 0x674322d4w 0x5e5c4479w 0x426a0066w 0x121f1e76w 0x1800deefw) (fe 0xaef312c2w 0x97e485b7w 0x35a9e712w 0xf1aa4933w 0x31fb5d25w 0x7260bfb7w 0x920d483aw 0x198e9393w)) (fp2 (fe 0x66fa7daaw 0x4ce6cc01w 0x0c43d37bw 0xe3d1e769w 0x8dcb408fw 0x4aab7180w 0xdb8c6debw 0x12c85ea5w) (fe 0xd122975bw 0x55acdadcw 0x70b38ef3w 0xbc4b3133w 0x690c3395w 0xec9e99adw 0x585ff075w 0x090689d0w))
+def t2SwapVkDelta : Pt2 := pt2 (fp2 (fe 0x34e1b1e8w 0xa677b50bw 0x403a427cw 0x835607b4w 0xe8cc2618w 0xb4d7a74dw 0xdad3aca6w 0x0379ff35w) (fe 0xd461538cw 0x39c26194w 0x90cd3402w 0x92fa28d3w 0xe838883aw 0x86a9e3c3w 0x017e63abw 0x217aa044w)) (fp2 (fe 0x611256a8w 0x8f641bfdw 0x13975767w 0xd32440b9w 0x6ecd1f1aw 0xb33b27bbw 0x704b5f15w 0x059da257w) (fe 0xf978af75w 0xfd53b466w 0x4490b6abw 0x24950923w 0x1f9d845cw 0xb9e338ecw 0x20a5f9d6w 0x187cc956w))
+def t2SwapVkIc0 : Pt1 := pt1 (fe 0xc1607dffw 0x456ccc13w 0xf0b35259w 0x9081ed07w 0x93eda338w 0x04f1fc3dw 0x7cebc6bfw 0x2fd29286w) (fe 0x65817204w 0xec981535w 0xcfefb582w 0x5b3b618aw 0xb2a45d8bw 0x383e3a17w 0xee445829w 0x269b3f54w)
+def t2SwapVkIc1 : Pt1 := pt1 (fe 0x3b5b0b87w 0xd7d953ebw 0x392620c1w 0xc743fe25w 0x18496579w 0xcffd167fw 0x2f868787w 0x13ec6cc7w) (fe 0xd59770acw 0x3c4852adw 0x476e8cd7w 0xac892948w 0xbf78c3cdw 0x2f640a0dw 0x1abe867aw 0x278d5fc6w)
+def t2SwapPrfA : Pt1 := pt1 (fe 0x576ca41aw 0x5ff5dfe7w 0xd0096c3dw 0x9d2db71ew 0x89725b57w 0xda93ba9aw 0x2e1e0e87w 0x06ff1900w) (fe 0xd14457aaw 0xc0a30ce9w 0xf0d800b1w 0x69890af5w 0xa4fd22fdw 0x2ffa73abw 0x50495051w 0x1e8e60e3w)
+def t2SwapPrfB : Pt2 := pt2 (fp2 (fe 0xcd43ee57w 0xfeea429cw 0x7465fc33w 0xf09036e1w 0x014c0974w 0x447e27fcw 0x5bbc5571w 0x02d5b8ebw) (fe 0xda91e2b8w 0x7bb5b9d6w 0x8a64cafcw 0x8b428b71w 0x030928c3w 0xf1397956w 0x041373ccw 0x19c5d63fw)) (fp2 (fe 0x5ae62523w 0x5e124e93w 0x3657e64cw 0x1f0041faw 0x9daa6b78w 0xac4763ecw 0xfb759589w 0x005964c3w) (fe 0x02c1cb88w 0x4aa53f1bw 0xd9114f4cw 0xa05281cfw 0xaf59f154w 0xfc664d42w 0x4ea67e85w 0x0d9568c7w))
+def t2SwapPrfC : Pt1 := pt1 (fe 0x707120aew 0x6cfd5629w 0x274b4147w 0xcf7a8854w 0x1a4ece48w 0x22406b59w 0xb847cd1ew 0x2560bcc0w) (fe 0x246e5c86w 0x14973a80w 0x2977438cw 0x0a504266w 0x3b4f7814w 0x51804a54w 0x2bc0edcaw 0x16623ccdw)
+def t2SwapPub0 : Fe := fe 0x97471153w 0x71956a4aw 0x92a05aa2w 0x54eb08e7w 0xd254bce5w 0xce88689aw 0x582735b5w 0x033334cbw
+def t2SwapVk : G16Vk := g16Vk t2SwapVkAlpha t2SwapVkBeta t2SwapVkGamma t2SwapVkDelta t2SwapVkIc0 (icNext t2SwapVkIc1 icEnd)
+def t2SwapDig : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := t2Is t2SwapPub0
+def t2SwapPrf : Sum Unit Unit := g16Verify t2SwapVk (pbNext t2SwapPub0 pbEnd) t2SwapPrfA t2SwapPrfB t2SwapPrfC
+--
+-- attest: test/noir/t2/attest.
+def t2AttestVkAlpha : Pt1 := pt1 (fe 0xbe6df2e2w 0x22f599a2w 0xb16c643bw 0xdbea33fbw 0x07949d05w 0x41749d55w 0xe302d9dfw 0x2d4d9aa7w) (fe 0x004d1926w 0xf076caffw 0x19230301w 0xce89830aw 0x209fe345w 0x61d8ec60w 0x3c37ceb0w 0x14bedd50w)
+def t2AttestVkBeta : Pt2 := pt2 (fp2 (fe 0xc13db7abw 0x0213bc7fw 0xe071241ew 0x7dd68bc0w 0x2bf50184w 0x74d0d673w 0xad4c7983w 0x0e187847w) (fe 0x3bf3060cw 0xa9794cbcw 0x53f2decaw 0xd38480a6w 0x8877f182w 0xafc985f8w 0xcbf776d1w 0x0967032fw)) (fp2 (fe 0x7ad0cec8w 0xd57f0654w 0x3eea05a9w 0xf896b7c6w 0x4d2f9192w 0x313123d2w 0xa457a8c7w 0x1739c1b1w) (fe 0x112346a7w 0x9da69a4dw 0x6b7a0d37w 0xaafddec4w 0xd93f8c3cw 0x99f5e847w 0xe08a704aw 0x304cfbd1w))
+def t2AttestVkGamma : Pt2 := pt2 (fp2 (fe 0xd992f6edw 0x46debd5cw 0xf75edaddw 0x674322d4w 0x5e5c4479w 0x426a0066w 0x121f1e76w 0x1800deefw) (fe 0xaef312c2w 0x97e485b7w 0x35a9e712w 0xf1aa4933w 0x31fb5d25w 0x7260bfb7w 0x920d483aw 0x198e9393w)) (fp2 (fe 0x66fa7daaw 0x4ce6cc01w 0x0c43d37bw 0xe3d1e769w 0x8dcb408fw 0x4aab7180w 0xdb8c6debw 0x12c85ea5w) (fe 0xd122975bw 0x55acdadcw 0x70b38ef3w 0xbc4b3133w 0x690c3395w 0xec9e99adw 0x585ff075w 0x090689d0w))
+def t2AttestVkDelta : Pt2 := pt2 (fp2 (fe 0x9883d027w 0xf2f7e38dw 0x5849f61fw 0x99054b04w 0x1d60c385w 0xaf2cef5cw 0xfc22ea85w 0x27316f6fw) (fe 0x4060e1cdw 0x5ed1b934w 0x8f501a88w 0x941376caw 0xdd424c4ew 0xb589330ew 0xe8db6647w 0x2a94122fw)) (fp2 (fe 0xf9ea6b85w 0x376c2d4dw 0x33fbe96bw 0x908dcf41w 0x17f0b757w 0xaa3719f8w 0x614869abw 0x0ceb6329w) (fe 0x4c8cb4e7w 0x5f5583b6w 0x166e97e2w 0x7487a102w 0xcc66bc2cw 0x948b2034w 0xe25e8578w 0x25bc9a92w))
+def t2AttestVkIc0 : Pt1 := pt1 (fe 0xa1df885fw 0x88285cc4w 0x71b0f860w 0xbd57bed0w 0xd6141fd8w 0xd5fd9e08w 0x311146b0w 0x20b73341w) (fe 0xa107ee29w 0x7ee7ae25w 0x5ffc1219w 0xd4a6ad68w 0xed46369fw 0xb2a8c974w 0x11bb958cw 0x01728ddcw)
+def t2AttestVkIc1 : Pt1 := pt1 (fe 0x32d489c7w 0x980c348ew 0x4fc1ec68w 0x68bc9c26w 0x6ce60435w 0xeaef2b6cw 0x3b5091dfw 0x0438e068w) (fe 0x6de5eb5bw 0x1ea4e1ccw 0xde5c82f1w 0xc0d4e70fw 0xb1ac01edw 0xcda8cd3bw 0x74a47bcew 0x18acf79ew)
+def t2AttestPrfA : Pt1 := pt1 (fe 0x5c12474bw 0xb715a848w 0xd2f9d1b8w 0x99265073w 0x37d40f42w 0xa4e1fbb2w 0x2c748a49w 0x01278fa3w) (fe 0xef5b6a23w 0x06c997f0w 0xafa24813w 0x7d2916d8w 0x9d6369few 0xed028590w 0x9d31ba96w 0x1391ab9dw)
+def t2AttestPrfB : Pt2 := pt2 (fp2 (fe 0x9d0fe9ccw 0x2eaff3edw 0x5fa9f9ecw 0x22383adfw 0x3f7ecaccw 0xc6abc677w 0x62f45554w 0x2a4ced4cw) (fe 0x6b6e549aw 0xf159405cw 0xf950b9fbw 0xb3cc584cw 0x46a8678dw 0xc268f52fw 0x386ea968w 0x283f8c1aw)) (fp2 (fe 0xd3737ce6w 0xa9c63290w 0xfd03b1e0w 0x5f558218w 0x05add4d6w 0x3fe3c4c4w 0x958c0bebw 0x26040042w) (fe 0xb1c16c99w 0xaa1559e7w 0xcfde8120w 0x78d25c3cw 0x14681943w 0x21bdd2f5w 0xad626655w 0x2e1dec38w))
+def t2AttestPrfC : Pt1 := pt1 (fe 0x5060f623w 0x27eb4b22w 0xdee6950cw 0xb222beaaw 0x6aa0f73ew 0xc656516dw 0xd922c9e3w 0x2ead2c7aw) (fe 0x8fe01c13w 0xe25b66b0w 0x96efac72w 0xa10112cfw 0x96e855d3w 0x0e554de3w 0x86eedcb0w 0x0a330e49w)
+def t2AttestPub0 : Fe := fe 0xba2f4c6aw 0x4fd57282w 0x41069bdbw 0x453871bbw 0xc082ab85w 0x6f247e2bw 0x1005ca0fw 0x2827927ew
+def t2AttestVk : G16Vk := g16Vk t2AttestVkAlpha t2AttestVkBeta t2AttestVkGamma t2AttestVkDelta t2AttestVkIc0 (icNext t2AttestVkIc1 icEnd)
+def t2AttestDig : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := t2Is t2AttestPub0
+def t2AttestPrf : Sum Unit Unit := g16Verify t2AttestVk (pbNext t2AttestPub0 pbEnd) t2AttestPrfA t2AttestPrfB t2AttestPrfC
+--
+-- quote: test/noir/t2/quote.
+def t2QuoteVkAlpha : Pt1 := pt1 (fe 0xbe6df2e2w 0x22f599a2w 0xb16c643bw 0xdbea33fbw 0x07949d05w 0x41749d55w 0xe302d9dfw 0x2d4d9aa7w) (fe 0x004d1926w 0xf076caffw 0x19230301w 0xce89830aw 0x209fe345w 0x61d8ec60w 0x3c37ceb0w 0x14bedd50w)
+def t2QuoteVkBeta : Pt2 := pt2 (fp2 (fe 0xc13db7abw 0x0213bc7fw 0xe071241ew 0x7dd68bc0w 0x2bf50184w 0x74d0d673w 0xad4c7983w 0x0e187847w) (fe 0x3bf3060cw 0xa9794cbcw 0x53f2decaw 0xd38480a6w 0x8877f182w 0xafc985f8w 0xcbf776d1w 0x0967032fw)) (fp2 (fe 0x7ad0cec8w 0xd57f0654w 0x3eea05a9w 0xf896b7c6w 0x4d2f9192w 0x313123d2w 0xa457a8c7w 0x1739c1b1w) (fe 0x112346a7w 0x9da69a4dw 0x6b7a0d37w 0xaafddec4w 0xd93f8c3cw 0x99f5e847w 0xe08a704aw 0x304cfbd1w))
+def t2QuoteVkGamma : Pt2 := pt2 (fp2 (fe 0xd992f6edw 0x46debd5cw 0xf75edaddw 0x674322d4w 0x5e5c4479w 0x426a0066w 0x121f1e76w 0x1800deefw) (fe 0xaef312c2w 0x97e485b7w 0x35a9e712w 0xf1aa4933w 0x31fb5d25w 0x7260bfb7w 0x920d483aw 0x198e9393w)) (fp2 (fe 0x66fa7daaw 0x4ce6cc01w 0x0c43d37bw 0xe3d1e769w 0x8dcb408fw 0x4aab7180w 0xdb8c6debw 0x12c85ea5w) (fe 0xd122975bw 0x55acdadcw 0x70b38ef3w 0xbc4b3133w 0x690c3395w 0xec9e99adw 0x585ff075w 0x090689d0w))
+def t2QuoteVkDelta : Pt2 := pt2 (fp2 (fe 0xcaf43c2ew 0xf54fd708w 0xffc3b5a6w 0x1ea50960w 0x5f857ae8w 0x72b23299w 0x3ec39a1dw 0x166885eaw) (fe 0xc8cc90e5w 0x6f623997w 0xb604cf9aw 0x86c0e64dw 0x5aa2d6d9w 0x96583fa9w 0x826c81afw 0x0e039310w)) (fp2 (fe 0x6e84bf49w 0x8db02e2aw 0xdcc352f3w 0x9d286c22w 0x0b6930acw 0x8e308cc4w 0x3f67bd29w 0x06d0ead4w) (fe 0xeeed2e01w 0x73080632w 0x536a7f52w 0x9e2d06d1w 0xf826127ew 0x9a88742fw 0xd0edc9b9w 0x2cf643c1w))
+def t2QuoteVkIc0 : Pt1 := pt1 (fe 0x557c5572w 0x13f52db7w 0x63db2b90w 0x723c242dw 0x0ab7e155w 0x7363c25dw 0xc06af018w 0x2df846b5w) (fe 0xf7cffbf0w 0x35c6b1c0w 0xd724b50fw 0xb44f6274w 0x29690c13w 0x878e9bb1w 0xedda9e61w 0x0d8a4fd1w)
+def t2QuoteVkIc1 : Pt1 := pt1 (fe 0xdf841de6w 0x1fd54c81w 0x10e8d6f7w 0x40a4d374w 0x98fcce88w 0x433f2455w 0x7f1f0a2bw 0x15de004fw) (fe 0x82cbde93w 0xe26871faw 0x4e64a9few 0xdea9bfb8w 0x953aaa95w 0xa055b01dw 0x00dd0d16w 0x2aa466aew)
+def t2QuotePrfA : Pt1 := pt1 (fe 0xebc7033cw 0x7d888d04w 0xaa6f8b88w 0xe69de7e3w 0x7e46c5aew 0x1d1f6486w 0x5cbe2ff2w 0x03870c0ew) (fe 0x6d16da49w 0x087f52a3w 0x88075447w 0xaf68f1b8w 0x23f2fdf2w 0x8f5ba828w 0x7d27f76dw 0x07a5eb58w)
+def t2QuotePrfB : Pt2 := pt2 (fp2 (fe 0xa75f7621w 0xa011c95cw 0xa94f44b6w 0x6452f72fw 0xf0c746b1w 0xd83b83e5w 0x42d306c9w 0x107f032dw) (fe 0xa386b702w 0x84029598w 0x8de7ecc3w 0x02a174d9w 0x770b53f3w 0x369b9609w 0x4c69c334w 0x1ed749f4w)) (fp2 (fe 0x02e1df66w 0xa1f6e8a3w 0x11f63198w 0x7edf407aw 0xc8f3c8f8w 0xdc4a96caw 0x643d90cbw 0x2c539d27w) (fe 0x4e04acb9w 0xc81c9f27w 0x3a38b6afw 0x998ed55ew 0x70a1e678w 0x0b64e15fw 0x4bdaea48w 0x2d236298w))
+def t2QuotePrfC : Pt1 := pt1 (fe 0x46c88e33w 0x8fc576b6w 0xc92a75bcw 0xe5ee4340w 0x6e6dd3c6w 0xa812e790w 0x4798f150w 0x082a74f6w) (fe 0xfdad1040w 0x1c4bf5daw 0xebc28110w 0x10264080w 0xef76161bw 0xeb077104w 0x329cb4dew 0x18a32d76w)
+def t2QuotePub0 : Fe := fe 0x30a9e0ebw 0x2cdd381fw 0xa7760f64w 0x4043d1eaw 0xbfcea570w 0xc63d61f4w 0x01a9c5c8w 0x02da8ff7w
+def t2QuoteVk : G16Vk := g16Vk t2QuoteVkAlpha t2QuoteVkBeta t2QuoteVkGamma t2QuoteVkDelta t2QuoteVkIc0 (icNext t2QuoteVkIc1 icEnd)
+def t2QuoteDig : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := t2Is t2QuotePub0
+def t2QuotePrf : Sum Unit Unit := g16Verify t2QuoteVk (pbNext t2QuotePub0 pbEnd) t2QuotePrfA t2QuotePrfB t2QuotePrfC
+--
+-- relref: test/noir/t2/relref.
+def t2RelrefVkAlpha : Pt1 := pt1 (fe 0xbe6df2e2w 0x22f599a2w 0xb16c643bw 0xdbea33fbw 0x07949d05w 0x41749d55w 0xe302d9dfw 0x2d4d9aa7w) (fe 0x004d1926w 0xf076caffw 0x19230301w 0xce89830aw 0x209fe345w 0x61d8ec60w 0x3c37ceb0w 0x14bedd50w)
+def t2RelrefVkBeta : Pt2 := pt2 (fp2 (fe 0xc13db7abw 0x0213bc7fw 0xe071241ew 0x7dd68bc0w 0x2bf50184w 0x74d0d673w 0xad4c7983w 0x0e187847w) (fe 0x3bf3060cw 0xa9794cbcw 0x53f2decaw 0xd38480a6w 0x8877f182w 0xafc985f8w 0xcbf776d1w 0x0967032fw)) (fp2 (fe 0x7ad0cec8w 0xd57f0654w 0x3eea05a9w 0xf896b7c6w 0x4d2f9192w 0x313123d2w 0xa457a8c7w 0x1739c1b1w) (fe 0x112346a7w 0x9da69a4dw 0x6b7a0d37w 0xaafddec4w 0xd93f8c3cw 0x99f5e847w 0xe08a704aw 0x304cfbd1w))
+def t2RelrefVkGamma : Pt2 := pt2 (fp2 (fe 0xd992f6edw 0x46debd5cw 0xf75edaddw 0x674322d4w 0x5e5c4479w 0x426a0066w 0x121f1e76w 0x1800deefw) (fe 0xaef312c2w 0x97e485b7w 0x35a9e712w 0xf1aa4933w 0x31fb5d25w 0x7260bfb7w 0x920d483aw 0x198e9393w)) (fp2 (fe 0x66fa7daaw 0x4ce6cc01w 0x0c43d37bw 0xe3d1e769w 0x8dcb408fw 0x4aab7180w 0xdb8c6debw 0x12c85ea5w) (fe 0xd122975bw 0x55acdadcw 0x70b38ef3w 0xbc4b3133w 0x690c3395w 0xec9e99adw 0x585ff075w 0x090689d0w))
+def t2RelrefVkDelta : Pt2 := pt2 (fp2 (fe 0x11c6d485w 0x7415c409w 0x294c8206w 0xb81d88faw 0x42f44790w 0xa3b16e66w 0x4c4a959fw 0x25140421w) (fe 0xe34de5dcw 0x47300a44w 0xebd6c0edw 0x494c4a12w 0x2aba1815w 0x0b567f14w 0x4bf598c9w 0x071f2da8w)) (fp2 (fe 0xcbb6ba6aw 0xa0e69e33w 0x40f91a84w 0x7d57558dw 0x8e7b0d4dw 0x6ce87423w 0x8f3a1f5dw 0x0a2801ffw) (fe 0xe41b9f95w 0x9bf6a340w 0xb6d021c8w 0xfd20846dw 0x68bf2ca6w 0x1c1689f9w 0x21ecd080w 0x0178eac0w))
+def t2RelrefVkIc0 : Pt1 := pt1 (fe 0xdf63ccdaw 0xeeb651a8w 0xd563930cw 0xa274ce5fw 0x8741d8edw 0x94d7e77fw 0x105cd4f3w 0x1c554088w) (fe 0x71ad9f84w 0x0d2b085cw 0xa90c3b94w 0xe50c0352w 0xf169f6a2w 0x41549996w 0x95412c1bw 0x1d2e6493w)
+def t2RelrefVkIc1 : Pt1 := pt1 (fe 0xabff4d10w 0xc2e7e7f9w 0xea2c691fw 0x23a9e5c3w 0x1c7c58c0w 0xc703261cw 0x3da3c0adw 0x06575d97w) (fe 0x8a699e71w 0x8dbd5faew 0xe069e5b3w 0xcabba9bcw 0x2e590557w 0x04974b19w 0x8fc15ffcw 0x24315238w)
+def t2RelrefPrfA : Pt1 := pt1 (fe 0x94ed70a4w 0xa069878ew 0xba6c579dw 0xa72945f3w 0x4338cd18w 0x22a63572w 0xdb2c6953w 0x1dc1216ew) (fe 0xd6c41f97w 0x16cee171w 0x0089bac4w 0x3b729f98w 0xdb8fa144w 0x7bbd39aew 0xa80f0f89w 0x159fc095w)
+def t2RelrefPrfB : Pt2 := pt2 (fp2 (fe 0x109a2cdcw 0x71bd852fw 0xa80a86a4w 0x33fc1e3ew 0x9ea3fc8bw 0xe26c7902w 0x9b6669e5w 0x11bdec5cw) (fe 0x7d6f76f6w 0x8b492b9dw 0x24ebf261w 0xeee0eb31w 0x11d549c1w 0x36fcf1fbw 0xba85f22cw 0x2125eb1bw)) (fp2 (fe 0x718f551dw 0xf1d6593cw 0xd3a9c0a2w 0x2d6c68c2w 0x48633837w 0xe37a5757w 0x444d1741w 0x1c2b257aw) (fe 0x64f3b238w 0x7720eb00w 0xf485e8c8w 0x33471eaew 0x456d8f90w 0x795045edw 0xe2e8890fw 0x1168fdc0w))
+def t2RelrefPrfC : Pt1 := pt1 (fe 0xaf71ca75w 0x0a0450b1w 0xbe04c2d0w 0x082be6c8w 0x2a881758w 0xb973bdf5w 0xc03fa795w 0x2df4bcc9w) (fe 0x64850d19w 0xcfb090cdw 0xd0f095e9w 0x9440ee8bw 0xdd5f05f3w 0xfb67e959w 0x4734d1a3w 0x1525a935w)
+def t2RelrefPub0 : Fe := fe 0xbc03631bw 0xa2556f0dw 0xa7fef20fw 0xfcc14270w 0x353a243bw 0xb66cbb36w 0x7cd3a54cw 0x0e35964bw
+def t2RelrefVk : G16Vk := g16Vk t2RelrefVkAlpha t2RelrefVkBeta t2RelrefVkGamma t2RelrefVkDelta t2RelrefVkIc0 (icNext t2RelrefVkIc1 icEnd)
+def t2RelrefDig : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := t2Is t2RelrefPub0
+def t2RelrefPrf : Sum Unit Unit := g16Verify t2RelrefVk (pbNext t2RelrefPub0 pbEnd) t2RelrefPrfA t2RelrefPrfB t2RelrefPrfC
+--
+-- elig: test/noir/t2/elig.
+def t2EligVkAlpha : Pt1 := pt1 (fe 0xbe6df2e2w 0x22f599a2w 0xb16c643bw 0xdbea33fbw 0x07949d05w 0x41749d55w 0xe302d9dfw 0x2d4d9aa7w) (fe 0x004d1926w 0xf076caffw 0x19230301w 0xce89830aw 0x209fe345w 0x61d8ec60w 0x3c37ceb0w 0x14bedd50w)
+def t2EligVkBeta : Pt2 := pt2 (fp2 (fe 0xc13db7abw 0x0213bc7fw 0xe071241ew 0x7dd68bc0w 0x2bf50184w 0x74d0d673w 0xad4c7983w 0x0e187847w) (fe 0x3bf3060cw 0xa9794cbcw 0x53f2decaw 0xd38480a6w 0x8877f182w 0xafc985f8w 0xcbf776d1w 0x0967032fw)) (fp2 (fe 0x7ad0cec8w 0xd57f0654w 0x3eea05a9w 0xf896b7c6w 0x4d2f9192w 0x313123d2w 0xa457a8c7w 0x1739c1b1w) (fe 0x112346a7w 0x9da69a4dw 0x6b7a0d37w 0xaafddec4w 0xd93f8c3cw 0x99f5e847w 0xe08a704aw 0x304cfbd1w))
+def t2EligVkGamma : Pt2 := pt2 (fp2 (fe 0xd992f6edw 0x46debd5cw 0xf75edaddw 0x674322d4w 0x5e5c4479w 0x426a0066w 0x121f1e76w 0x1800deefw) (fe 0xaef312c2w 0x97e485b7w 0x35a9e712w 0xf1aa4933w 0x31fb5d25w 0x7260bfb7w 0x920d483aw 0x198e9393w)) (fp2 (fe 0x66fa7daaw 0x4ce6cc01w 0x0c43d37bw 0xe3d1e769w 0x8dcb408fw 0x4aab7180w 0xdb8c6debw 0x12c85ea5w) (fe 0xd122975bw 0x55acdadcw 0x70b38ef3w 0xbc4b3133w 0x690c3395w 0xec9e99adw 0x585ff075w 0x090689d0w))
+def t2EligVkDelta : Pt2 := pt2 (fp2 (fe 0x0df2b0cbw 0x86af3cb9w 0xb5312820w 0x288101d7w 0x01c8268cw 0x2cc26a10w 0x13021b09w 0x0ba66d47w) (fe 0x6c4c260fw 0xb8c9d1c1w 0x50de0b05w 0xe2dcad9ew 0xde683f44w 0x98c99ba2w 0x85dd0806w 0x1cabd048w)) (fp2 (fe 0x56ec418fw 0x38a1c761w 0xbb9c5debw 0x39e1b997w 0xb8159615w 0x8e9deb55w 0x93c66f9fw 0x1f92e890w) (fe 0x66681775w 0x9e6dd877w 0x0e0fd797w 0x7305d96cw 0x1f34ba93w 0x03e54564w 0xf19c94f5w 0x1a2f8061w))
+def t2EligVkIc0 : Pt1 := pt1 (fe 0xfecdf20aw 0x2119a6c6w 0x4b7d7412w 0xa3fd0326w 0x4c04cb66w 0xe92cffd1w 0x6768557fw 0x2123ce49w) (fe 0xcd0698a4w 0x32766d83w 0x11941f4fw 0xe883c024w 0x8275044dw 0x06ee639aw 0x6e005725w 0x0059b9cdw)
+def t2EligVkIc1 : Pt1 := pt1 (fe 0x7df73077w 0x97c3c6aew 0x69b08f0ew 0xc5333413w 0x0e2d1882w 0x4d237401w 0x33a48c54w 0x29ae5ed1w) (fe 0x5d32485aw 0x754c0cb0w 0x601a71adw 0xe09f3e69w 0xe3be1102w 0xab07dd14w 0x2b764114w 0x24224e82w)
+def t2EligPrfA : Pt1 := pt1 (fe 0xe84150d7w 0x69bf30c1w 0x8b0ca43dw 0x3e56a994w 0x439e71e2w 0x598555aaw 0x51813ad2w 0x153fe9ebw) (fe 0xea28a13dw 0x08a92b0ew 0x47cfd541w 0xa00bfb2dw 0xdc36a373w 0x0e9e8fb6w 0x3e7128a5w 0x0b661376w)
+def t2EligPrfB : Pt2 := pt2 (fp2 (fe 0x24bd12d2w 0xe6413f05w 0x2814f8f5w 0x734be392w 0xc5994e5aw 0x32366d92w 0xd9416c48w 0x127baf84w) (fe 0xff3983a2w 0x06a646c3w 0xecd5f0a6w 0x68777611w 0x4e8cc16cw 0x00880802w 0x80030bd7w 0x0ac3214aw)) (fp2 (fe 0x5a6064f5w 0x30c08962w 0x77a573a0w 0x74d8f401w 0xe97fa8b8w 0x82034efbw 0xad8defedw 0x19a196a5w) (fe 0xb36469aew 0x9f1c1786w 0xfc316f40w 0x68a8a930w 0x9ac3d1cfw 0xaa8c232fw 0x0766d600w 0x130839b6w))
+def t2EligPrfC : Pt1 := pt1 (fe 0x9a8ccee2w 0x3001c68bw 0x3cfb13caw 0x6d47ef18w 0xf4520cebw 0x62f0d3caw 0x238dd109w 0x2cdd5bd8w) (fe 0xd39bd5e2w 0x3229cf8aw 0x98e2a588w 0x0b9fcb26w 0x1bdbd47cw 0x8f51931ew 0xfcaf3ebfw 0x05cddc87w)
+def t2EligPub0 : Fe := fe 0x8af0f891w 0xae04cd7bw 0x248e6382w 0xaaeaa862w 0xb473887bw 0x5ffc7f15w 0x42d55292w 0x300de2f0w
+def t2EligVk : G16Vk := g16Vk t2EligVkAlpha t2EligVkBeta t2EligVkGamma t2EligVkDelta t2EligVkIc0 (icNext t2EligVkIc1 icEnd)
+def t2EligDig : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := t2Is t2EligPub0
+def t2EligPrf : Sum Unit Unit := g16Verify t2EligVk (pbNext t2EligPub0 pbEnd) t2EligPrfA t2EligPrfB t2EligPrfC
+--
+-- share: test/noir/t2/share.
+def t2ShareVkAlpha : Pt1 := pt1 (fe 0xbe6df2e2w 0x22f599a2w 0xb16c643bw 0xdbea33fbw 0x07949d05w 0x41749d55w 0xe302d9dfw 0x2d4d9aa7w) (fe 0x004d1926w 0xf076caffw 0x19230301w 0xce89830aw 0x209fe345w 0x61d8ec60w 0x3c37ceb0w 0x14bedd50w)
+def t2ShareVkBeta : Pt2 := pt2 (fp2 (fe 0xc13db7abw 0x0213bc7fw 0xe071241ew 0x7dd68bc0w 0x2bf50184w 0x74d0d673w 0xad4c7983w 0x0e187847w) (fe 0x3bf3060cw 0xa9794cbcw 0x53f2decaw 0xd38480a6w 0x8877f182w 0xafc985f8w 0xcbf776d1w 0x0967032fw)) (fp2 (fe 0x7ad0cec8w 0xd57f0654w 0x3eea05a9w 0xf896b7c6w 0x4d2f9192w 0x313123d2w 0xa457a8c7w 0x1739c1b1w) (fe 0x112346a7w 0x9da69a4dw 0x6b7a0d37w 0xaafddec4w 0xd93f8c3cw 0x99f5e847w 0xe08a704aw 0x304cfbd1w))
+def t2ShareVkGamma : Pt2 := pt2 (fp2 (fe 0xd992f6edw 0x46debd5cw 0xf75edaddw 0x674322d4w 0x5e5c4479w 0x426a0066w 0x121f1e76w 0x1800deefw) (fe 0xaef312c2w 0x97e485b7w 0x35a9e712w 0xf1aa4933w 0x31fb5d25w 0x7260bfb7w 0x920d483aw 0x198e9393w)) (fp2 (fe 0x66fa7daaw 0x4ce6cc01w 0x0c43d37bw 0xe3d1e769w 0x8dcb408fw 0x4aab7180w 0xdb8c6debw 0x12c85ea5w) (fe 0xd122975bw 0x55acdadcw 0x70b38ef3w 0xbc4b3133w 0x690c3395w 0xec9e99adw 0x585ff075w 0x090689d0w))
+def t2ShareVkDelta : Pt2 := pt2 (fp2 (fe 0x47cdc207w 0x9468fdbaw 0x250db834w 0x07833ca4w 0xd22c8370w 0x357dbe4aw 0x3c0e7903w 0x2c3f391fw) (fe 0x66053b07w 0x24bad173w 0x437705cew 0x387265b7w 0xf5e5e412w 0xbc054f55w 0x72198f2fw 0x00a29fefw)) (fp2 (fe 0x3ea46df4w 0xc16daf20w 0x943c33d2w 0x12c57c56w 0x17479d1fw 0x47a2a823w 0xa72f6c12w 0x177afe45w) (fe 0x7a2f7efew 0x8d5c506fw 0x2e3d8066w 0xf206e0e0w 0x997d3b47w 0x9f3bb7e7w 0xbb061677w 0x05c667f2w))
+def t2ShareVkIc0 : Pt1 := pt1 (fe 0xcf130cc7w 0xdeee03faw 0x77ab28dcw 0xccd54fb7w 0x4cbc6079w 0x25a9f219w 0xd82568c8w 0x05ea6041w) (fe 0x421b5356w 0xa52d7c81w 0x88385aa3w 0x8bea2baaw 0xace5fa7aw 0xe2a40916w 0xbdd82b59w 0x101d201bw)
+def t2ShareVkIc1 : Pt1 := pt1 (fe 0x76244629w 0x6ac5244aw 0x6535ced5w 0xb3c82643w 0xa9a34de2w 0x5a92acbaw 0x3be15137w 0x01cdcbefw) (fe 0x5c98e654w 0x398d314cw 0x77d3d209w 0x030a1e49w 0x8e6ed847w 0x5809d0d1w 0x3d2f5cf6w 0x1713dd58w)
+def t2SharePrfA : Pt1 := pt1 (fe 0x41731134w 0x0d9b8f14w 0x654d0665w 0x395bdd2dw 0xa9a0ae0cw 0x8f7026f3w 0x647727c4w 0x0f34773dw) (fe 0x29652f82w 0xd56fa92bw 0x5f69a355w 0x0c8af76aw 0x4d036ae0w 0xfa2c4cc5w 0x887cee66w 0x1fb27bf5w)
+def t2SharePrfB : Pt2 := pt2 (fp2 (fe 0xa0cd3a8bw 0x61a44575w 0x4fb0c3d7w 0xf35fc9d2w 0x5aaa96a9w 0x4e4f7c54w 0xa3955c50w 0x2eee185bw) (fe 0x05fc5375w 0x895733e1w 0x3ecb0c00w 0x7e5f2917w 0x060d7590w 0x6216f07cw 0x13d3339cw 0x192b570aw)) (fp2 (fe 0x5e93f941w 0xe8b5657fw 0x86aa46bew 0xd469a4cdw 0x6ecb71aew 0x81585e98w 0xca0efeeaw 0x0fe4e2ebw) (fe 0x734f7367w 0x377b571cw 0x9c79b5e4w 0x2b81faa8w 0x045497b4w 0xd8f278d9w 0x88cf5de9w 0x1c5be1c3w))
+def t2SharePrfC : Pt1 := pt1 (fe 0xd655fa5ew 0x2c3cc6a2w 0xcfb162faw 0x2010332aw 0x0a60bb92w 0x7c4de186w 0x63efee93w 0x05ec9de8w) (fe 0xe875f66fw 0x6220519ew 0xf3267f9dw 0xb3633bc5w 0x6bde40edw 0x9162180cw 0xff158bb7w 0x1b2064f7w)
+def t2SharePub0 : Fe := fe 0x533e06a6w 0xeb650811w 0x2bf7fa8ew 0x9e192f66w 0x357d1de7w 0xff63a97fw 0x3abb882cw 0x2201ed75w
+def t2ShareVk : G16Vk := g16Vk t2ShareVkAlpha t2ShareVkBeta t2ShareVkGamma t2ShareVkDelta t2ShareVkIc0 (icNext t2ShareVkIc1 icEnd)
+def t2ShareDig : Word -> Word -> Word -> Word -> Word -> Word -> Word -> Word -> Nat := t2Is t2SharePub0
+def t2SharePrf : Sum Unit Unit := g16Verify t2ShareVk (pbNext t2SharePub0 pbEnd) t2SharePrfA t2SharePrfB t2SharePrfC
+--
+-- inl: the swap proof with the public input of attest.
+def t2SwapPrfBad : Sum Unit Unit := g16Verify t2SwapVk (pbNext t2AttestPub0 pbEnd) t2SwapPrfA t2SwapPrfB t2SwapPrfC
+-- inl: the attest proof with the public input of swap.
+def t2AttestPrfBad : Sum Unit Unit := g16Verify t2AttestVk (pbNext t2SwapPub0 pbEnd) t2AttestPrfA t2AttestPrfB t2AttestPrfC

@@ -1,0 +1,7 @@
+[32;22m[INFO]  [39;1msnarkJS[0m: Curve: bn-128
+[32;22m[INFO]  [39;1msnarkJS[0m: # of Wires: 20638
+[32;22m[INFO]  [39;1msnarkJS[0m: # of Constraints: 8007
+[32;22m[INFO]  [39;1msnarkJS[0m: # of Private Inputs: 14
+[32;22m[INFO]  [39;1msnarkJS[0m: # of Public Inputs: 1
+[32;22m[INFO]  [39;1msnarkJS[0m: # of Labels: 20638
+[32;22m[INFO]  [39;1msnarkJS[0m: # of Outputs: 0

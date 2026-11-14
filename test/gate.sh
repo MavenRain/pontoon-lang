@@ -160,6 +160,31 @@ else
   fail=$((fail + 1))
 fi
 
+# The t2 golden proofs (S8c2b): test/noir/t2 holds the 6 pontoon circuits. A
+# circuit with 1 public input gives 10 `def` lines. Each dir must give exit 0
+# and 10 `def` lines, and these lines must be equal to the defs of the same
+# name in test/crypto/t2.lang (the cmp row of each dir).
+noirt2=0
+for pair in swap:t2Swap attest:t2Attest quote:t2Quote relref:t2Relref elig:t2Elig share:t2Share; do
+  dir=${pair%%:*}
+  name=${pair#*:}
+  status=0
+  build/cryptotool noir "$name" "test/noir/t2/$dir" >"$tmp/noir.txt" 2>"$tmp/err" || status=$?
+  rg '^def ' "$tmp/noir.txt" >"$tmp/noirdefs.txt" || true
+  defs=$(rg -c '^def ' "$tmp/noir.txt" || true)
+  rg "^def $name(Vk(Alpha|Beta|Gamma|Delta|Ic[0-9])|Prf[ABC]|Pub[0-9]) " test/crypto/t2.lang >"$tmp/t2.txt" || true
+  if [ "$status" -ne 0 ] || [ "$defs" != "10" ]; then
+    echo "FAIL noir t2 $dir: want exit 0 and 10 def lines, got exit $status and ${defs:-0}: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  elif cmp -s "$tmp/noirdefs.txt" "$tmp/t2.txt"; then
+    noirt2=$((noirt2 + 1))
+  else
+    echo "FAIL noir t2 cmp $dir: the $name defs of build/cryptotool and test/crypto/t2.lang differ"
+    fail=$((fail + 1))
+  fi
+done
+echo "noir t2: $noirt2 golden proofs passed, defs equal to test/crypto/t2.lang"
+
 # eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval examples/entries.lang
 # NAME ARGS` must exit STATUS and print `langc: CODE: NAME: ...` on stderr.
 eval_refused() {

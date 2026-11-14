@@ -1126,6 +1126,23 @@ def natFe : Nat -> Fe := fun (n : Nat) => fold (fun (ih : Fe) => feAdd frMod ih 
 -- psChallenge reads a canonical message.
 def hsMsg : Fe -> Fe -> Fe -> Fe :=
   fun (t : Fe) (x : Fe) (y : Fe) => feFromMont frMod (poseidon2 frMod psMdsFr psRcsFr t (poseidon2 frMod psMdsFr psRcsFr x y))
+-- A Merkle path (S8c2b, Q-S8c2b-1 (a)), leaf level first. mkSib is the
+-- sibling at the level, in Montgomery form. mkRight is inr when the current
+-- node is the right child (the index bit 1 of the gavel circuit).
+family MkPath := mkEnd | mkStep (mkSib : Fe) (mkRight : Sum Unit Unit) (mkRest : MkPath)
+-- mkNode cur sib r is the node hash hsMsg (4, left, right). cur and sib are
+-- in Montgomery form. The result is canonical.
+def mkNode : Fe -> Fe -> Sum Unit Unit -> Fe :=
+  fun (cur : Fe) (sib : Fe) (r : Sum Unit Unit) => elim (fun (k : Sum Unit Unit) => Fe) (fun (u : Unit) => hsMsg (natFe 4) cur sib) (fun (u : Unit) => hsMsg (natFe 4) sib cur) r
+-- mkRoot leaf p is the root over p. leaf is canonical (an hsMsg result),
+-- thus each level applies feToMont before mkNode. The root is canonical.
+def mkRoot : Fe -> MkPath -> Fe :=
+  fun (leaf : Fe) (p : MkPath) => (elim (fun (q : MkPath) => Fe -> Fe) (fun (cur : Fe) => cur) (fun (sib : Fe) (r : Sum Unit Unit) (rest : MkPath) (ih : Fe -> Fe) => fun (cur : Fe) => ih (mkNode (feToMont frMod cur) sib r)) p) leaf
+-- The digest chain (S8c2b): d1 = hsMsg (tag, v1, v2) and d(i+1) = hsMsg (d(i),
+-- v(2i+1), v(2i+2)). d(i) is canonical, thus dgStep applies feToMont to it.
+-- An odd last input pairs with feZero.
+def dgStep : Fe -> Fe -> Fe -> Fe :=
+  fun (d : Fe) (x : Fe) (y : Fe) => hsMsg (feToMont frMod d) x y
 -- The test fixtures (S8b2). fxKeyK is the key K G of the secret key K (1 to
 -- 4). fxAmK<K>R and fxAmK<K>S are the signature (R, s) of the key K (1 to 3)
 -- on the amend message hsMsg (2, 9, 5), with each input in Montgomery form:
@@ -1408,6 +1425,47 @@ def atT1 : BridgeRule -> Attestation -> Height -> Sum Unit Unit :=
   fun (b : BridgeRule) (a : Attestation) (tip : Height) => option sNo (fun (h : Height) => htLe h tip) (htAdd (atHeight a) (brDepth b))
 def atT2 : NfSet -> Attestation -> Sum Unit Unit :=
   fun (s : NfSet) (a : Attestation) => sNot (nfIn (atNull a) s)
+-- The sorted nullifier tree (S8c2b, Q-S8c2b-2 (b)). nfIns n s puts n in
+-- front of the first value v of s with n <= v. Thus nfIns keeps a set in
+-- increasing order. nfSort s is s in increasing order.
+def nfIns : Nullifier -> NfSet -> NfSet :=
+  fun (n : Nullifier) (s : NfSet) => elim (fun (t : NfSet) => NfSet) (nfWith n nfNone) (fun (h : Nullifier) (t : NfSet) (ih : NfSet) => elim (fun (k : Sum Unit Unit) => NfSet) (fun (u : Unit) => nfWith h ih) (fun (u : Unit) => nfWith n (nfWith h t)) (flagSum (natLe (nullifierNat n) (nullifierNat h)))) s
+def nfSort : NfSet -> NfSet :=
+  fun (s : NfSet) => elim (fun (t : NfSet) => NfSet) nfNone (fun (h : Nullifier) (t : NfSet) (ih : NfSet) => nfIns h ih) s
+-- nfFirst s is the first value of s, or 0 when s is empty.
+def nfFirst : NfSet -> Nat :=
+  fun (s : NfSet) => elim (fun (t : NfSet) => Nat) 0 (fun (h : Nullifier) (t : NfSet) (ih : Nat) => nullifierNat h) s
+-- nfLeaf v next is the leaf hsMsg (14, v, next) of a slot.
+def nfLeaf : Nat -> Nat -> Fe := fun (v : Nat) (nx : Nat) => hsMsg (natFe 14) (natFe v) (natFe nx)
+-- The slot list of a sorted set (v1, ..., vk): slot 0 is (0, v1), slot i is
+-- (vi, v(i+1)) and slot k is (vk, 0). Each slot is its leaf.
+family SlList := slNil | slCons (slHead : Fe) (slTail : SlList)
+def nfSlotsOf : NfSet -> SlList :=
+  fun (s : NfSet) => elim (fun (t : NfSet) => SlList) slNil (fun (h : Nullifier) (t : NfSet) (ih : SlList) => slCons (nfLeaf (nullifierNat h) (nfFirst t)) ih) s
+def nfSlots : NfSet -> SlList := fun (s : NfSet) => slCons (nfLeaf 0 (nfFirst s)) (nfSlotsOf s)
+-- slAt l i is slot i of l, or feZero after the end of l (an empty slot has
+-- no hash).
+def slTl : SlList -> SlList := fun (l : SlList) => elim (fun (q : SlList) => SlList) slNil (fun (h : Fe) (t : SlList) (ih : SlList) => t) l
+def slHd : SlList -> Fe := fun (l : SlList) => elim (fun (q : SlList) => Fe) feZero (fun (h : Fe) (t : SlList) (ih : Fe) => h) l
+def slAt : SlList -> Nat -> Fe := fun (l : SlList) (i : Nat) => slHd (fold (fun (q : SlList) => slTl q) l i)
+-- nfNode a b is the node hash of two canonical children.
+def nfNode : Fe -> Fe -> Fe := fun (a : Fe) (b : Fe) => hsMsg (natFe 4) (feToMont frMod a) (feToMont frMod b)
+def nfPair : SlList -> Nat -> Nat -> Fe := fun (l : SlList) (i : Nat) (j : Nat) => nfNode (slAt l i) (slAt l j)
+-- nfRoot4 s is the root of 4 levels over the 16 slots of nfSort s. It reads
+-- the slots 0 to 15 only. Thus a set of more than 15 values loses the slots
+-- after slot 15 (an OI row: the tree capacity).
+def nfRoot4 : NfSet -> Fe :=
+  fun (s : NfSet) => (fun (l : SlList) => nfNode (nfNode (nfNode (nfPair l 0 1) (nfPair l 2 3)) (nfNode (nfPair l 4 5) (nfPair l 6 7))) (nfNode (nfNode (nfPair l 8 9) (nfPair l 10 11)) (nfNode (nfPair l 12 13) (nfPair l 14 15)))) (nfSlots (nfSort s))
+-- A low leaf (the slot below a non-member n): nlValue < n < nlNext, or
+-- nlValue < n and nlNext = 0 (n is above the last value).
+family NfLow := nfLowOf (nlValue : Nullifier) (nlNext : Nullifier)
+-- atT2x root a low p is T2 against a tree root: the leaf of low with the
+-- path p gives root, and atNull a is strictly between the values of low.
+def atT2x : Fe -> Attestation -> NfLow -> MkPath -> Sum Unit Unit :=
+  fun (root : Fe) (a : Attestation) (low : NfLow) (p : MkPath) =>
+    sAnd (feEq (mkRoot (nfLeaf (nullifierNat (nlValue low)) (nullifierNat (nlNext low))) p) root)
+      (sAnd (sNot (flagSum (natLe (nullifierNat (atNull a)) (nullifierNat (nlValue low)))))
+        (sOr (sNot (flagSum (natLe (nullifierNat (nlNext low)) (nullifierNat (atNull a))))) (flagSum (natEq (nullifierNat (nlNext low)) 0))))
 def atDue : BridgeRule -> Height -> Height :=
   fun (b : BridgeRule) (cur : Height) => option cur (fun (h : Height) => h) (htAdd cur (brDelay b))
 def atTail2 : BridgeRule -> NfSet -> Attestation -> Height -> Verdict Move :=
@@ -1666,6 +1724,110 @@ family PoolSet := psNil | psCons (psHead : PoolSpec) (psTail : PoolSet)
 family Closes := clNil | clCons (clDomain : Domain) (clToken : Token) (clRest : Closes)
 def keyEq : Key -> Key -> Sum Unit Unit := fun (a b : Key) => scPtEq (keyPt a) (keyPt b)
 def rootEq : Root -> Root -> Sum Unit Unit := fun (a b : Root) => flagSum (natEq (rootNat a) (rootNat b))
+-- The elig relation of the gavel circuit (S8c2b, D4). The 4 witness words
+-- are in Montgomery form. blSecret is C_u, blLeaf is the deposit leaf,
+-- blHandle is the handle hu and blCm is the bid commitment cm. Each is an
+-- hsMsg result, thus canonical.
+family Ballot := ballotOf (blRho : Fe) (blId : Fe) (blWeight : Fe) (blVote : Fe)
+def blSecret : Ballot -> Fe := fun (b : Ballot) => hsMsg (natFe 7) (blRho b) feZero
+def blLeaf : Ballot -> Fe := fun (b : Ballot) => hsMsg (natFe 3) (blWeight b) (feToMont frMod (blSecret b))
+def blHandle : Ballot -> Fe := fun (b : Ballot) => hsMsg (natFe 5) (blRho b) (blId b)
+def blCm : Ballot -> Fe := fun (b : Ballot) => hsMsg (natFe 6) (blVote b) (feToMont frMod (blSecret b))
+-- eligT root hu cm b p: the leaf of b with the path p gives root, and the
+-- handle and the commitment of b are hu and cm (3 canonical words).
+def eligT : Fe -> Fe -> Fe -> Ballot -> MkPath -> Sum Unit Unit :=
+  fun (root : Fe) (hu : Fe) (cm : Fe) (b : Ballot) (p : MkPath) => sAnd (feEq (mkRoot (blLeaf b) p) root) (sAnd (feEq (blHandle b) hu) (feEq (blCm b) cm))
+-- shStubT hid idx cm w is yes when w = hid + 2 idx + 3 cm in Fr. The 4 words
+-- are in one form. The sum is linear, thus each form gives the same result.
+def shStubT : Fe -> Fe -> Fe -> Fe -> Sum Unit Unit :=
+  fun (hid : Fe) (idx : Fe) (cm : Fe) (w : Fe) => feEq (feAdd frMod hid (feAdd frMod (feAdd frMod idx idx) (feAdd frMod cm (feAdd frMod cm cm)))) w
+-- The public digests of the 6 circuits (S8c2b, survey sec 3). Each input
+-- goes in as a Montgomery word: natFe of a Nat, 0 or 1 for a Side, a Sum or
+-- a MoveState tag (inl and the first constructor are 0), and feToMont of a
+-- canonical word. The tags: swap 8, attest 9, quote 10, relref 11, elig 12,
+-- share 13. A MoveState is 2 words: (0, 0) for mvAttested, (1, out) for
+-- mvQuoted out.
+def dgAm : Amount -> Fe := fun (a : Amount) => natFe (amountNat a)
+def dgHt : Height -> Fe := fun (h : Height) => natFe (heightNat h)
+def dgDm : Domain -> Fe := fun (d : Domain) => natFe (domainNat d)
+def dgTk : Token -> Fe := fun (t : Token) => natFe (tokenNat t)
+def dgNf : Nullifier -> Fe := fun (n : Nullifier) => natFe (nullifierNat n)
+def dgCmt : Commitment -> Fe := fun (c : Commitment) => natFe (commitmentNat c)
+def dgSh : Shares -> Fe := fun (s : Shares) => natFe (sharesNat s)
+def dgSide : Side -> Fe := fun (s : Side) => elim (fun (k : Side) => Fe) (natFe 0) (natFe 1) s
+def dgSum : Sum Unit Unit -> Fe := fun (s : Sum Unit Unit) => elim (fun (k : Sum Unit Unit) => Fe) (fun (u : Unit) => natFe 0) (fun (u : Unit) => natFe 1) s
+def dgMvTag : MoveState -> Fe := fun (s : MoveState) => elim (fun (k : MoveState) => Fe) (natFe 0) (fun (o : Amount) => natFe 1) s
+def dgMvOut : MoveState -> Fe := fun (s : MoveState) => elim (fun (k : MoveState) => Fe) (natFe 0) (fun (o : Amount) => dgAm o) s
+-- swap: 12 inputs, the rule (keep, cap), the pool (domain, token, asset,
+-- credit, shares) and the swap (side, in, net, out, new).
+def dgSwap : PoolRule -> Pool -> Swap -> Fe :=
+  fun (r : PoolRule) (pl : Pool) (sw : Swap) =>
+    dgStep (dgStep (dgStep (dgStep (dgStep
+      (hsMsg (natFe 8) (dgAm (prKeep r)) (dgAm (prCap r)))
+      (dgDm (plDomain pl)) (dgTk (plToken pl)))
+      (dgAm (plAsset pl)) (dgAm (plCredit pl)))
+      (dgSh (plShares pl)) (dgSide (swSide sw)))
+      (dgAm (swIn sw)) (dgAm (swNet sw)))
+      (dgAm (swOut sw)) (dgAm (swNew sw))
+-- attest: 14 inputs, the rule (depth, delay), the nullifier root, the 9
+-- attestation fields, tip and cur.
+def dgAttest : BridgeRule -> Fe -> Attestation -> Height -> Height -> Fe :=
+  fun (b : BridgeRule) (root : Fe) (a : Attestation) (tip : Height) (cur : Height) =>
+    dgStep (dgStep (dgStep (dgStep (dgStep (dgStep
+      (hsMsg (natFe 9) (dgHt (brDepth b)) (dgHt (brDelay b)))
+      (feToMont frMod root) (dgDm (atDomain a)))
+      (dgTk (atToken a)) (dgHt (atHeight a)))
+      (dgAm (atAmount a)) (dgCmt (atTo a)))
+      (dgNf (atNull a)) (dgDm (atDstDomain a)))
+      (dgTk (atDstToken a)) (dgAm (atFloor a)))
+      (dgHt tip) (dgHt cur)
+-- quote: 37 inputs, the 2 rules (src, dst), the 2 pools (src, dst), the move
+-- (9 attestation fields, the 2 state words, due), the quote (2 swaps) and cur.
+def dgQuote : PoolRule -> PoolRule -> Pool -> Pool -> Move -> Quote -> Height -> Fe :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) =>
+    dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep (dgStep
+      (hsMsg (natFe 10) (dgAm (prKeep rs)) (dgAm (prCap rs)))
+      (dgAm (prKeep rd)) (dgAm (prCap rd)))
+      (dgDm (plDomain ps)) (dgTk (plToken ps)))
+      (dgAm (plAsset ps)) (dgAm (plCredit ps)))
+      (dgSh (plShares ps)) (dgDm (plDomain pd)))
+      (dgTk (plToken pd)) (dgAm (plAsset pd)))
+      (dgAm (plCredit pd)) (dgSh (plShares pd)))
+      (dgDm (atDomain (mvAtt m))) (dgTk (atToken (mvAtt m))))
+      (dgHt (atHeight (mvAtt m))) (dgAm (atAmount (mvAtt m))))
+      (dgCmt (atTo (mvAtt m))) (dgNf (atNull (mvAtt m))))
+      (dgDm (atDstDomain (mvAtt m))) (dgTk (atDstToken (mvAtt m))))
+      (dgAm (atFloor (mvAtt m))) (dgMvTag (mvState m)))
+      (dgMvOut (mvState m)) (dgHt (mvDue m)))
+      (dgSide (swSide (qtSrc q))) (dgAm (swIn (qtSrc q))))
+      (dgAm (swNet (qtSrc q))) (dgAm (swOut (qtSrc q))))
+      (dgAm (swNew (qtSrc q))) (dgSide (swSide (qtDst q))))
+      (dgAm (swIn (qtDst q))) (dgAm (swNet (qtDst q))))
+      (dgAm (swOut (qtDst q))) (dgAm (swNew (qtDst q))))
+      (dgHt cur) feZero
+-- relref: 14 inputs, the mode (inl release, inr refund), the move (12) and cur.
+def dgRelref : Sum Unit Unit -> Move -> Height -> Fe :=
+  fun (mode : Sum Unit Unit) (m : Move) (cur : Height) =>
+    dgStep (dgStep (dgStep (dgStep (dgStep (dgStep
+      (hsMsg (natFe 11) (dgSum mode) (dgDm (atDomain (mvAtt m))))
+      (dgTk (atToken (mvAtt m))) (dgHt (atHeight (mvAtt m))))
+      (dgAm (atAmount (mvAtt m))) (dgCmt (atTo (mvAtt m))))
+      (dgNf (atNull (mvAtt m))) (dgDm (atDstDomain (mvAtt m))))
+      (dgTk (atDstToken (mvAtt m))) (dgAm (atFloor (mvAtt m))))
+      (dgMvTag (mvState m)) (dgMvOut (mvState m)))
+      (dgHt (mvDue m)) (dgHt cur)
+-- elig: 3 inputs, the canonical root, hu and cm.
+def dgElig : Fe -> Fe -> Fe -> Fe :=
+  fun (root : Fe) (hu : Fe) (cm : Fe) =>
+    dgStep
+      (hsMsg (natFe 12) (feToMont frMod root) (feToMont frMod hu))
+      (feToMont frMod cm) feZero
+-- share: 3 inputs, the id (a Montgomery word), the index and the canonical cm.
+def dgShare : Fe -> Nat -> Fe -> Fe :=
+  fun (hid : Fe) (idx : Nat) (cm : Fe) =>
+    dgStep
+      (hsMsg (natFe 13) hid (natFe idx))
+      (feToMont frMod cm) feZero
 def htInc : Height -> Height := fun (h : Height) => option h (fun (x : Height) => x) (htAdd h (heightOf 1))
 def shAddD : Shares -> Shares -> Shares := fun (a b : Shares) => option a (fun (n : Shares) => n) (shAdd a b)
 -- The certificate (Q-S8-1 (a)). sgOk is the Schnorr check of

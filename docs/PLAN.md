@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S8c2b (the 6 pontoon Noir circuits, Q-S8c2-3 (c), with the digest statement, Q-S8c2-4).
+Status: S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S8d (ChaCha20 and the seed input, Q-S1-4 (a), and the MPC output check).
 
 ## 1. Rulings and questions
 
@@ -136,9 +136,13 @@ Status: S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` 
 | 2026-11-11 | Q-S8c-5 (a) The mutant m8 (the bits of `finalExp`) stays LIVE in S8c: no row runs the full spec loop of `pairCheck`, because it hits the arena limit (the same in gavel-lang). The arena limit does not change. S8c2 adds a C `final_exp` digest row that kills m8. Amended by Q-S8c2-5 (iii): S8c2 adds no `final_exp` row, and m8 stays LIVE. Edits: section 12. | USER, S8c |
 | 2026-11-11 | Q-S8c2-1 (b) Keep Q-S8c-2 (a): S8c2 writes the pontoon Noir circuits by hand, with their verify keys, golden proofs and wrappers; S13 keeps the export only. S8c2 has two commits. S8c2a is the verifier side: the C Groth16 check (the gavel-lang `noir` mode, the `nr_*` reader), the 4 gavel-lang golden dirs as test vectors of the C reader, the gate block and the cmp row. S8c2a adds no tool. S8c2b is the pontoon circuits. Edits: sections 4, 12. | USER, S8c2 |
 | 2026-11-11 | Q-S8c2-2 (c) The tools of S8c2b. Claude writes a generation script from the gavel-lang script with the same pins: nargo 1.0.0-beta.19, Noir-Groth16 4b7caace, snarkjs 0.7.5, circomlibjs 0.1.7, the Noir dependency poseidon v0.1.1 and the Hermez ptau 14 (blake2b pinned). The script reads the gavel-lang tool cache and does not write to it. Claude runs the script; if the permission layer denies the run, the USER runs it. The gate does not run these tools. Edits: section 12. | USER, S8c2 |
-| 2026-11-11 | Q-S8c2-3 (c) S8c2b writes 6 circuits: the swap validity with the pool test, the bridge attest, the move correctness (the quote and 2 swap legs), the release and refund, the ballot eligibility and the TFHE share stub. The eligibility circuit needs a Merkle path def and a ballot def in `domain/domain.lang` first, or a port of the gavel-lang `elig` circuit. The attest circuit needs a design of the non-membership witness. `el_msg`, `elig_rows`, the `EL_*` names, `FX_CM` and the `xhex` field go to S8c2b with the eligibility relation. Edits: section 12. | USER, S8c2 |
+| 2026-11-11 | Q-S8c2-3 (c) S8c2b writes 6 circuits: the swap validity with the pool test, the bridge attest, the move correctness (the quote and 2 swap legs), the release and refund, the ballot eligibility and the TFHE share stub. The eligibility circuit needs a Merkle path def and a ballot def in `domain/domain.lang` first, or a port of the gavel-lang `elig` circuit. The attest circuit needs a design of the non-membership witness. `el_msg`, `elig_rows`, the `EL_*` names, `FX_CM` and the `xhex` field go to S8c2b with the eligibility relation. Amended by Q-S8c2b-4 (a): S8c2b ports `el_msg`, `elig_rows` (with the elig2 cm row), the `EL_*` and `EL2_*` names and `EL_CM` as a literal. `FX_CM`, `xhex`, `StA` and `StL` stay out. Edits: section 12. | USER, S8c2 |
 | 2026-11-11 | Q-S8c2-4 (the digest) Each S8c2b circuit has one public input: the `hsMsg` digest of all its checker inputs. The checker inputs are the witness. The C reader and `NR_PUB_MAX` (8) do not change, and the guest MSM is one scalar multiply. A golden dir gives 8 + 2 x nPublic defs: 10 defs at nPublic = 1. S8c2b checks that the Noir hash, the C `hs_msg` and `hsMsg` give the same digest on one vector, and it checks the constraint count of each circuit against the ptau 14 limit (16384). Edits: section 12. | USER, S8c2 |
 | 2026-11-11 | Q-S8c2-5 (iii) The mutant m8 stays LIVE. Its only site is `finalExp`, and no def calls `finalExp`: the pairing loop calls `finalExpB` with its own bits. A trial row with `finalExp` ran out of the arena (rc 1, `langc: OOM`, max RSS 2.11 GiB). Thus S8c2 adds no `final_exp` row, and the crypto oracle stays at 506 rows. The C `final_exp` keeps its check against f^((p^12 - 1) / r). This amends Q-S8c-5 (a). Edits: sections 4, 12. | USER, S8c2 |
+| 2026-11-12 | Q-S8c2b-1 (a) The eligibility relation: DL defs in the gavel shape at the field level (`MkPath`, `mkRoot`, `Ballot`, `blSecret`, `blLeaf`, `blHandle`, `blCm`, `eligT`), tags 3 to 7, Merkle depth 8. The `elig` circuit is the gavel `main.nr` with the one-digest statement. The C oracle keeps the gavel vector. Edits: section 12. | USER, S8c2b |
+| 2026-11-12 | Q-S8c2b-2 (b) The attest non-membership witness is an indexed Merkle tree of depth 4 (the low leaf). DL gets `nfRoot4`, `NfLow` and `atT2x`. The checker input is the root. Three open items go to section 13 (OI-28 to OI-30). Edits: sections 12, 13. | USER, S8c2b |
+| 2026-11-12 | Q-S8c2b-3 (a) The quote is one circuit (the move tests and the 2 swap legs) with all 37 checker inputs in the digest, on the Hermez ptau 15 with a new blake2b pin. The other 5 circuits use ptau 14. Q-S8c2-3 (c) and Q-S8c2-4 do not change. Edits: section 12. | USER, S8c2b |
+| 2026-11-12 | Q-S8c2b-4 (a) The D6 test data: port `el_msg`, `elig_rows` (with the elig2 cm row), the `EL_*` and `EL2_*` names, and `EL_CM` as a literal. `FX_CM`, `xhex`, `StA` and `StL` stay out. This amends the D6 part of Q-S8c2-3 (c). Edits: section 12. | USER, S8c2b |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -519,6 +523,19 @@ The USER ruled each item on 2026-11-11 (table 1.1). No item is open.
 - Q-S8c2-5 The mutant m8: a `finalExp` row runs out of the arena. (iii)
   m8 stays LIVE. RULED (iii).
 
+### 1.11 Questions for the USER (S8c2b)
+
+The USER ruled each item on 2026-11-12 (table 1.1). No item is open.
+
+- Q-S8c2b-1 The eligibility relation. (a) DL defs in the gavel shape at
+  the field level, Merkle depth 8. RULED (a).
+- Q-S8c2b-2 The attest non-membership witness. (b) An indexed Merkle
+  tree of depth 4 (the low leaf). RULED (b).
+- Q-S8c2b-3 The quote circuit. (a) One circuit with all 37 checker
+  inputs, on the Hermez ptau 15. RULED (a).
+- Q-S8c2b-4 The D6 test data. (a) Port `el_msg`, `elig_rows`, the
+  `EL_*` and `EL2_*` names and `EL_CM` only. RULED (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error. The
@@ -651,8 +668,9 @@ and check. `test/noir/` holds the 4 gavel-lang golden dirs (`elig`,
 `elig2`, `outcome`, `share`) as byte copies: test vectors of the C
 reader, not pontoon relations. The gate checks the 4 golden proofs and
 compares the 14 `elig` defs of the `noir` mode with the 14 `elig` defs of
-`test/crypto/g16.lang`. The pontoon circuits come in S8c2b (Q-S8c2-3
-(c), Q-S8c2-4).
+`test/crypto/g16.lang`. S8c2b (Q-S8c2-3 (c), Q-S8c2-4) adds the 6
+pontoon circuits in `test/noir/t2/` and their defs in
+`test/crypto/t2.lang` (section 12).
 
 S5 (2026-11-08) builds the scalar base types in `domain/domain.lang` (Q-S5-4
 (a)). `Domain`, `Token`, `Amount`, `Shares`, `Height`, `Nullifier`, `Key`,
@@ -1107,8 +1125,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S8b2 | The crypto prelude part 1, second commit (Q-S8b-1 (a)): G1, Poseidon (Q-S0-21 (a)), the Schnorr signature check that replaces `sgOk` (Q-S8b-2 (a), OI-27), the `Key` and `Sig` records (Q-S8b-3 (a)), the natives `feMulC` and `ptMulC` (Q-S8b-4 (a)) | DONE |
 | S8c | The crypto prelude part 2 (Q-S1-1 (a), Q-S8c-2 (a)): the BN254 pairing, the C builtin `pairCheckC` (Q-S8c-4 (a)), the Groth16 verifier `g16Verify` (Q-S8c-1 (a)) with the gavel-lang `elig` vector (Q-S8c-3 (a)), the C oracle rows | DONE |
 | S8c2a | The crypto prelude part 2, second commit, the verifier side (Q-S8c-2 (a), Q-S8c2-1 (b)): the C Groth16 check (the gavel-lang `noir` mode, the `nr_*` reader), the 4 gavel-lang golden dirs in `test/noir/`, the gate block and the cmp row; the mutants n1 to n7 are KILLED, m8 stays LIVE (Q-S8c2-5 (iii)) | DONE |
-| S8c2b | The crypto prelude part 2, third commit (Q-S8c2-1 (b)): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) with the digest statement (Q-S8c2-4), their verify keys, golden proofs and wrappers, the generation tools (Q-S8c2-2 (c)); the plan is below this table | NEXT |
-| S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | |
+| S8c2b | The crypto prelude part 2, third commit (Q-S8c2-1 (b)): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) with the digest statement (Q-S8c2-4), their verify keys, golden proofs and wrappers, the generation tools (Q-S8c2-2 (c)); the plan is below this table | DONE |
+| S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | NEXT |
 | S9 | Refusal codes (the kernel code map, Q-S4-1 (a)), `check --json`, `langc fmt` | |
 | S10 | T1 lowering to one Wasm module | |
 | S11 | `pontoond`: interpreter, log replay (Q-S0-27 (a)). No crypto code (Q-S0-25 (b)) | |
@@ -1127,35 +1145,47 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S21 | README and AGENTS final, the demo, candidate milestones, the R2 gate row | |
 | S22 | Close | |
 
-The S8c2b plan (Q-S8c2-1 (b) to Q-S8c2-4):
+The S8c2b plan (Q-S8c2-1 (b) to Q-S8c2-4, Q-S8c2b-1 to Q-S8c2b-4), DONE
+2026-11-12:
 
-- The circuits: 6 Noir circuits by hand: the swap validity with the pool
-  test, the bridge attest, the move correctness (the quote and 2 swap
-  legs), the release and refund, the ballot eligibility and the TFHE share
-  stub. Each circuit has its verify key, a golden proof and a wrapper.
-- The statement: each circuit has one public input, the `hsMsg` digest of
-  all its checker inputs (Q-S8c2-4). The checker inputs are the witness.
-  A golden dir gives 10 defs. A row checks that the Noir hash, the C
-  `hs_msg` and `hsMsg` give the same digest on one vector.
-- The tools (Q-S8c2-2 (c)): a generation script with the gavel-lang pins:
-  nargo 1.0.0-beta.19 (the release tarball), Noir-Groth16 4b7caace (Noir
-  to R1CS), snarkjs 0.7.5 and circomlibjs 0.1.7, the Noir dependency
-  poseidon v0.1.1, the Hermez ptau 14 (2^14 = 16384 constraints, blake2b
-  pinned) and one phase-2 contribution. The script reads the gavel-lang
-  tool cache and does not write to it. The gate does not run these tools.
-- The constraint count: each circuit is checked against the ptau 14
-  limit. A larger circuit needs the Hermez ptau 15 or 16 and a new
-  blake2b pin.
-- The domain defs: the eligibility circuit needs a Merkle path def and a
-  ballot def in `domain/domain.lang` first (the domain has neither), or a
-  port of the gavel-lang `elig` circuit. The attest circuit needs a design
-  of the non-membership witness (no document states one). S8c2b starts
-  with a survey of these two designs.
-- The test data: `el_msg`, `elig_rows`, the `EL_*` names, `FX_CM` and the
-  `xhex` field come with the eligibility relation (a merge by name;
-  gavel-lang b1f1478 changes `FxMsg` and `fixture_rows`).
-- The size: about 1650 lines and the domain defs. If the survey finds
-  more than the limit of 2900 lines, it cuts S8c2b again.
+- The circuits: S8c2b wrote 6 Noir circuits by hand: `swap` (the swap
+  validity with the pool test), `attest` (the bridge attest), `quote`
+  (the move correctness: the quote and 2 swap legs, Q-S8c2b-3 (a)),
+  `relref` (the release and refund), `elig` (the ballot eligibility,
+  Q-S8c2b-1 (a)) and `share` (the TFHE share stub). `test/noir/t2/`
+  holds one golden dir of 7 files for each circuit.
+- The statement: each circuit has one public input, the `hsMsg` digest
+  of all its checker inputs (Q-S8c2-4). The checker inputs are the
+  witness. `build/cryptotool noir NAME DIR` prints 10 defs for each t2
+  dir, and the gate compares them with the defs of
+  `test/crypto/t2.lang`.
+- The digest rows (USER ruling route (a), 2026-11-12): the evaluator
+  cannot evaluate a full digest chain (OI-31). Thus each row checks one
+  chain link (one `hsMsg` with literal `Word` args), and the C oracle
+  prints each link. The full-chain rows of `dgElig`, `dgShare` and
+  `dgAttest` go to the slice of OI-31.
+- The tools (Q-S8c2-2 (c)): the generation script used the gavel-lang
+  pins: nargo 1.0.0-beta.19 (the release tarball), Noir-Groth16
+  4b7caace (Noir to R1CS), snarkjs 0.7.5 and circomlibjs 0.1.7, the Noir
+  dependency poseidon v0.1.1 and one phase-2 contribution. The script
+  read the gavel-lang tool cache and did not write to it. The script
+  is not in the repo, and the gate does not run it.
+- The constraint counts: `share` 2218, `elig` 15578, `swap` 9969,
+  `attest` 14038 and `relref` 8007 on the Hermez ptau 14 (limit 16384);
+  `quote` 27833 on the Hermez ptau 15 (limit 32768, a new blake2b pin,
+  Q-S8c2b-3 (a)).
+- The domain defs: `domain/domain.lang` got the Merkle path and ballot
+  defs (`MkPath`, `mkRoot`, `Ballot`, `blSecret`, `blLeaf`, `blHandle`,
+  `blCm`, `eligT`, Q-S8c2b-1 (a)) and the indexed Merkle tree of the
+  attest witness (`nfRoot4`, `NfLow`, `atT2x`, depth 4, Q-S8c2b-2 (b)).
+- The test data (Q-S8c2b-4 (a)): the C oracle got `el_msg`,
+  `elig_rows` (with the elig2 cm row), the `EL_*` and `EL2_*` names and
+  `EL_CM` as a literal. `FX_CM`, `xhex`, `StA` and `StL` stayed out.
+- The gate: the crypto oracle compares 559 rows (506 before S8c2b) with
+  0 mismatches, `test/eval/expect.txt` has 307 rows (299 before), and
+  the 6 golden proofs pass.
+- The mutants: 8 of 8 KILLED. The arena limit kills q6 (the `nfIns`
+  order) at `t2ElRootRow`; no value row kills it (OI-32).
 
 ## 13. Open items
 
@@ -1292,3 +1322,25 @@ The S8c2b plan (Q-S8c2-1 (b) to Q-S8c2-4):
   stand-in. CLOSED in S8b2: `sgOk` is `schnorrCheck` (Q-S8b-2 (a)),
   over the records `Key` and `Sig` (Q-S8b-3 (a)). G4 stays ASSUMED
   (signature unforgeability).
+- OI-28 Nullifier 0 in the attest tree (Q-S8c2b-2 (b)). The DL test
+  `atT2` accepts n = 0 when 0 is not in the set, but the indexed tree
+  rejects it, because 0 is the sentinel leaf. The S8c2b vectors use
+  n > 0. A question for S13.
+- OI-29 The capacity of `nfRoot4` (Q-S8c2b-2 (b)). The tree has depth 4,
+  thus it holds 15 nullifiers and the sentinel. No row states what
+  `nfRoot4` gives for a larger set. A question for S13.
+- OI-30 No law links `atT2` and `atT2x` (Q-S8c2b-2 (b)). Law C2 holds on
+  the S8c2b vectors only. A question for S13.
+- OI-31 The evaluator arena (the later slice F5, not S8c2b). The
+  evaluator can fill the 2 GiB arena (in about 4 s) when an `hsMsg`
+  result that the same run evaluates goes into another `hsMsg`. The
+  result depends on the values. A link with literal `Word` args
+  computes (rc 0, 3 s). The probable cause is unshared thunks in an
+  evaluated `hsMsg` result (not proved). Thus the S8c2b digest rows are
+  link rows (route (a)). F5 fixes the evaluator and adds back the
+  full-chain rows of `dgElig`, `dgShare` and `dgAttest`.
+- OI-32 The S8c2b mutant q6 (USER, 2026-11-12). q6 flips the order in
+  `nfIns` (`natLe n h` to `natLe h n`). Each row then stops with OOM
+  (the arena limit) at `t2ElRootRow`. Thus the arena limit kills q6, not
+  a value row. Find why a flipped `nfIns` order makes `t2ElRootRow` fill
+  the arena, and add a value row that kills q6. Do it with OI-31.
