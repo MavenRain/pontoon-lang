@@ -87,3 +87,11 @@ def aliasWhy : (dy y2 : Nat) -> Nat := fun (dy y2 : Nat) => gWhy (gaRun dy y2)
 def aliasCredit : Nat := gOn (fun (s : GovState) => gqCred (ssPools s)) (gaRun 97 1003)
 def aliasAsset : Nat := gOn (fun (s : GovState) => elim (fun (v : Verdict Pool) => Nat) (fun (p : Pool) => amountNat (plAsset p)) (fun (w : Reason) => 0) (pzFind (domainOf 1) (tokenOf 2) (ssPools s))) (gaRun 97 1003)
 def aliasOut : Nat := gOn (fun (s : GovState) => gqOut (ssMoves s)) (gaRun 97 1003)
+-- The MPC output rows (S8d, Q-S8d-3 (b)). The members sign the run 1 and
+-- the output digest 77. gMpSig k is the signature of the member k on that
+-- message (each other k gets the signature of the member 1). mpOk k1 k2 r o
+-- is 1 when the signatures of k1 and k2 (k2 = 0: one signature only)
+-- certify the run r and the digest o with t = 2, else 0.
+def gMpSig : Nat -> Sig := fun (k : Nat) => flagIf (natEq k 1) (sigOf fxMpK1R fxMpK1S) (flagIf (natEq k 2) (sigOf fxMpK2R fxMpK2S) (flagIf (natEq k 3) (sigOf fxMpK3R fxMpK3S) (sigOf fxMpK1R fxMpK1S)))
+def gMpSigs : (k1 k2 : Nat) -> Sigs := fun (k1 k2 : Nat) => csCons (gKey k1) (gMpSig k1) (flagIf (natEq k2 0) csNil (csCons (gKey k2) (gMpSig k2) csNil))
+def mpOk : (k1 k2 r o : Nat) -> Nat := fun (k1 k2 r o : Nat) => elim (fun (b : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) (mpcCert gMem (heightOf 2) (heightOf r) (natFe o) (gMpSigs k1 k2))

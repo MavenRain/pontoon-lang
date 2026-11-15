@@ -83,6 +83,13 @@ def ckAmK3 : Sum Unit Unit := schnorrCheck fxKey3 fxAmK3R fxAmK3S msgAm
 def ckAmBadKey : Sum Unit Unit := schnorrCheck fxKey4 fxAmK1R fxAmK1S msgAm
 def ckAmBadMsg : Sum Unit Unit := schnorrCheck fxKey1 fxAmK1R fxAmK1S msgAmX
 def ckAmBadHalf : Sum Unit Unit := schnorrCheck fxKey1 fxAmK1R fxAmK2S msgAm
+-- The MPC message (S8d, Q-S8d-3 (b)). msgMp is mpcMsg (heightOf 1) (natFe
+-- 77): hsMsg (15, 1, 77). ckMpKK is schnorrCheck on the key fxKeyK, the
+-- signature of the key K on msgMp, and msgMp: it must give inr unit.
+def msgMp : Fe := mpcMsg (heightOf 1) (natFe 77)
+def ckMpK1 : Sum Unit Unit := schnorrCheck fxKey1 fxMpK1R fxMpK1S msgMp
+def ckMpK2 : Sum Unit Unit := schnorrCheck fxKey2 fxMpK2R fxMpK2S msgMp
+def ckMpK3 : Sum Unit Unit := schnorrCheck fxKey3 fxMpK3R fxMpK3S msgMp
 -- The pairCheckC rows (S8c, Q-S8c-2 (a)): the C builtin pairCheckC on the
 -- generators in Montgomery form. pcYes checks e(G1, G2) e(-G1, G2) = 1 and
 -- gives 1 when the result is yes. pcNo checks e(G1, G2) = 1 and gives 1

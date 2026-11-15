@@ -1147,6 +1147,8 @@ def dgStep : Fe -> Fe -> Fe -> Fe :=
 -- 4). fxAmK<K>R and fxAmK<K>S are the signature (R, s) of the key K (1 to 3)
 -- on the amend message hsMsg (2, 9, 5), with each input in Montgomery form:
 -- smAmend (rootOf 9) (heightOf 5) (Q-S8b2-3 (a)). Each value is canonical.
+-- fxMpK<K>R and fxMpK<K>S are the signature of the key K (1 to 3) on the MPC
+-- message hsMsg (15, 1, 77): mpcMsg (heightOf 1) (natFe 77) (S8d).
 -- `cryptotool fixtures` (test/cryptotool.c) prints these lines.
 def fxKey1 : Pt1 := pt1 (fe 0x00000001w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w) (fe 0x00000002w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w 0x00000000w)
 def fxKey2 : Pt1 := pt1 (fe 0x6d87cfd3w 0xd3c208c1w 0x16871ca8w 0xd97816a9w 0x68181585w 0x9b85045bw 0x2e131a02w 0x030644e7w) (fe 0x5a18a2c4w 0xff3ebf7aw 0xe3538fc7w 0x68a6a449w 0xb2ae9c0aw 0xe7845f96w 0x0e0a7c92w 0x15ed738cw)
@@ -1158,7 +1160,67 @@ def fxAmK2R : Pt1 := pt1 (fe 0x65a40285w 0x6c898a24w 0xb45541c3w 0x34053587w 0xc
 def fxAmK2S : Fe := fe 0x06ed2181w 0xc6ce85d3w 0x10a047d4w 0x7b4bd975w 0xb97b7990w 0xb3544358w 0xb6595187w 0x0d03699bw
 def fxAmK3R : Pt1 := pt1 (fe 0xedf2e27ew 0x626e1e49w 0xa6b79741w 0x7c52933bw 0x8f4990efw 0x84b60200w 0xedf127b9w 0x1fa0e3d6w) (fe 0x04ec11eew 0x8069342bw 0x27ad454dw 0x40f3465dw 0x4f37c7c3w 0x453ed60cw 0x8e318735w 0x29a424c2w)
 def fxAmK3S : Fe := fe 0x2c2ae8d4w 0xc0565a16w 0xf6a4f79ew 0x29a9998bw 0xc7af0272w 0xf8a9849cw 0xa1ab12afw 0x296bf15aw
+def fxMpK1R : Pt1 := pt1 (fe 0x75a14451w 0x12c74921w 0x1881c0bdw 0xaf262439w 0xa9ba5b88w 0x14b09a1bw 0x0775d180w 0x233fb721w) (fe 0x9516ae27w 0xcee3e7aew 0x9b0243b4w 0x000f87f4w 0x8cdf6aeew 0x54af0ae1w 0x231eeb04w 0x26249640w)
+def fxMpK1S : Fe := fe 0x88bab329w 0x480541f5w 0x034f317ew 0x20c21463w 0x433b5519w 0x2571a6efw 0x6ec89d4aw 0x048551f9w
+def fxMpK2R : Pt1 := pt1 (fe 0x3451178bw 0xaeb99dc9w 0x2840a76aw 0x27f0580bw 0xc04506cew 0x97e60f37w 0xf7704420w 0x06ea20bdw) (fe 0xbc99ad8fw 0xa262e588w 0x551c9c9bw 0x355f7e99w 0xab5717bdw 0xee0be022w 0xc8bf28afw 0x17aefd64w)
+def fxMpK2S : Fe := fe 0x143cf134w 0xcc22378ew 0x4e8deaaaw 0xe649d483w 0xa06ec24dw 0xc2456b9bw 0xb4424c7ew 0x14aea823w
+def fxMpK3R : Pt1 := pt1 (fe 0x0c147646w 0x6ff08587w 0x0b565cfdw 0xfd91d7c5w 0x52c2ed14w 0x4a1d2dbew 0xd2ea777aw 0x2580d3b5w) (fe 0x42e85700w 0xcffc7c0aw 0xdab02b05w 0xd3e3fdfdw 0x09366a9dw 0xf8fc2411w 0xc6a03536w 0x11d7c0c1w)
+def fxMpK3S : Fe := fe 0x6ea46acew 0x6cca4e73w 0x086c3d3aw 0x533c2db1w 0x4273465bw 0xf0d5741ew 0xbeac1716w 0x22ff8ed1w
 
+-- ChaCha20 on Word (S8d, RFC 8439). Q-S8d-1 (a): this block is the port of
+-- gavel-lang b1f1478. ChaCha20 is a guest def; there is no C builtin.
+-- CcSt is the 16 Words of one state. ccQr is the quarter round: it gives
+-- its 4 new Words to k, and ccLet binds each intermediate Word one time.
+-- ccDbl is one column round and one diagonal round. ccRounds r s does the
+-- double rounds of r, ccRn10 is 10 double rounds (20 rounds) and ccBlock
+-- adds the input state.
+family CcSt := ccSt (cc0 : Word) (cc1 : Word) (cc2 : Word) (cc3 : Word) (cc4 : Word) (cc5 : Word) (cc6 : Word) (cc7 : Word) (cc8 : Word) (cc9 : Word) (cc10 : Word) (cc11 : Word) (cc12 : Word) (cc13 : Word) (cc14 : Word) (cc15 : Word)
+def ccLet : Word -> (Word -> CcSt) -> CcSt := fun (x : Word) (k : Word -> CcSt) => k x
+def ccQr : Word -> Word -> Word -> Word -> (Word -> Word -> Word -> Word -> CcSt) -> CcSt :=
+  fun (a : Word) (b : Word) (c : Word) (d : Word) (k : Word -> Word -> Word -> Word -> CcSt) =>
+    ccLet (wAdd a b) (fun (a1 : Word) =>
+    ccLet (wRotl (wXor d a1) 16w) (fun (d1 : Word) =>
+    ccLet (wAdd c d1) (fun (c1 : Word) =>
+    ccLet (wRotl (wXor b c1) 12w) (fun (b1 : Word) =>
+    ccLet (wAdd a1 b1) (fun (a2 : Word) =>
+    ccLet (wRotl (wXor d1 a2) 8w) (fun (d2 : Word) =>
+    ccLet (wAdd c1 d2) (fun (c2 : Word) =>
+    ccLet (wRotl (wXor b1 c2) 7w) (fun (b2 : Word) =>
+    k a2 b2 c2 d2))))))))
+def ccDbl : CcSt -> CcSt :=
+  fun (s : CcSt) =>
+    ccQr (cc0 s) (cc4 s) (cc8 s) (cc12 s) (fun (q0_0 : Word) (q0_4 : Word) (q0_8 : Word) (q0_12 : Word) =>
+    ccQr (cc1 s) (cc5 s) (cc9 s) (cc13 s) (fun (q1_1 : Word) (q1_5 : Word) (q1_9 : Word) (q1_13 : Word) =>
+    ccQr (cc2 s) (cc6 s) (cc10 s) (cc14 s) (fun (q2_2 : Word) (q2_6 : Word) (q2_10 : Word) (q2_14 : Word) =>
+    ccQr (cc3 s) (cc7 s) (cc11 s) (cc15 s) (fun (q3_3 : Word) (q3_7 : Word) (q3_11 : Word) (q3_15 : Word) =>
+    ccQr q0_0 q1_5 q2_10 q3_15 (fun (q4_0 : Word) (q4_5 : Word) (q4_10 : Word) (q4_15 : Word) =>
+    ccQr q1_1 q2_6 q3_11 q0_12 (fun (q5_1 : Word) (q5_6 : Word) (q5_11 : Word) (q5_12 : Word) =>
+    ccQr q2_2 q3_7 q0_8 q1_13 (fun (q6_2 : Word) (q6_7 : Word) (q6_8 : Word) (q6_13 : Word) =>
+    ccQr q3_3 q0_4 q1_9 q2_14 (fun (q7_3 : Word) (q7_4 : Word) (q7_9 : Word) (q7_14 : Word) =>
+    ccSt q4_0 q5_1 q6_2 q7_3 q7_4 q4_5 q5_6 q6_7 q6_8 q7_9 q4_10 q5_11 q5_12 q6_13 q7_14 q4_15))))))))
+family CcRn := ccEnd | ccNext (ccRest : CcRn)
+def ccRounds : CcRn -> CcSt -> CcSt :=
+  fun (r : CcRn) => elim (fun (k : CcRn) => CcSt -> CcSt) (fun (s : CcSt) => s) (fun (t : CcRn) (ih : CcSt -> CcSt) => fun (s : CcSt) => ih (ccDbl s)) r
+def ccAdd : CcSt -> CcSt -> CcSt := fun (x : CcSt) (y : CcSt) => ccSt (wAdd (cc0 x) (cc0 y)) (wAdd (cc1 x) (cc1 y)) (wAdd (cc2 x) (cc2 y)) (wAdd (cc3 x) (cc3 y)) (wAdd (cc4 x) (cc4 y)) (wAdd (cc5 x) (cc5 y)) (wAdd (cc6 x) (cc6 y)) (wAdd (cc7 x) (cc7 y)) (wAdd (cc8 x) (cc8 y)) (wAdd (cc9 x) (cc9 y)) (wAdd (cc10 x) (cc10 y)) (wAdd (cc11 x) (cc11 y)) (wAdd (cc12 x) (cc12 y)) (wAdd (cc13 x) (cc13 y)) (wAdd (cc14 x) (cc14 y)) (wAdd (cc15 x) (cc15 y))
+def ccBlock : CcRn -> CcSt -> CcSt := fun (r : CcRn) (s : CcSt) => ccAdd (ccRounds r s) s
+def ccRn10 : CcRn := (ccNext (ccNext (ccNext (ccNext (ccNext (ccNext (ccNext (ccNext (ccNext (ccNext ccEnd))))))))))
+-- The seed (Q-S1-4 (a), Q-S8d-2 (a)) is 8 Words: the ChaCha20 key. Key word
+-- i is the bytes 4i to 4i+3 of the 32 seed bytes (little-endian). ccGate w
+-- k is k unit. It compares w with 0 first: on an open w the checker stops
+-- there and does not run the rounds (the gavel-lang mdGate2 rule). wEq w w
+-- is not a gate: wEq of one open Word and the same Word is yes. On a closed
+-- w it is one compare and one elim step. ccBlockOf sd ct n0 n1 n2 is the
+-- RFC 8439 sec 2.3 block of the key sd, the counter ct and the nonce (n0,
+-- n1, n2); its gate is on the first seed word. sdExpand sd tg ix is the
+-- block ix of the stream tg: the counter is ix and the nonce is (tg, 0, 0).
+-- The output is the 16 Words of the block. There is no sampler of field
+-- elements in S8d. The host gives the seed in S15c.
+family Seed := seed8 (sd0 : Word) (sd1 : Word) (sd2 : Word) (sd3 : Word) (sd4 : Word) (sd5 : Word) (sd6 : Word) (sd7 : Word)
+def ccGate : Word -> (Unit -> CcSt) -> CcSt :=
+  fun (w : Word) (k : Unit -> CcSt) => elim (fun (b : Sum Unit Unit) => CcSt) (fun (u : Unit) => k unit) (fun (u : Unit) => k unit) (wEq w 0w)
+def ccBlockOf : Seed -> Word -> Word -> Word -> Word -> CcSt :=
+  fun (sd : Seed) (ct : Word) (n0 : Word) (n1 : Word) (n2 : Word) => ccGate (sd0 sd) (fun (gu : Unit) => ccBlock ccRn10 (ccSt 0x61707865w 0x3320646ew 0x79622d32w 0x6b206574w (sd0 sd) (sd1 sd) (sd2 sd) (sd3 sd) (sd4 sd) (sd5 sd) (sd6 sd) (sd7 sd) ct n0 n1 n2))
+def sdExpand : Seed -> Word -> Word -> CcSt := fun (sd : Seed) (tg : Word) (ix : Word) => ccBlockOf sd ix tg 0w 0w
 -- Base types (S5, design sec 3). Q-S5-1 (a): the width is in the type.
 -- Each family has one Nat field (a 64-bit word), except Key and Sig
 -- (S8b2, Q-S8b-3 (a)): Key holds a G1 point and Sig the pair (R, s) of a
@@ -1830,24 +1892,33 @@ def dgShare : Fe -> Nat -> Fe -> Fe :=
       (feToMont frMod cm) feZero
 def htInc : Height -> Height := fun (h : Height) => option h (fun (x : Height) => x) (htAdd h (heightOf 1))
 def shAddD : Shares -> Shares -> Shares := fun (a b : Shares) => option a (fun (n : Shares) => n) (shAdd a b)
--- The certificate (Q-S8-1 (a)). sgOk is the Schnorr check of
--- the signature on smMsg s (S8b2). ctCount m s c counts each member of m once
--- when c has a good signature of that member on s, thus the keys are
--- distinct. ctCheck m k s c says yes when c signs s and k <= the count.
-def sgOk : Key -> Statement -> Sig -> Sum Unit Unit := fun (k : Key) (s : Statement) (g : Sig) => schnorrCheck (keyPt k) (sgR g) (sgS g) (smMsg s)
+-- The certificate (Q-S8-1 (a)). sgOk is the Schnorr check of the signature
+-- on the message e (S8b2). ctCount m e c counts each member of m once when
+-- c has a good signature of that member on e, thus the keys are distinct.
+-- ctCheck m k s c says yes when c signs s (the message is smMsg s) and k <=
+-- the count. S8d: sgOk, csHas and ctCount take the message, not the
+-- statement, thus the MPC output check uses the same count.
+def sgOk : Key -> Fe -> Sig -> Sum Unit Unit := fun (k : Key) (e : Fe) (g : Sig) => schnorrCheck (keyPt k) (sgR g) (sgS g) e
 def mbHas : Key -> Members -> Sum Unit Unit :=
   fun (k : Key) (m : Members) => elim (fun (t : Members) => Sum Unit Unit) sNo (fun (j : Key) (r : Members) (ih : Sum Unit Unit) => sOr (keyEq k j) ih) m
-def csHas : Key -> Statement -> Sigs -> Sum Unit Unit :=
-  fun (k : Key) (st : Statement) (s : Sigs) => elim (fun (t : Sigs) => Sum Unit Unit) sNo (fun (j : Key) (g : Sig) (r : Sigs) (ih : Sum Unit Unit) => sOr (sAnd (keyEq k j) (sgOk j st g)) ih) s
-def ctCount : Members -> Statement -> Sigs -> Height :=
-  fun (m : Members) (st : Statement) (s : Sigs) =>
+def csHas : Key -> Fe -> Sigs -> Sum Unit Unit :=
+  fun (k : Key) (e : Fe) (s : Sigs) => elim (fun (t : Sigs) => Sum Unit Unit) sNo (fun (j : Key) (g : Sig) (r : Sigs) (ih : Sum Unit Unit) => sOr (sAnd (keyEq k j) (sgOk j e g)) ih) s
+def ctCount : Members -> Fe -> Sigs -> Height :=
+  fun (m : Members) (e : Fe) (s : Sigs) =>
     elim (fun (t : Members) => Height) (heightOf 0)
       (fun (k : Key) (r : Members) (ih : Height) =>
-        elim (fun (b : Sum Unit Unit) => Height) (fun (u : Unit) => ih) (fun (u : Unit) => htInc ih) (sAnd (csHas k st s) (sNot (mbHas k r)))) m
+        elim (fun (b : Sum Unit Unit) => Height) (fun (u : Unit) => ih) (fun (u : Unit) => htInc ih) (sAnd (csHas k e s) (sNot (mbHas k r)))) m
 def smEq : Statement -> Statement -> Sum Unit Unit :=
   fun (s t : Statement) => sAnd (rootEq (smRoot s) (smRoot t)) (htEq (smAt s) (smAt t))
 def ctCheck : Members -> Height -> Statement -> Certificate -> Sum Unit Unit :=
-  fun (m : Members) (k : Height) (s : Statement) (c : Certificate) => sAnd (smEq s (ctStmt c)) (htLe k (ctCount m s (ctSigs c)))
+  fun (m : Members) (k : Height) (s : Statement) (c : Certificate) => sAnd (smEq s (ctStmt c)) (htLe k (ctCount m (smMsg s) (ctSigs c)))
+-- The MPC output check (S8d, Q-S8d-3 (b)). The members sign mpcMsg r o: the
+-- hsMsg of the tag 15, the run r and the output digest o. mpcCert m t r o c
+-- says yes when t <= the count of the distinct members of m that have a good
+-- signature in c on that message (the certificate rule, Q-S1-10 (a)).
+def mpcMsg : Height -> Fe -> Fe := fun (r : Height) (o : Fe) => hsMsg (natFe 15) (natFe (heightNat r)) o
+def mpcCert : Members -> Height -> Height -> Fe -> Sigs -> Sum Unit Unit :=
+  fun (m : Members) (t : Height) (r : Height) (o : Fe) (c : Sigs) => htLe t (ctCount m (mpcMsg r o) c)
 -- The static tests (Q-S0-19 (a), Q-S0-9 (a)). A price is in cents: from 1
 -- ($0.01) to 20 ($0.20). tMin is the floor of the threshold: 2.
 def pcOne : Amount -> Sum Unit Unit := fun (a : Amount) => sAnd (amLe (amountOf 1) a) (amLe a (amountOf 20))

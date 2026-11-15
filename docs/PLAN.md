@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S8d (ChaCha20 and the seed input, Q-S1-4 (a), and the MPC output check).
+Status: S8d DONE (2026-11-14): the domain prelude has ChaCha20 on `Word` (a port of the gavel-lang block, Q-S8d-1 (a)), the type `Seed` with the expander `sdExpand` (Q-S8d-2 (a)), and the MPC output check `mpcCert`, a t-of-n certificate on the message `mpcMsg` (Q-S8d-3 (b)). The gate compares 597 rows with the C oracle `build/cryptotool`, and `test/eval/expect.txt` has 314 rows. S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S9 (the refusal codes, `check --json` and `langc fmt`).
 
 ## 1. Rulings and questions
 
@@ -143,6 +143,10 @@ Status: S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have
 | 2026-11-12 | Q-S8c2b-2 (b) The attest non-membership witness is an indexed Merkle tree of depth 4 (the low leaf). DL gets `nfRoot4`, `NfLow` and `atT2x`. The checker input is the root. Three open items go to section 13 (OI-28 to OI-30). Edits: sections 12, 13. | USER, S8c2b |
 | 2026-11-12 | Q-S8c2b-3 (a) The quote is one circuit (the move tests and the 2 swap legs) with all 37 checker inputs in the digest, on the Hermez ptau 15 with a new blake2b pin. The other 5 circuits use ptau 14. Q-S8c2-3 (c) and Q-S8c2-4 do not change. Edits: section 12. | USER, S8c2b |
 | 2026-11-12 | Q-S8c2b-4 (a) The D6 test data: port `el_msg`, `elig_rows` (with the elig2 cm row), the `EL_*` and `EL2_*` names, and `EL_CM` as a literal. `FX_CM`, `xhex`, `StA` and `StL` stay out. This amends the D6 part of Q-S8c2-3 (c). Edits: section 12. | USER, S8c2b |
+| 2026-11-14 | Q-S8d-1 (a) The port route: S8d ports the ChaCha20 slice of gavel-lang (its S8c, commit b1f1478): the domain ChaCha20 block and `Seed`, `test/crypto/chacha.lang`, the ChaCha20 section of the C oracle and its rows. Edits: sections 4 and 12. | USER, S8d |
+| 2026-11-14 | Q-S8d-2 (a) The seed and stream layout: Words only. The key is the seed as 8 little-endian Words, the nonce is (stream tag, 0, 0), the counter is the block index, and the output is the 16 Words of one block (`sdExpand`). S8d has no field sampler (OI-35). Edits: sections 4, 12 and 13. | USER, S8d |
+| 2026-11-14 | Q-S8d-3 "(b) t-of-n": the MPC output check is a t-of-n certificate on the certificate rule of Q-S1-10 (a). The members sign `hsMsg` of (tag, run id, output digest), and the check needs t signatures of distinct members. Not the recommendation, which was (a): n-of-n attestations in the shape of the gavel-lang `outcomeAtt`. S8d does not port `outcomeAtt`. With t corrupt members the check accepts a false output (OI-36). Edits: sections 4, 12 and 13. | USER, S8d |
+| 2026-11-14 | Q-S8d-4 (a) One S8d commit. `Seed` is a domain family, and the ChaCha20 rows are kit rows. The checker, the lowering and the Wasm entry do not change. Edits: section 12. | USER, S8d |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -536,6 +540,20 @@ The USER ruled each item on 2026-11-12 (table 1.1). No item is open.
 - Q-S8c2b-4 The D6 test data. (a) Port `el_msg`, `elig_rows`, the
   `EL_*` and `EL2_*` names and `EL_CM` only. RULED (a).
 
+### 1.12 Questions for the USER (S8d)
+
+The USER ruled each item on 2026-11-14 (table 1.1). No item is open.
+
+- Q-S8d-1 The port route of ChaCha20 and the seed. (a) Port the
+  gavel-lang block, its kit rows and its C oracle rows. RULED (a).
+- Q-S8d-2 The seed and stream layout. (a) Words only: one block of 16
+  Words for each seed, stream tag and block index. RULED (a).
+- Q-S8d-3 The MPC output check. (a) n-of-n attestations (the
+  recommendation). (b) A t-of-n certificate on the rule of Q-S1-10 (a).
+  RULED (b).
+- Q-S8d-4 The commit shape and the checker. (a) One commit, kit rows,
+  no checker change. RULED (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error. The
@@ -638,8 +656,8 @@ to `sNot` and the crypto block come before `-- Base types` (rule R3,
 Q-S8b2-U3-ORDER). The kernel has the C builtins `feMulC` and `ptMulC`
 (Q-S8b-4 (a)) and the sealed defs `hsMsg` and `schnorrCheck` with their
 memo (Q-S8b2-2 (a)). The fixtures `fxKey1` to `fxKey4` and the
-signatures `fxAmK1R` to `fxAmK3S` come from `build/cryptotool fixtures`.
-The gate compares 479 oracle rows.
+signatures `fxAmK1R` to `fxAmK3S` come from `build/cryptotool fixtures`
+(S8d adds `fxMpK1R` to `fxMpK3S`). The gate compares 479 oracle rows.
 
 The costs of S8b2:
 
@@ -671,6 +689,25 @@ compares the 14 `elig` defs of the `noir` mode with the 14 `elig` defs of
 `test/crypto/g16.lang`. S8c2b (Q-S8c2-3 (c), Q-S8c2-4) adds the 6
 pontoon circuits in `test/noir/t2/` and their defs in
 `test/crypto/t2.lang` (section 12).
+
+S8d (Q-S8d-1 (a) to Q-S8d-4 (a)) adds part 3 of the prelude. ChaCha20
+on `Word` is a port of the gavel-lang block: the quarter round `ccQr`,
+the double round `ccDbl`, the 10 double rounds `ccRn10`, the state add
+`ccAdd` and the block `ccBlock`. `Seed` is a domain family: the
+ChaCha20 key is the seed as 8 little-endian Words. `sdExpand` gives
+the 16 Words of one block. The nonce is (stream tag, 0, 0) and the
+counter is the block index (Q-S8d-2 (a)). No host code gives a seed
+before S15c (Q-S1-4 (a), OI-33). The MPC output check is `mpcCert m t
+r o c`: `htLe t (ctCount m (mpcMsg r o) c)`. It is a t-of-n
+certificate on the rule of Q-S1-10 (a): t signatures of distinct
+members of `m` (Q-S8d-3 (b), OI-36). `mpcMsg r o` is `hsMsg` of the
+tag 15, the run id `r` and the output digest `o`. The run id has the
+type `Height`. There is one signature scheme, the Schnorr check
+`sgOk`. Thus `sgOk`, `csHas` and `ctCount` take the message as an
+`Fe`, not the `Statement`, and `ctCheck` gives them `smMsg s`. The C
+oracle has the ChaCha20 code with the RFC 8439 test vectors, and it
+prints the rows of `test/crypto/chacha.lang`. The gate compares 597
+oracle rows.
 
 S5 (2026-11-08) builds the scalar base types in `domain/domain.lang` (Q-S5-4
 (a)). `Domain`, `Token`, `Amount`, `Shares`, `Height`, `Nullifier`, `Key`,
@@ -864,7 +901,7 @@ The laws are design sec 6. Buckets (Q-S0-40):
 | Bucket | Laws | Count |
 |---|---|---|
 | DISCHARGED (the checker proves it) | P1, P2, P3, P4 (S8, Q-S8-4 (c)), P5, P6, B1, B2, B3, B4, B5, T1, G1, G2, G3, G5 | 16 |
-| ASSUMED (a stated assumption) | G4 (signature unforgeability), Z1 (soundness of the Noir proofs, with the TFHE share proof; Q-S1-1 (a)), M1 (WRK security; Q-S0-24 (a)), M3 (the OS seed is uniform and fresh for each run; Q-S1-4 (a)), C4 (a certified ciphertext is the T3 evaluation: t honest members; Q-S1-10 (a)) | 5 |
+| ASSUMED (a stated assumption) | G4 (signature unforgeability), Z1 (soundness of the Noir proofs, with the TFHE share proof; Q-S1-1 (a)), M1 (WRK security; Q-S0-24 (a)), M3 (the OS seed is uniform and fresh for each run; Q-S1-4 (a); the domain names are `Seed` and `sdExpand`, S8d), C4 (a certified ciphertext is the T3 evaluation: t honest members; Q-S1-10 (a)) | 5 |
 | AT TARGET (the target shows it; differential tests) | C1 (`open` is a homomorphism at T3 and T4), C2 (the T2 relation agrees with the checker) | 2 |
 | EXTERNAL (outside langc) | B6 (custody and foreign finality), C3 (privacy as indistinguishability), M2 (private, authenticated member links: the TLS proxy of each member; Q-S1-3 (a)) | 3 |
 
@@ -1126,8 +1163,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S8c | The crypto prelude part 2 (Q-S1-1 (a), Q-S8c-2 (a)): the BN254 pairing, the C builtin `pairCheckC` (Q-S8c-4 (a)), the Groth16 verifier `g16Verify` (Q-S8c-1 (a)) with the gavel-lang `elig` vector (Q-S8c-3 (a)), the C oracle rows | DONE |
 | S8c2a | The crypto prelude part 2, second commit, the verifier side (Q-S8c-2 (a), Q-S8c2-1 (b)): the C Groth16 check (the gavel-lang `noir` mode, the `nr_*` reader), the 4 gavel-lang golden dirs in `test/noir/`, the gate block and the cmp row; the mutants n1 to n7 are KILLED, m8 stays LIVE (Q-S8c2-5 (iii)) | DONE |
 | S8c2b | The crypto prelude part 2, third commit (Q-S8c2-1 (b)): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) with the digest statement (Q-S8c2-4), their verify keys, golden proofs and wrappers, the generation tools (Q-S8c2-2 (c)); the plan is below this table | DONE |
-| S8d | The crypto prelude part 3: ChaCha20 and the seed input (Q-S1-4 (a)), the MPC output check | NEXT |
-| S9 | Refusal codes (the kernel code map, Q-S4-1 (a)), `check --json`, `langc fmt` | |
+| S8d | The crypto prelude part 3 (Q-S8d-1 (a) to Q-S8d-4 (a)): ChaCha20 on `Word`, `Seed` and `sdExpand` (Q-S1-4 (a)), the MPC output check `mpcCert` (Q-S1-1 (a), Q-S8d-3 (b)); the plan is below this table | DONE |
+| S9 | Refusal codes (the kernel code map, Q-S4-1 (a)), `check --json`, `langc fmt` | NEXT |
 | S10 | T1 lowering to one Wasm module | |
 | S11 | `pontoond`: interpreter, log replay (Q-S0-27 (a)). No crypto code (Q-S0-25 (b)) | |
 | S12 | T5 JSON report | |
@@ -1186,6 +1223,36 @@ The S8c2b plan (Q-S8c2-1 (b) to Q-S8c2-4, Q-S8c2b-1 to Q-S8c2b-4), DONE
   the 6 golden proofs pass.
 - The mutants: 8 of 8 KILLED. The arena limit kills q6 (the `nfIns`
   order) at `t2ElRootRow`; no value row kills it (OI-32).
+
+The S8d plan (Q-S8d-1 (a) to Q-S8d-4 (a)), DONE 2026-11-14:
+
+- ChaCha20 (Q-S8d-1 (a)): a port of the gavel-lang block to
+  `domain/domain.lang`, before `-- Base types` (rule R3). The kit rows
+  are in `test/crypto/chacha.lang`. The C oracle got the ChaCha20
+  section and 34 rows.
+- The seed (Q-S8d-2 (a)): `Seed` and `sdExpand`, Words only. The host
+  seed entry, the refusal of a user use and a field sampler are open
+  items (OI-33, OI-34, OI-35).
+- The MPC output check (Q-S8d-3 (b)): `mpcMsg` and `mpcCert`
+  (section 4). The C oracle got one digest row of the message (one
+  `hsMsg` link with literal args, OI-31) and 3 signature rows.
+  `test/eval/expect.txt` got 7 `mpOk` rows: 2 accept rows, and one
+  reject row each for t - 1 signatures, a wrong output digest, a wrong
+  run id, a repeated signer and a key outside the committee. The gap
+  to law M1 is OI-36.
+- The shape (Q-S8d-4 (a)): one commit. The checker, the lowering and
+  the Wasm entry did not change.
+- The gate: the crypto oracle compares 597 rows (559 before S8d) with
+  0 mismatches, and `test/eval/expect.txt` has 314 rows (307 before).
+  The full serial gate took 12136 s. The machine ran other work at the
+  same time.
+- The mutants: 8 of 8 KILLED, each by a value row. c1 to c5 change
+  ChaCha20: a rotation count in `ccQr`, a diagonal index in `ccDbl`, 9
+  double rounds in `ccRn10`, a constant word in `ccBlockOf`, and no add
+  of the input state in `ccBlock`. c6 changes the order of the counter
+  and the tag in `sdExpand`. c7 and c8 change the count in `mpcCert`:
+  c7 accepts t - 1 signers, and c8 counts a repeated signer two times.
+  No mutant needs the arena limit (compare OI-32).
 
 ## 13. Open items
 
@@ -1344,3 +1411,21 @@ The S8c2b plan (Q-S8c2-1 (b) to Q-S8c2-4, Q-S8c2b-1 to Q-S8c2b-4), DONE
   (the arena limit) at `t2ElRootRow`. Thus the arena limit kills q6, not
   a value row. Find why a flipped `nfIns` order makes `t2ElRootRow` fill
   the arena, and add a value row that kills q6. Do it with OI-31.
+- OI-33 The host seed entry (Q-S1-4 (a), Q-S8d-2 (a)). S8d has the
+  domain type `Seed` and `sdExpand`, but no host code gives a seed. In
+  member mode `pontoond` reads 32 bytes from the OS for each run and
+  gives them to the module. Do it in S15c.
+- OI-34 `REFUSE_WORD` for `Seed` and `sdExpand` (Q-S8d-4 (a)). A user
+  program that names `Seed` or `sdExpand` must get `REFUSE_WORD`, as
+  for `Word` (section 4). S8d has no row for that. Add the refusal and
+  its rows in S9.
+- OI-35 A field sampler (Q-S8d-2 (a)). `sdExpand` gives Words only. No
+  def makes a uniform `Fe` from the stream. Add it in the slice that
+  needs it.
+- OI-36 The MPC output check and law M1 (Q-S8d-3 (b), USER,
+  2026-11-14). `mpcCert` is a t-of-n certificate. Law M1 assumes a
+  dishonest majority (WRK), but t corrupt members can certify a false
+  MPC output. The check holds only when fewer than t members are
+  corrupt, the same bound as the certificate rule (Q-S1-10 (a)). The
+  n-of-n option (a) does not have this gap, but then one absent member
+  blocks the output. A question for S15b.
