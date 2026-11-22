@@ -1,0 +1,5 @@
+-- REFUSE_OPEN (S9, Q-S9-1 (a)): open is only in the type of this program
+-- def. The type is not a law type (the codomain is Size), and the body
+-- does not name open.
+def openTy : (m : Enc Size) -> Path Size (open Size m) (open Size m) -> Size :=
+  fun m p => sz0

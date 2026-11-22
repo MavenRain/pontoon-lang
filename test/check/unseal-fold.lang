@@ -1,0 +1,4 @@
+-- REFUSE_UNSEAL (S9, Q-S9-1 (a)): a fold of the sealed family Sealed in a
+-- program def that is not a law.
+def peekFold : Enc Size -> Size :=
+  fun (m : Enc Size) => fold (fun (n : Size) => n) m

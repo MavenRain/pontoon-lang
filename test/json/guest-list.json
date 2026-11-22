@@ -1,0 +1,1 @@
+{"diagnostics":[{"code":"REFUSE_FORMER","kernel":"REFUSE_CELL","file":"test/check/guest-list.lang","line":2,"col":1,"def":"xs","message":"List is a cons-list name, not a cell monad; a guest program uses FreeMon of domain/domain.lang (rule R1)","hint":"Use a type former that a program can use."}],"progress":{"parsed":1,"typed":0,"laws_discharged":0,"laws_total":0}}

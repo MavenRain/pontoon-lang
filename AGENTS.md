@@ -26,10 +26,17 @@ sibling languages for other jobs.
 - Do not put a wallet address, a facilitator URL or a deploy secret in the
   repo.
 
+## Tools for agents
+
+- `build/langc check --json PROG`: one JSON line on stdout with the
+  refusal code, a fix hint and the progress counts. The exit status is 0
+  for an accepted program and 1 for a refused program.
+- `build/langc fmt [--check] PROG`: the canonical text on stdout. With
+  `--check`, the exit status is 1 when the file is not canonical.
+- `docs/host/README.md` section "CLI" gives the codes and the JSON keys.
+
 ## Tools for agents (planned)
 
-- `langc check --json`: refusal codes, fix hints, progress counts (S9).
-- `langc fmt`: the canonical printer (S9).
 - `langc mcp`: an MCP server over stdio for authoring (S16).
 - `langc serve`: the same tools over HTTP behind x402 (S17).
 - `SKILL.md`: graded examples (S16).

@@ -33,6 +33,16 @@ The plan is `docs/PLAN.md`.
 
 `make check` runs the gate.
 
+## Tools
+
+- `build/langc check --json PROG` prints one JSON line: the refusal code,
+  a fix hint and the progress counts.
+- `build/langc fmt [--check] PROG` prints the canonical text of a program.
+  With `--check`, it tells you if the file is canonical.
+
+`docs/host/README.md` section "CLI" gives the codes, the JSON keys and the
+exit status.
+
 ## License
 
 MIT OR Apache-2.0. See `LICENSE-MIT` and `LICENSE-APACHE`.

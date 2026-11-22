@@ -1,0 +1,1 @@
+{"diagnostics":[{"code":"REFUSE_CKKS","kernel":"LEX_CHAR","file":"test/parse/ckks-decimal.lang","line":3,"col":19,"def":null,"message":"a decimal literal is a CKKS real number; a program has only Nat and Word literals (PLAN section 7)","hint":"Use a Nat literal. A program has no real numbers."}],"progress":{"parsed":0,"typed":0,"laws_discharged":0,"laws_total":0}}

@@ -1,0 +1,1 @@
+{"diagnostics":[{"code":"PARSE_EXPECT","kernel":null,"file":"test/parse/unclosed.lang","line":2,"col":1,"def":"x","message":"expected ')', found end of input","hint":"Write the token that the parser expects at this position."}],"progress":{"parsed":0,"typed":0,"laws_discharged":0,"laws_total":0}}

@@ -1,0 +1,6 @@
+examples/base.lang 0 base.json
+test/check/guest-list.lang 1 guest-list.json
+test/parse/unclosed.lang 1 unclosed.json
+test/check/open-wrong.lang 1 open-wrong.json
+test/check/floor-params.lang 1 floor-params.json
+test/parse/ckks-decimal.lang 1 ckks-decimal.json

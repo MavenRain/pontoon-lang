@@ -62,32 +62,97 @@ The compiler enforces these rules:
 
 | Rule | Code | The compiler refuses |
 |---|---|---|
-| R1 | `REFUSE_DATA` | a `family` declaration in a program |
+| R1 | `REFUSE_BASE` | a `family` declaration in a program (kernel `REFUSE_DATA`) |
 | R2 | `REFUSE_AXIOM` | an `axiom` declaration |
-| R3 | `REFUSE_REC` | `def rec`, or a definition that refers to itself or to a later definition |
+| R3 | `REFUSE_PARTIAL` | `def rec`, or a definition that refers to itself or to a later definition (kernel `REFUSE_REC`) |
 | R4 | `REFUSE_NAME` | a core name, a domain name, a reserved name or a repeated name as a new definition |
 
 ## CLI
 
 ```sh
-build/langc check PROG
+build/langc check [--json] PROG
 build/langc eval PROG NAME [ARGS...]
 build/langc ir PROG
 build/langc abi PROG
 build/langc build PROG -o OUT [--runtime]
+build/langc fmt [--check] PROG
 ```
 
 - `check` prints `ok`, or refuses the program.
+- `check --json` prints one JSON line on stdout and nothing on stderr (see
+  "JSON output").
 - `eval` prints the normal form of `NAME`. Each argument is a decimal
   number. An entry has no trap (see "No traps").
 - `ir` prints the first-order IR. It has one `func` for each entry.
 - `abi` prints the name of each entry, one for each line.
 - `build` writes the Wasm module to `OUT`. On this target, `--runtime`
   gives the same bytes.
+- `fmt` prints the canonical text of `PROG` on stdout (see "Canonical
+  text"). It does not write to `PROG`.
 
 The exit status is 0 for success, 1 for a refused program and 2 for a
 usage or IO error. A diagnostic on stderr has the form
 `langc: CODE: DEF: message`.
+
+### Refusal codes
+
+The hint table `src/front/codes.c` has these 26 refusal codes:
+`REFUSE_AXIOM`, `REFUSE_BASE`, `REFUSE_BOUND`, `REFUSE_CKKS`,
+`REFUSE_CLOCK`, `REFUSE_CODE`, `REFUSE_DATA`, `REFUSE_DIV`, `REFUSE_FLOOR`,
+`REFUSE_FORMER`, `REFUSE_HISTORY_WRITE`, `REFUSE_KIT`, `REFUSE_LAW`,
+`REFUSE_LOWER`, `REFUSE_MAP`, `REFUSE_NAME`, `REFUSE_OPEN`,
+`REFUSE_PARTIAL`, `REFUSE_RETRO`, `REFUSE_ROLLBACK`,
+`REFUSE_RUNTIME_CLOSURE`, `REFUSE_RUNTIME_TREE`, `REFUSE_SIG`,
+`REFUSE_STATE`, `REFUSE_UNSEAL` and `REFUSE_WORD`.
+
+These codes have a hint, but the checker has no cause for them at this time:
+`REFUSE_BOUND`, `REFUSE_CODE`, `REFUSE_RETRO` and `REFUSE_ROLLBACK`.
+
+A mapped code replaces a kernel code. The diagnostic line of a mapped
+code ends with the kernel code:
+`langc: CODE: DEF: message (kernel K)`.
+The mapped codes are `REFUSE_BASE` (kernel `REFUSE_DATA`), `REFUSE_CKKS`
+(kernel `LEX_CHAR`), `REFUSE_CLOCK` (kernel `REFUSE_TIME`), `REFUSE_FORMER`
+(kernel `REFUSE_CELL`), `REFUSE_OPEN` (kernel `REFUSE_LAW`),
+`REFUSE_PARTIAL` (kernel `REFUSE_REC`) and `REFUSE_UNSEAL` (kernel
+`REFUSE_LAW`).
+A code that is its own kernel code has no such end.
+
+### JSON output
+
+`langc check --json PROG` prints one line on stdout:
+`{"diagnostics":[...],"progress":{...}}`. The key order is fixed.
+
+- `diagnostics` is empty for an accepted program. For a refused program
+  it has one object with the keys `code`, `kernel`, `file`, `line`,
+  `col`, `def`, `message` and `hint`, in this order. `kernel` is null
+  when the kernel code is the code. `def` is null when the refusal has
+  no definition. `hint` is the fixed hint of the code in
+  `src/front/codes.c`.
+- `progress` has the keys `parsed`, `typed`, `laws_discharged` and
+  `laws_total`. A program that does not parse gives 0 for each count.
+- The exit status is 0 for an accepted program and 1 for a refused
+  program. In these 2 cases stderr is empty. For a usage error, an input IO
+  error or a memory error, the exit status is 2 and stdout has no JSON.
+  A failed output write also exits with 2; stdout may contain an
+  incomplete line.
+
+### Canonical text
+
+`langc fmt PROG` lexes and parses the program, then prints its canonical
+text on stdout. It does not load the domain and it does not check the
+program, thus it does not resolve names. It keeps each `--` comment.
+The canonical text of a canonical text is the same text.
+
+- `langc fmt --check PROG` prints nothing and exits with 0 when the file
+  is canonical. If the file is not canonical, stderr has
+  `PROG:LINE: not canonical` for the first line that is different, and
+  the exit status is 1.
+- The canonical text of a `Word` literal is `0x`, then 8 lower-case hex
+  digits, then `w`: `31w` becomes `0x0000001fw`.
+- A program that does not lex or parse gets its usual code (exit status
+  1). `FMT_SIZE` (exit status 1) refuses a program whose canonical text
+  is larger than the size limit of a program file.
 
 ## Entries
 
@@ -175,10 +240,17 @@ how to replace the sample domain.
 | Line | What the gate does |
 |---|---|
 | `examples: 37 checked, 0 failed` | `langc check` accepts each `examples/*.lang` file |
-| `parse refusals: 18 checked` | each `test/parse` file fails with the code in `test/parse/expect.txt`; one file has 1100 nested parentheses |
-| `check refusals: 179 checked` | each `test/check` file fails with the code in `test/check/expect.txt` (a file in `test/check/kit.txt` is checked with `--kit`, for example the two `REFUSE_FLOOR` rows); the `PATH_END` message shows both normal forms |
+| `parse refusals: 19 checked` | each `test/parse` file fails with the code in `test/parse/expect.txt`; one file has 1100 nested parentheses |
+| `check refusals: 193 checked` | each `test/check` file fails with the code in `test/check/expect.txt` (a file in `test/check/kit.txt` is checked with `--kit`, for example the two `REFUSE_FLOOR` rows); the `PATH_END` message shows both normal forms |
 | `kit-only refusals: 11 checked` | each `REFUSE_KIT` row refuses a kit item in guest mode only: `langc --kit check` accepts the file |
-| `time hint: 1 checked` | a `REFUSE_TIME` refusal names the op-count form (`len r`, an `OpPos`) |
+| `time hint: 1 checked` | a `REFUSE_CLOCK` refusal (kernel `REFUSE_TIME`) names the op-count form (`len r`, an `OpPos`) |
+| `kernel suffix: 2 checked` | the diagnostic line of a mapped code ends with `(kernel K)` (`test/check/guest-list.lang`); the line of a code that is its own kernel code has no such end (`test/check/law-guest.lang`) |
+| `json refusals: 212 checked` | `langc check --json` exits with 1 for each row of `test/parse/expect.txt` and `test/check/expect.txt`: stdout has the code and a hint, and stderr is empty |
+| `json lines: 8 checked` | for each row of `test/json/expect.txt`, the stdout of `langc check --json` is the file of the row in `test/json/`; 2 more rows (no program path, a file that does not exist) exit with 2 and give no JSON |
+| `fmt idempotent: 43 checked` | for `domain/domain.lang`, each `examples/*.lang` file and each `test/crypto/*.lang` file, the `langc fmt` text is canonical: `langc fmt` gives the same text for it, and `langc fmt --check` accepts it |
+| `fmt texts: 2 checked` | for each `test/fmt/X.canon`, the `langc fmt` text of `test/fmt/X.lang` is `X.canon`, and `langc fmt --check` accepts `X.canon` |
+| `fmt not canonical: 1 checked` | `langc fmt --check test/fmt/check.lang` exits with 1 and prints `test/fmt/check.lang:3: not canonical` |
+| `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit status 2) |
 | `evals: 286 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
 | `ir: 37 lowered` | `langc ir` lowers each `examples/*.lang` file in the mode that `examples/kit.txt` gives the file, and gives one `func` line for each `abi` line. `examples/functions.lang` gives at least one `func` line |

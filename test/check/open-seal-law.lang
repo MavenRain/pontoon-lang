@@ -1,0 +1,5 @@
+-- REFUSE_LAW (S9, Q-S9-1 (a)): openSeal is a law def and is not open, so a
+-- program def that is not a law gets REFUSE_LAW and not REFUSE_OPEN.
+def sealDrop : (a : Size) -> Path Size a a -> Size :=
+  fun (a : Size) (p : Path Size a a) => a
+def sealFact : Size -> Size := fun (a : Size) => sealDrop a (openSeal Size a)

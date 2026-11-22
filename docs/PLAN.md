@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S8d DONE (2026-11-14): the domain prelude has ChaCha20 on `Word` (a port of the gavel-lang block, Q-S8d-1 (a)), the type `Seed` with the expander `sdExpand` (Q-S8d-2 (a)), and the MPC output check `mpcCert`, a t-of-n certificate on the message `mpcMsg` (Q-S8d-3 (b)). The gate compares 597 rows with the C oracle `build/cryptotool`, and `test/eval/expect.txt` has 314 rows. S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S9 (the refusal codes, `check --json` and `langc fmt`).
+Status: S9 DONE (2026-11-22): `langc` gives the refusal codes of section 7. The kernel maps its codes at each site, and the text line ends with ` (kernel K)` when the kernel code K is not the code (Q-S9-1 (a)). A guest program that names `Seed`, `seed8`, `sd0` to `sd7` or `sdExpand` gets `REFUSE_WORD` (Q-S9-2 (a)). `langc check --json` prints one JSON line with the diagnostic, its fix hint and the progress counts (Q-S9-3 (a)), and `langc fmt [--check]` prints the canonical text of a program (Q-S9-4 (a)). S8d DONE (2026-11-14): the domain prelude has ChaCha20 on `Word` (a port of the gavel-lang block, Q-S8d-1 (a)), the type `Seed` with the expander `sdExpand` (Q-S8d-2 (a)), and the MPC output check `mpcCert`, a t-of-n certificate on the message `mpcMsg` (Q-S8d-3 (b)). The gate compares 597 rows with the C oracle `build/cryptotool`, and `test/eval/expect.txt` has 314 rows. S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S10 (the T1 lowering to one Wasm module).
 
 ## 1. Rulings and questions
 
@@ -147,6 +147,10 @@ Status: S8d DONE (2026-11-14): the domain prelude has ChaCha20 on `Word` (a port
 | 2026-11-14 | Q-S8d-2 (a) The seed and stream layout: Words only. The key is the seed as 8 little-endian Words, the nonce is (stream tag, 0, 0), the counter is the block index, and the output is the 16 Words of one block (`sdExpand`). S8d has no field sampler (OI-35). Edits: sections 4, 12 and 13. | USER, S8d |
 | 2026-11-14 | Q-S8d-3 "(b) t-of-n": the MPC output check is a t-of-n certificate on the certificate rule of Q-S1-10 (a). The members sign `hsMsg` of (tag, run id, output digest), and the check needs t signatures of distinct members. Not the recommendation, which was (a): n-of-n attestations in the shape of the gavel-lang `outcomeAtt`. S8d does not port `outcomeAtt`. With t corrupt members the check accepts a false output (OI-36). Edits: sections 4, 12 and 13. | USER, S8d |
 | 2026-11-14 | Q-S8d-4 (a) One S8d commit. `Seed` is a domain family, and the ChaCha20 rows are kit rows. The checker, the lowering and the Wasm entry do not change. Edits: section 12. | USER, S8d |
+| 2026-11-14 | Q-S9-1 (a) "Full map (Recommended)": S9 maps the kernel codes in the kernel, at each site. `REFUSE_CELL` gives `REFUSE_FORMER`. `REFUSE_LAW` gives `REFUSE_UNSEAL`, `REFUSE_OPEN` or `REFUSE_LAW` by the reason. `REFUSE_TIME` gives `REFUSE_CLOCK`. `REFUSE_REC` gives `REFUSE_PARTIAL`. `REFUSE_DATA` on a program family or cofamily gives `REFUSE_BASE`. A decimal literal gives `REFUSE_CKKS`. The text line ends with ` (kernel K)` when K is not the code. `REFUSE_BOUND`, `REFUSE_RETRO`, `REFUSE_ROLLBACK` and `REFUSE_CODE` get a "no cause" note. Edits: sections 3, 4, 5, 7, 12. | USER, S9 |
+| 2026-11-14 | Q-S9-2 (a) "List of 11 names (Recommended)": `Seed`, `seed8`, `sd0` to `sd7` and `sdExpand` give `REFUSE_WORD` in guest mode only. S9 closes OI-34. Edits: sections 7, 12, 13. | USER, S9 |
+| 2026-11-14 | Q-S9-3 (a) "barter shape (Recommended)": `langc check --json` prints one line: `diagnostics` (zero or one object with `code`, `kernel`, `file`, `line`, `col`, `def`, `message`, `hint`), then `progress` (`parsed`, `typed`, `laws_discharged`, `laws_total`). The key order is fixed. Each code has one fixed hint. The exit status is 0, 1 or 2, and a run that prints the JSON line prints nothing on stderr. Edits: sections 7, 9, 12. | USER, S9 |
+| 2026-11-14 | Q-S9-4 (a) "Port, keep files (Recommended)": `langc fmt [--check] PROG` prints the canonical text to stdout and keeps comments. S9 rewrites no repo `.lang` file. There is no cut S9c. Edits: sections 9, 12. | USER, S9 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -554,6 +558,23 @@ The USER ruled each item on 2026-11-14 (table 1.1). No item is open.
 - Q-S8d-4 The commit shape and the checker. (a) One commit, kit rows,
   no checker change. RULED (a).
 
+### 1.13 Questions for the USER (S9)
+
+The USER ruled each item on 2026-11-14 (table 1.1). No item is open.
+
+- Q-S9-1 The scope of the map. (a) The full map with the kernel suffix
+  and the 4 "no cause" notes. (b) Only the map of Q-S4-1 (a) (`CELL`,
+  and the split of `LAW`), with the kernel suffix; the other section 7
+  codes get a note. (c) The map of Q-S4-1 (a) in the JSON only; the
+  text line keeps the kernel codes. RULED (a).
+- Q-S9-2 The rule of OI-34. (a) The list of 11 names. (b) The list and
+  the ChaCha names. (c) The type rule. RULED (a).
+- Q-S9-3 The JSON shape. (a) The barter shape. (b) The tranche shape
+  with spans and fix edits. RULED (a).
+- Q-S9-4 The scope of fmt. (a) The port; no repo file changes. (b) The
+  port, then a cut S9c that rewrites the repo `.lang` files. (c) No
+  comments in the output. RULED (a).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error. The
@@ -600,7 +621,9 @@ law-only rule of the kernel: `sealed family Sealed (A : Type 0) := seal
 (sealOf : A)`, `Enc A` is `Sealed A`, `encBind` and `encMap` are the bind
 and the map, `open` is a `law def`, and the laws `openSeal` and `openBind`
 are paths (law C1 in the kernel). A program def that eliminates `Sealed`
-or names `open` and is not a law gives `REFUSE_LAW` (Q-S4-1 (a)). A
+or names `open` and is not a law gives `REFUSE_LAW` (Q-S4-1 (a)). From
+S9 the code is `REFUSE_UNSEAL` for the eliminator and `REFUSE_OPEN` for
+the name `open`, each with the kernel code `REFUSE_LAW` (Q-S9-1 (a)). A
 program law can name `open` (Q-S4-2 (a)). `Log` is not in S4: its
 recursor `replay` and law T1 are in S8. The rows: `examples/enc.lang`,
 `test/check/unseal-wrong.lang`, `test/check/open-wrong.lang` and two eval
@@ -611,7 +634,8 @@ program, `Sealed X`, `Enc X`, `seal X` and the type arguments of `encBind` and
 `encMap` need X in the base types of design sec 3 that exist. In S5 these are
 `Domain`, `Token`, `Amount`, `Wide`, `Shares`, `Height`, `Nullifier`, `Key`,
 `Sig`, `Hash`, `Commitment` and `Root`. Later slices add their records.
-Another X gives `REFUSE_CELL`, and S9 maps it (Q-S4-1 (a)). The
+Another X gives `REFUSE_CELL` in the kernel, and from S9 the code is
+`REFUSE_FORMER` (Q-S4-1 (a), Q-S9-1 (a)). The
 `examples/enc.lang` rows now seal an `Amount`, and they map and bind with `fun
 (n : Amount) => b` (Q-S5-7 (a)). The rows: `test/check/enc-type-option.lang`
 and `test/check/enc-seal-size.lang`.
@@ -812,6 +836,8 @@ The eval rows test the reasons of the steps (for example `attWhy` and
 `rfA`), the floor edge (`qFloor`), the due height edges (`qA`, `rfA`) and
 the credit sum of B2 (`preCredit`, `qCredit`).
 
+From S9 a guest use of a law name that is not `open` keeps the code
+`REFUSE_LAW` (Q-S9-1 (a)).
 A guest use of a law with an `Empty` codomain gives `REFUSE_LAW`: a guest
 def that uses a law needs a `Path` or a `Trunc1` codomain. Thus `once` in
 `examples/bridge.lang` applies `emptyElim (Path (Verdict MoveEnd) (release
@@ -890,7 +916,9 @@ its domain. There is no wall clock; a program that names one gives
 
 S7 note: the time rule of the checker is lexical. A binder with a time
 name (`now`, `block`, `timestamp`, `time`, `clock` or `epoch`) gives
-`REFUSE_TIME` (`src/front/check.c`). Thus the bridge binders are `cur`
+`REFUSE_TIME` (`src/front/check.c`). From S9 the code is `REFUSE_CLOCK`,
+and the text line ends with ` (kernel REFUSE_TIME)` (Q-S9-1 (a)). Thus
+the bridge binders are `cur`
 (the current height) and `tip` (the source tip). The due height of a move
 stays a `Height`.
 
@@ -1003,23 +1031,63 @@ Fifteen codes: the fourteen of Q-S0-41 (a) and `REFUSE_WORD` (Q-S0-25 (b)).
 | `REFUSE_FORMER` | A former outside the R1 table. |
 | `REFUSE_BASE` | A base type outside design sec 3. |
 | `REFUSE_DIV` | Division or subtraction on `Amount`, `Wide` or `Height`. |
-| `REFUSE_BOUND` | An arithmetic bound obligation that is not discharged. |
+| `REFUSE_BOUND` | An arithmetic bound obligation that is not discharged. S9: a hint and no cause in `src/` (Q-S9-1 (a)). |
 | `REFUSE_OPEN` | `open` in a def that is not a law, the batch settlement or the tally (Q-S4-2 (a)). |
 | `REFUSE_UNSEAL` | A sealed eliminator in a user program. |
 | `REFUSE_CLOCK` | A wall clock. |
-| `REFUSE_RETRO` | An amendment that applies at or before its own height. |
+| `REFUSE_RETRO` | An amendment that applies at or before its own height. S9: a hint and no cause in `src/` (Q-S9-1 (a)). |
 | `REFUSE_FLOOR` | A `Params` value with t below t_min, or a price outside its range. |
 | `REFUSE_CKKS` | Approximate arithmetic. |
 | `REFUSE_LAW` | A stated DISCHARGED law that the checker cannot prove. |
-| `REFUSE_ROLLBACK` | A log entry that undoes a certified entry. |
-| `REFUSE_CODE` | An amendment that carries code. |
+| `REFUSE_ROLLBACK` | A log entry that undoes a certified entry. S9: a hint and no cause in `src/` (Q-S9-1 (a)). |
+| `REFUSE_CODE` | An amendment that carries code. S9: a hint and no cause in `src/` (Q-S9-1 (a)). |
 | `REFUSE_WORD` | A user program that names `Word` or a `Word` operation (Q-S0-25 (b)). In the checker since S8b. |
 
 From S5, `REFUSE_DIV` (in S5, a read of `Amount`, `Shares` or `Height`) and
 `REFUSE_BASE` (a read of the other eight S5 types) are checker codes (Q-S5-2
 (a)). `REFUSE_CELL` stays a kernel code, and S9 maps it (Q-S4-1 (a)). From S8,
 `REFUSE_FLOOR` is a checker code: a field check of `pmFloor` or `pmRange`
-in a `paramsOf` term fails (section 4). The other codes wait for S9.
+in a `paramsOf` term fails (section 4).
+
+S9 (Q-S9-1 (a)) maps the kernel codes. The map is in the kernel, at each
+site. The text line of a refusal ends with ` (kernel K)` when the kernel
+code K is not the code.
+
+| Kernel code | Code | When |
+|---|---|---|
+| `REFUSE_CELL` | `REFUSE_FORMER` | Each site. |
+| `REFUSE_LAW` | `REFUSE_UNSEAL` | A sealed eliminator. |
+| `REFUSE_LAW` | `REFUSE_OPEN` | The name `open`. |
+| `REFUSE_LAW` | `REFUSE_LAW` | The other reasons. |
+| `REFUSE_TIME` | `REFUSE_CLOCK` | A binder with a time name (section 5). |
+| `REFUSE_REC` | `REFUSE_PARTIAL` | Each site. |
+| `REFUSE_DATA` | `REFUSE_BASE` | On a program family or cofamily. |
+| `LEX_CHAR` | `REFUSE_CKKS` | A decimal literal. |
+
+Each of the 7 rows with 2 different codes has a test row. In guest mode
+the names `Seed`, `seed8`, `sd0` to `sd7` and `sdExpand` give
+`REFUSE_WORD` (Q-S9-2 (a), OI-34).
+
+S9 notes: `REFUSE_BOUND`, `REFUSE_RETRO`, `REFUSE_ROLLBACK` and
+`REFUSE_CODE` have a fix hint and no cause. No site in `src/` gives them
+at S9.
+
+`langc check --json PROG` (Q-S9-3 (a)) prints one line on stdout:
+`{"diagnostics":[...],"progress":{...}}`. The key order is fixed.
+`diagnostics` is empty for an accepted program. For a refused program it
+has one object with the keys `code`, `kernel`, `file`, `line`, `col`,
+`def`, `message` and `hint`. `kernel` is null when the kernel code is
+the code, and `def` is null when the refusal has no definition.
+`progress` has the keys `parsed`, `typed`, `laws_discharged` and
+`laws_total`. The exit status is 0 for an accepted program, 1 for a
+refused program, and 2 for a usage error, an input IO error or a memory error.
+With status 2, stdout has no JSON.
+An output write error also exits with 2 and may leave an incomplete line.
+
+The hint rule: each code has one fixed hint, and the hint does not change
+with the site. The table of `src/front/codes.c` has 26 `REFUSE_` rows,
+and each row has the hint of its code. `docs/host/README.md` has the
+codes, the JSON form and the canonical text of `langc fmt`.
 
 ## 8. Route
 
@@ -1095,8 +1163,8 @@ an outward step that the USER does.
 
 | Pasted item | Where |
 |---|---|
-| One canonical form per operation, `langc fmt` | S9 |
-| `langc check --json`, fix hints, progress counts (parsed, typed, laws discharged) | S9 |
+| One canonical form per operation, `langc fmt` | S9 (DONE) |
+| `langc check --json`, fix hints, progress counts (parsed, typed, laws discharged) | S9 (DONE) |
 | `SKILL.md` with 3 to 5 graded examples | S16 |
 | An MCP server in TinyCC (`langc mcp`) | S16 |
 | `AGENTS.md` and a README table on when to use the language | S0 DRAFT, S21 final |
@@ -1164,8 +1232,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S8c2a | The crypto prelude part 2, second commit, the verifier side (Q-S8c-2 (a), Q-S8c2-1 (b)): the C Groth16 check (the gavel-lang `noir` mode, the `nr_*` reader), the 4 gavel-lang golden dirs in `test/noir/`, the gate block and the cmp row; the mutants n1 to n7 are KILLED, m8 stays LIVE (Q-S8c2-5 (iii)) | DONE |
 | S8c2b | The crypto prelude part 2, third commit (Q-S8c2-1 (b)): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) with the digest statement (Q-S8c2-4), their verify keys, golden proofs and wrappers, the generation tools (Q-S8c2-2 (c)); the plan is below this table | DONE |
 | S8d | The crypto prelude part 3 (Q-S8d-1 (a) to Q-S8d-4 (a)): ChaCha20 on `Word`, `Seed` and `sdExpand` (Q-S1-4 (a)), the MPC output check `mpcCert` (Q-S1-1 (a), Q-S8d-3 (b)); the plan is below this table | DONE |
-| S9 | Refusal codes (the kernel code map, Q-S4-1 (a)), `check --json`, `langc fmt` | NEXT |
-| S10 | T1 lowering to one Wasm module | |
+| S9 | Refusal codes (the kernel code map, Q-S4-1 (a), Q-S9-1 (a)), the 11 seed names (Q-S9-2 (a)), `check --json` (Q-S9-3 (a)), `langc fmt` (Q-S9-4 (a)); the plan is below this table | DONE |
+| S10 | T1 lowering to one Wasm module | NEXT |
 | S11 | `pontoond`: interpreter, log replay (Q-S0-27 (a)). No crypto code (Q-S0-25 (b)) | |
 | S12 | T5 JSON report | |
 | S13 | T2 relation export (Q-S0-15 (a), Q-S0-22 (a)) and the TFHE share relation (Q-S1-1 (a)) | |
@@ -1253,6 +1321,44 @@ The S8d plan (Q-S8d-1 (a) to Q-S8d-4 (a)), DONE 2026-11-14:
   and the tag in `sdExpand`. c7 and c8 change the count in `mpcCert`:
   c7 accepts t - 1 signers, and c8 counts a repeated signer two times.
   No mutant needs the arena limit (compare OI-32).
+
+The S9 plan (Q-S9-1 (a) to Q-S9-4 (a)), DONE 2026-11-22:
+
+- The code map (Q-S9-1 (a)): the kernel gives the code of section 7 at
+  each site, and the text line ends with ` (kernel K)` when the kernel
+  code K is not the code. The test rows have the 7 pairs of section 7.
+  4 codes have a hint and no cause.
+- The seed names (Q-S9-2 (a)): the 11 names give `REFUSE_WORD` in guest
+  mode. `test/check/expect.txt` has 5 rows for them. OI-34 is CLOSED.
+- `langc check --json` (Q-S9-3 (a)): one JSON line (section 7). The
+  gate has 212 json refusal rows (the 19 parse rows and the 193 check
+  rows) and 8 json line rows (the 6 rows of `test/json/expect.txt` and
+  2 usage rows).
+- `langc fmt [--check]` (Q-S9-4 (a)): the canonical text on stdout, with
+  each comment. The gate has 43 idempotent rows, 2 text rows, 1 row for
+  a text that is not canonical and 1 usage row. S9 rewrites no repo
+  `.lang` file.
+- The row counts: `test/parse/expect.txt` has 19 rows (18 before S9),
+  and `test/check/expect.txt` has 193 rows (179 before).
+- The gate: the full serial gate has 0 failures. It checks 212 json
+  refusal rows, 8 json line rows and 47 fmt rows (43, 2, 1 and 1). As
+  before S9, the crypto oracle compares 597 rows with 0 mismatches and
+  the differential has 4010 cases with 0 mismatches. The gate took
+  4981 s. The machine ran other work at the same time.
+- The mutants: 20 of 20 KILLED. Each mutant is one edit of one C file.
+  M1 to M6 change the code map: the code of the cons-list site, the
+  code of `open`, the code of a sealed elimination, the read of the
+  body, the kernel suffix of the text line and the kernel field of the
+  JSON line. M7 to M9 change the seed name check. M10 to M15 change the
+  JSON line: the key order, the escape of the double quote, 2 counts,
+  a hint, and a text line in JSON mode. M16 to M19 change `langc fmt`:
+  a comment, a necessary parenthesis, the exit code of `--check` and
+  the digits of a word. The rows of the build kill these 19 mutants.
+  Only `build/fronttool` kills M11 and M17. M20 changes the dump of
+  `test/fronttool.c`: the dump does not go to the right child of an
+  application. M20 was LIVE, because the row `fmt_dump` compares two
+  dumps from the same function. S9 adds the row `dump_differs` to
+  `test/fronttool.c`, and this row kills M20.
 
 ## 13. Open items
 
@@ -1415,10 +1521,11 @@ The S8d plan (Q-S8d-1 (a) to Q-S8d-4 (a)), DONE 2026-11-14:
   domain type `Seed` and `sdExpand`, but no host code gives a seed. In
   member mode `pontoond` reads 32 bytes from the OS for each run and
   gives them to the module. Do it in S15c.
-- OI-34 `REFUSE_WORD` for `Seed` and `sdExpand` (Q-S8d-4 (a)). A user
-  program that names `Seed` or `sdExpand` must get `REFUSE_WORD`, as
-  for `Word` (section 4). S8d has no row for that. Add the refusal and
-  its rows in S9.
+- OI-34 CLOSED (S9, Q-S9-2 (a)). `REFUSE_WORD` for `Seed` and
+  `sdExpand` (Q-S8d-4 (a)): in guest mode a program that names `Seed`,
+  `seed8`, `sd0` to `sd7` or `sdExpand` gets `REFUSE_WORD`, as for
+  `Word` (section 4). `test/check/expect.txt` has 5 rows for these
+  names.
 - OI-35 A field sampler (Q-S8d-2 (a)). `sdExpand` gives Words only. No
   def makes a uniform `Fe` from the stream. Add it in the slice that
   needs it.
