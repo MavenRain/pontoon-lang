@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S9 DONE (2026-11-22): `langc` gives the refusal codes of section 7. The kernel maps its codes at each site, and the text line ends with ` (kernel K)` when the kernel code K is not the code (Q-S9-1 (a)). A guest program that names `Seed`, `seed8`, `sd0` to `sd7` or `sdExpand` gets `REFUSE_WORD` (Q-S9-2 (a)). `langc check --json` prints one JSON line with the diagnostic, its fix hint and the progress counts (Q-S9-3 (a)), and `langc fmt [--check]` prints the canonical text of a program (Q-S9-4 (a)). S8d DONE (2026-11-14): the domain prelude has ChaCha20 on `Word` (a port of the gavel-lang block, Q-S8d-1 (a)), the type `Seed` with the expander `sdExpand` (Q-S8d-2 (a)), and the MPC output check `mpcCert`, a t-of-n certificate on the message `mpcMsg` (Q-S8d-3 (b)). The gate compares 597 rows with the C oracle `build/cryptotool`, and `test/eval/expect.txt` has 314 rows. S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S10 (the T1 lowering to one Wasm module).
+Status: S10a DONE (2026-11-25): `langc build` lowers the T1 entries `swapT1`, `releaseT1` and `refundT1` of `domain/t1.lang` to one Wasm module in the host form (Q-S10-1 (a)). The module exports its memory. The host writes each list argument in the host region: a count word, then at most 1024 element words. An entry returns the status 1 for a count above 1024, and it writes the result to the out words. Each loop has a static count or a bounded walk, thus the module has no fuel (Q-S10-2 (a)). S10b and S10c are next (Q-S10-3 (a)). S9 DONE (2026-11-22): `langc` gives the refusal codes of section 7. The kernel maps its codes at each site, and the text line ends with ` (kernel K)` when the kernel code K is not the code (Q-S9-1 (a)). A guest program that names `Seed`, `seed8`, `sd0` to `sd7` or `sdExpand` gets `REFUSE_WORD` (Q-S9-2 (a)). `langc check --json` prints one JSON line with the diagnostic, its fix hint and the progress counts (Q-S9-3 (a)), and `langc fmt [--check]` prints the canonical text of a program (Q-S9-4 (a)). S8d DONE (2026-11-14): the domain prelude has ChaCha20 on `Word` (a port of the gavel-lang block, Q-S8d-1 (a)), the type `Seed` with the expander `sdExpand` (Q-S8d-2 (a)), and the MPC output check `mpcCert`, a t-of-n certificate on the message `mpcMsg` (Q-S8d-3 (b)). The gate compares 597 rows with the C oracle `build/cryptotool`, and `test/eval/expect.txt` has 314 rows. S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S10 (the T1 lowering to one Wasm module).
 
 ## 1. Rulings and questions
 
@@ -151,6 +151,10 @@ Status: S9 DONE (2026-11-22): `langc` gives the refusal codes of section 7. The 
 | 2026-11-14 | Q-S9-2 (a) "List of 11 names (Recommended)": `Seed`, `seed8`, `sd0` to `sd7` and `sdExpand` give `REFUSE_WORD` in guest mode only. S9 closes OI-34. Edits: sections 7, 12, 13. | USER, S9 |
 | 2026-11-14 | Q-S9-3 (a) "barter shape (Recommended)": `langc check --json` prints one line: `diagnostics` (zero or one object with `code`, `kernel`, `file`, `line`, `col`, `def`, `message`, `hint`), then `progress` (`parsed`, `typed`, `laws_discharged`, `laws_total`). The key order is fixed. Each code has one fixed hint. The exit status is 0, 1 or 2, and a run that prints the JSON line prints nothing on stderr. Edits: sections 7, 9, 12. | USER, S9 |
 | 2026-11-14 | Q-S9-4 (a) "Port, keep files (Recommended)": `langc fmt [--check] PROG` prints the canonical text to stdout and keeps comments. S9 rewrites no repo `.lang` file. There is no cut S9c. Edits: sections 9, 12. | USER, S9 |
+| 2026-11-22 | Q-S10-1 (a) "gavel S9a form (Recommended)": the T1 module exports its memory. The host writes each input in the host region (a list = a count word, then the elements). An entry returns a status (1 = a list count above 1024), and the result goes to the out words. Each T1 entry is a wrapper def in `domain/t1.lang`. Edits: section 12, `docs/host/README.md`. | USER, S10 |
+| 2026-11-22 | Q-S10-2 (a) "No fuel in module (Recommended)": each loop in the module has a static count or a bounded walk. The step limit of `langc eval` stays a rule of the evaluator. A step limit of the `pontoond` interpreter is a question for S11. | USER, S10 |
+| 2026-11-22 | Q-S10-3 (a) "Three slices (Recommended)": S10a (the run-time family values and lists, the host form, `swapT1`, `releaseT1` and `refundT1`), S10b (the crypto entries), S10c (`govReplay`). Edits: section 12. | USER, S10 |
+| 2026-11-22 | Q-S10-4 (a) "Docs now, hints stay (Recommended)": S10a edits the README.md Status line, AGENTS.md lines 3-4 and the gate table of `docs/host/README.md`. The 5 hint texts stay. | USER, S10 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -574,6 +578,29 @@ The USER ruled each item on 2026-11-14 (table 1.1). No item is open.
 - Q-S9-4 The scope of fmt. (a) The port; no repo file changes. (b) The
   port, then a cut S9c that rewrites the repo `.lang` files. (c) No
   comments in the output. RULED (a).
+
+### 1.14 Questions for the USER (S10)
+
+The USER ruled each item on 2026-11-22 (table 1.1). No item is open.
+S10a note: `quoteT1` (`Verdict Legs`, 23 out words) does not fit the 8
+out words of the host form, thus it goes to S10b.
+
+- Q-S10-1 The T1 input and result form. (a) The gavel-lang S9a form:
+  memory export, host region, a list as a count word and its elements,
+  a status result (1 = a list count above 1024), out words, wrapper defs
+  in `domain/t1.lang`. (b) Scalars only: no list, thus no replay in the
+  module. (c) The permit-lang form: a state region with a data section.
+  RULED (a).
+- Q-S10-2 The fuel on Wasm. (a) No fuel in the module: each loop has a
+  static count or a bounded walk, and a step limit of the interpreter is
+  a question of S11. (b) A step counter in the module that gives a
+  status at 0. RULED (a).
+- Q-S10-3 The cut. (a) Three slices S10a, S10b and S10c. (b) Two slices:
+  S10a with the replay shape, then the crypto. (c) One slice. RULED (a).
+- Q-S10-4 The S9-close items. (a) S10a edits the README.md Status line,
+  AGENTS.md lines 3-4 and the gate table of `docs/host/README.md`, and
+  the 5 hint texts stay. (b) S10a edits only the gate table. (c) No doc
+  edit in S10. RULED (a).
 
 ## 2. The reading of R0: no runtime error
 
@@ -1233,7 +1260,9 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S8c2b | The crypto prelude part 2, third commit (Q-S8c2-1 (b)): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) with the digest statement (Q-S8c2-4), their verify keys, golden proofs and wrappers, the generation tools (Q-S8c2-2 (c)); the plan is below this table | DONE |
 | S8d | The crypto prelude part 3 (Q-S8d-1 (a) to Q-S8d-4 (a)): ChaCha20 on `Word`, `Seed` and `sdExpand` (Q-S1-4 (a)), the MPC output check `mpcCert` (Q-S1-1 (a), Q-S8d-3 (b)); the plan is below this table | DONE |
 | S9 | Refusal codes (the kernel code map, Q-S4-1 (a), Q-S9-1 (a)), the 11 seed names (Q-S9-2 (a)), `check --json` (Q-S9-3 (a)), `langc fmt` (Q-S9-4 (a)); the plan is below this table | DONE |
-| S10 | T1 lowering to one Wasm module | NEXT |
+| S10a | T1 lowering, part 1 (Q-S10-1 (a) to Q-S10-4 (a)): the run-time `elim` of a family value, the bounded walk, the lists of the host form with the bound 1024 and the status 1, the out words, the memory export, the T1 entries `swapT1`, `releaseT1` and `refundT1` of `domain/t1.lang`, the t1 and hostlist rows | DONE |
+| S10b | T1 lowering, part 2 (Q-S10-3 (a)): the crypto prelude in Wasm, `attest`, the checks `g16Verify` and `mpcCert`, and `govAmend` as T1 entries of `domain/t1.lang`; `quoteT1` (23 out words, section 1.14) | NEXT |
+| S10c | T1 lowering, part 3 (Q-S10-3 (a)): `govReplay` on a `Log` of run-time size as a T1 entry | |
 | S11 | `pontoond`: interpreter, log replay (Q-S0-27 (a)). No crypto code (Q-S0-25 (b)) | |
 | S12 | T5 JSON report | |
 | S13 | T2 relation export (Q-S0-15 (a), Q-S0-22 (a)) and the TFHE share relation (Q-S1-1 (a)) | |

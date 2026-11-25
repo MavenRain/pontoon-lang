@@ -95,6 +95,48 @@ static int base_guest(const char *text, const char *want) {
     text, ORIGIN_PROGRAM, CHECK_GUEST, want);
 }
 
+/* S10a (OPEN-2 (B)): word_family gives WORD_FAMILY_BASE for a Nat box with
+   a name of the S5 base table, and WORD_FAMILY_NONE for a family of another
+   shape (Key with 2 fields, the unary Size, the list Prices) or another name
+   (Price). */
+static int word_family_case(void) {
+  static const char text[] =
+    "family Amount := amountOf (amountNat : Nat)\n"
+    "family Key := keyOf (keyA : Nat) (keyB : Nat)\n"
+    "family Size := sz0 | szS (szPred : Size)\n"
+    "family Prices := pcNil | pcCons (pcHead : Amount) (pcTail : Prices)\n"
+    "family Price := priceOf (priceNat : Nat)\n";
+  static const struct {
+    const char *name;
+    WordFamily want;
+  } WANT[] = {
+    {"Amount", WORD_FAMILY_BASE}, {"Key", WORD_FAMILY_NONE},   {"Size", WORD_FAMILY_NONE},
+    {"Prices", WORD_FAMILY_NONE}, {"Price", WORD_FAMILY_NONE},
+  };
+  Arena arena;
+  Diag diag;
+  TokenList tokens = {0};
+  DeclList decls = {0};
+  Machine machine;
+  size_t seen = 0;
+  arena_init(&arena, (size_t)1 << 24);
+  diag_init(&diag);
+  int ok = lex_source(&arena, "test-word-family", text, strlen(text), &tokens, &diag)
+    && parse_source(&arena, "test-word-family", ORIGIN_DOMAIN, &tokens, &decls, &diag)
+    && check_program(&arena, &decls, &machine, &diag, CHECK_KIT);
+  for (uint32_t f = 0; ok && f < machine.family_count; f++)
+    for (size_t i = 0; i < sizeof WANT / sizeof WANT[0]; i++)
+      if (machine.families[f].name != NULL && strcmp(machine.families[f].name, WANT[i].name) == 0) {
+        seen++;
+        ok &= word_family(&machine, f) == WANT[i].want;
+      }
+  ok = ok && seen == sizeof WANT / sizeof WANT[0];
+  if (!ok)
+    fprintf(stderr, "FAIL word_family: %s\n", diag.code == NULL ? "a wrong kind" : diag.code);
+  arena_release(&arena);
+  return ok;
+}
+
 static int normal_roundtrip_in(const char *domain_text, const char *type, const char *body) {
   char source[4096];
   char normal[2048];
@@ -511,6 +553,7 @@ int main(void) {
   ok &= domain("def bad : Nat -> Nat := fun clock => clock", "REFUSE_CLOCK");
   ok &= domain("def bad : Nat -> Nat := fun time => 0", "REFUSE_CLOCK");
   ok &= domain("def bad : Path Nat 0 0 := fun (block : I) => 0", "REFUSE_CLOCK");
+  ok &= word_family_case();
   ok &= domain("family Test (timestamp : Type 0) := makeTest (payload : timestamp)", "REFUSE_CLOCK");
   ok &= domain("def bad : Path Nat 0 0 := fun epoch => 0", "REFUSE_CLOCK");
   /* Counting an open higher cell must preserve its path boundaries. */

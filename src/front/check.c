@@ -5076,14 +5076,187 @@ int check_program_progress(Arena *arena, const DeclList *decls, Machine *m, Diag
   return ok;
 }
 
+/* S10a (u2): the slot of the type value A of a parameter field. */
+static HostSlot host_value_slot(const Machine *m, const Value *a, uint32_t *nest) {
+  if (a == NULL)
+    return HOST_NONE;
+  if (val_is(a, OP_NAT) || val_is(a, OP_FLAG) || val_is(a, OP_WORD))
+    return HOST_WORD;
+  if (!val_is(a, OP_FAMILY) || a->argc != 0u)
+    return HOST_NONE;
+  *nest = a->inst;
+  return word_family(m, a->inst) == WORD_FAMILY_BASE ? HOST_BOX : HOST_NEST;
+}
+
+/* S9a (D5), S10a (u2): a Nat, a Flag or a Word is one out word (HOST_WORD).
+   A value of a base family is one out word, the Nat of its block (HOST_BOX,
+   OPEN-2 (B)). A value of a family with no parameter gives the words of
+   host_nest_words (HOST_NEST). The parameter J of P after K earlier fields
+   is the variable K + (P - 1 - J) (cell_param). */
+HostSlot host_slot(const Machine *m, const CtorInfo *c, uint32_t k, const Value *const *args, uint32_t *nest) {
+  const FieldInfo *f = &c->fields[k];
+  const Core *t = f->type;
+  uint32_t p = m->families[c->family].param_count;
+  if (f->recursive || f->path || f->history || t == NULL)
+    return HOST_NONE;
+  if (t->kind == CORE_VAR)
+    return t->index < k || t->index - k >= p || args == NULL
+               ? HOST_NONE
+               : host_value_slot(m, args[p - 1u - (t->index - k)], nest);
+  if (t->kind != CORE_OP)
+    return HOST_NONE;
+  if (t->op == OP_NAT || t->op == OP_FLAG || t->op == OP_WORD)
+    return HOST_WORD;
+  if (t->op != OP_FAMILY || t->argc != 0u)
+    return HOST_NONE;
+  *nest = t->inst;
+  return word_family(m, t->inst) == WORD_FAMILY_BASE ? HOST_BOX : HOST_NEST;
+}
+
+/* S10a (u2): *SUM := the count of the out words of the fields of C at the
+   depth DEPTH. 0 = C has no out form. */
+static int host_sum(const Machine *m, const CtorInfo *c, const Value *const *args, uint32_t depth, uint32_t *sum) {
+  uint32_t nest = 0;
+  uint32_t n = 0;
+  uint32_t k;
+  *sum = 0;
+  if (c->interval_count != 0u)
+    return 0;
+  for (k = 0; k < c->field_count; k++) {
+    switch (host_slot(m, c, k, args, &nest)) {
+    case HOST_WORD:
+    case HOST_BOX:
+      n = 1u;
+      break;
+    case HOST_NEST:
+      n = host_nest_words(m, nest, depth + 1u);
+      break;
+    case HOST_NONE:
+      n = 0u;
+      break;
+    }
+    if (n == 0u || *sum + n > ENTRY_OUT_WORDS_MAX)
+      return 0;
+    *sum += n;
+  }
+  return 1;
+}
+
+/* S10a (u2): one constructor gives the words of its fields (1 word, the
+   tag, when it has no field). Two or more give the tag word and the words
+   of the widest constructor. 0 = no out form: a depth above
+   HOST_NEST_DEPTH, a family of the program, a family with a parameter, an
+   index or a block of families, or more than ENTRY_OUT_WORDS_MAX words. */
+#define HOST_NEST_DEPTH 3u
+uint32_t host_nest_words(const Machine *m, uint32_t family, uint32_t depth) {
+  const FamilyInfo *fam = &m->families[family];
+  uint32_t widest = 0;
+  uint32_t sum = 0;
+  uint32_t i;
+  if (depth > HOST_NEST_DEPTH || fam->origin == ORIGIN_PROGRAM || fam->param_count != 0u ||
+      fam->index_count != 0u || fam->block_count > 1u || fam->ctor_count == 0u)
+    return 0;
+  for (i = 0; i < fam->ctor_count; i++) {
+    if (!host_sum(m, &m->ctors[fam->first_ctor + i], NULL, depth, &sum))
+      return 0;
+    widest = sum > widest ? sum : widest;
+  }
+  if (fam->ctor_count == 1u)
+    return widest == 0u ? 1u : widest;
+  return widest + 1u <= ENTRY_OUT_WORDS_MAX ? widest + 1u : 0u;
+}
+
+/* S10a (u3 fix A): the result families of a host-form entry. A family that
+   is not in this table is no such result, thus an example definition with
+   a base parameter and a one-constructor family result stays no entry. S10a
+   (u2): Verdict, which also covers the t1 results Verdict Pool and Verdict
+   MoveEnd (u4). */
+static const char *const HOST_RESULTS[] = {"Amount", "Verdict"};
+
+static int host_result_name(const FamilyInfo *fam) {
+  size_t i;
+  for (i = 0; i < sizeof HOST_RESULTS / sizeof HOST_RESULTS[0]; i++)
+    if (fam->name != NULL && strcmp(fam->name, HOST_RESULTS[i]) == 0)
+      return 1;
+  return 0;
+}
+
+/* S9a (D5), S10a (u2): the out word count of the result type T (a family
+   and its parameter values) of a host-form entry: the tag word and the
+   words of the widest constructor (host_sum), or 0 when T is not such a
+   result. A family that the program declares is not such a result (D24):
+   a definition with that result type is no entry, as before S9a. A family
+   that is not in HOST_RESULTS is not such a result (S10a). */
+static uint32_t host_words(const Machine *m, const Value *t) {
+  const FamilyInfo *fam = &m->families[t->inst];
+  uint32_t words = 1;
+  uint32_t sum = 0;
+  uint32_t i;
+  if (fam->origin == ORIGIN_PROGRAM || fam->index_count != 0u || t->argc != fam->param_count ||
+      !host_result_name(fam))
+    return 0;
+  for (i = 0; i < fam->ctor_count; i++) {
+    if (!host_sum(m, &m->ctors[fam->first_ctor + i], t->args, 0u, &sum))
+      return 0;
+    words = sum + 1u > words ? sum + 1u : words;
+  }
+  return words <= ENTRY_OUT_WORDS_MAX ? words : 0u;
+}
+
+/* S9a (D4): the bound of the list family FAMILY, or 0 (no bound). This
+   language has no bound walk at check time: a row is the run-time bound of
+   a host list (ir.h IR_HOST_LIST_MAX). */
+static const struct {
+  const char *family;
+  uint32_t bound;
+} LIST_BOUNDS[] = {
+  {"Prices", 1024u},
+};
+
+uint32_t family_bound(const Machine *m, uint32_t family) {
+  size_t i;
+  for (i = 0; i < sizeof LIST_BOUNDS / sizeof LIST_BOUNDS[0]; i++)
+    if (strcmp(m->families[family].name, LIST_BOUNDS[i].family) == 0)
+      return LIST_BOUNDS[i].bound;
+  return 0;
+}
+
+/* S9a (D36): 1 when FAMILY is a host list: a bounded list family of the form
+   `nil | cons (head : A) (tail : FAMILY)`, with A a base family (S10a: the
+   head of Prices is an Amount). */
+static int host_list(const Machine *m, uint32_t family) {
+  const FamilyInfo *fam = &m->families[family];
+  const CtorInfo *nil;
+  const CtorInfo *cons;
+  const Core *head;
+  if (family_bound(m, family) == 0u || fam->param_count != 0u || fam->index_count != 0u || fam->ctor_count != 2u)
+    return 0;
+  nil = &m->ctors[fam->first_ctor];
+  cons = &m->ctors[fam->first_ctor + 1u];
+  if (nil->field_count != 0u || nil->interval_count != 0u || cons->interval_count != 0u || cons->field_count != 2u)
+    return 0;
+  head = cons->fields[0].type;
+  return head != NULL && head->kind == CORE_OP && head->op == OP_FAMILY &&
+         word_family(m, head->inst) == WORD_FAMILY_BASE && !cons->fields[0].recursive && cons->fields[1].recursive;
+}
+
 int entry_of(Machine *m, const Value *type, Entry *out) {
   const Value *t = type;
   memset(out, 0, sizeof *out);
   while (t != NULL && t->kind == VAL_PI && out->param_count < ENTRY_PARAMS_MAX) {
-    if (!val_is(t->dom, OP_NAT) && !val_is(t->dom, OP_FLAG) && !val_is(t->dom, OP_WORD))
+    /* S10a (OPEN-2 (B)): a base parameter is one unsigned i64 word on Wasm. */
+    int amount = val_is(t->dom, OP_FAMILY) && word_family(m, t->dom->inst) == WORD_FAMILY_BASE;
+    /* S9a (D36): a host list parameter comes after each scalar parameter. */
+    int list = val_is(t->dom, OP_FAMILY) && host_list(m, t->dom->inst);
+    if (!val_is(t->dom, OP_NAT) && !val_is(t->dom, OP_FLAG) && !val_is(t->dom, OP_WORD) && !amount && !list)
+      return 0;
+    if (!list && out->list_count != 0u)
       return 0;
     out->param_flag[out->param_count] = val_is(t->dom, OP_FLAG);
     out->param_word[out->param_count] = val_is(t->dom, OP_WORD);
+    out->param_amount[out->param_count] = amount ? t->dom->inst + 1u : 0u;
+    out->param_list[out->param_count] = list ? t->dom->inst + 1u : 0u;
+    out->list_count += list ? 1u : 0u;
     t = closure_apply(m, t, val_var(m, out->param_count));
     out->param_count++;
   }
@@ -5091,7 +5264,14 @@ int entry_of(Machine *m, const Value *type, Entry *out) {
   out->result_option = val_is(t, OP_OPTION);
   t = out->result_option ? t->args[0] : t;
   out->result_flag = val_is(t, OP_FLAG);
-  return val_is(t, OP_NAT) || val_is(t, OP_FLAG) || val_is(t, OP_WORD);
+  /* S9a (D5, D20): a family result gives a host-form entry. A definition
+     with no parameter is not one: `langc eval` prints its source syntax. */
+  out->out_words = out->result_option || out->param_count == 0u || !val_is(t, OP_FAMILY) ? 0u : host_words(m, t);
+  out->result_family = out->out_words != 0u ? t->inst : 0u;
+  out->result_type = out->out_words != 0u ? t : NULL;
+  /* S9a (D36): an entry with a list parameter has a host-form result. */
+  return out->list_count != 0u ? out->out_words != 0u
+                               : val_is(t, OP_NAT) || val_is(t, OP_FLAG) || val_is(t, OP_WORD) || out->out_words != 0u;
 }
 
 static int parse_u64(const char *s, uint64_t *out) {
@@ -5139,15 +5319,23 @@ static int parse_word(const char *s, uint64_t *out) {
 }
 
 /* The type of an entry argument. */
-typedef enum { ARG_TYPE_NAT, ARG_TYPE_FLAG, ARG_TYPE_WORD } ArgType;
+typedef enum { ARG_TYPE_NAT, ARG_TYPE_FLAG, ARG_TYPE_WORD, ARG_TYPE_AMOUNT } ArgType;
 
 static const char *const ARG_TEXT[] = {
-  "Nat (0 to 2^64-1)", "Flag (0 or 1)", "Word (0w to 0xffffffffw)",
+  "Nat (0 to 2^64-1)", "Flag (0 or 1)", "Word (0w to 0xffffffffw)", "base word (0 to 2^64-1)",
 };
 
-/* An entry argument: a Nat in decimal, a Flag as 0 or 1, or a Word as 31w
-   or 0x1fw. */
-static const Value *entry_arg(Machine *m, const char *text, ArgType type) {
+/* S10a (OPEN-2 (B)): the value `ctor n` of the base family FAMILY, the
+   block of one Nat. The Wasm entry takes the same unsigned i64 word. */
+static const Value *amount_value(Machine *m, uint32_t family, uint64_t n) {
+  const Value *nat = val_nat(m, n);
+  return nat == NULL ? NULL : val_ctor(m, m->families[family].first_ctor, &nat, 1);
+}
+
+/* An entry argument: a Nat in decimal, a Flag as 0 or 1, a Word as 31w or
+   0x1fw, or a base word in decimal (S10a). BASE is the base family + 1 of
+   an ARG_TYPE_AMOUNT argument. */
+static const Value *entry_arg(Machine *m, const char *text, ArgType type, uint32_t base) {
   uint64_t n = 0;
   const Value *v = NULL;
   switch (type) {
@@ -5159,6 +5347,9 @@ static const Value *entry_arg(Machine *m, const char *text, ArgType type) {
     break;
   case ARG_TYPE_WORD:
     v = parse_word(text, &n) ? val_word(m, (uint32_t)n) : NULL;
+    break;
+  case ARG_TYPE_AMOUNT:
+    v = parse_u64(text, &n) && base != 0u ? amount_value(m, base - 1u, n) : NULL;
     break;
   }
   if (v == NULL && m->diag->code == NULL)
@@ -5203,6 +5394,153 @@ static int print_result(Machine *m, const char *name, const Value *v, FILE *out,
   return 1;
 }
 
+/* S9a (D8), S10a (u2): the out word of the value X of a HOST_WORD or a
+   HOST_BOX slot: a Nat, a Word, a Flag, or the Nat of the block of a base
+   value (OPEN-2 (B)). */
+static int host_word(Machine *m, const Value *x, uint64_t *out) {
+  if (x == NULL)
+    return 0;
+  if (x->kind == VAL_NAT || x->kind == VAL_WORD) {
+    *out = x->nat;
+    return 1;
+  }
+  if (val_is(x, OP_FLAG_YES) || val_is(x, OP_FLAG_NO)) {
+    *out = val_is(x, OP_FLAG_YES) ? 1u : 0u;
+    return 1;
+  }
+  if (!val_is(x, OP_CTOR) || word_family(m, m->ctors[x->inst].family) != WORD_FAMILY_BASE || x->argc != 1u ||
+      x->args[0] == NULL || x->args[0]->kind != VAL_NAT)
+    return 0;
+  *out = x->args[0]->nat;
+  return 1;
+}
+
+/* S10a (u2): put the out words of the value V of the family FAMILY (with
+   the parameter values ARGS) at WORDS[*W] and after: the tag word at the
+   depth 0 or for two or more constructors, then the words of each field
+   (host_slot). The field K is V->args[P + K]. */
+static int host_put(Machine *m, uint32_t family, const Value *const *args, const Value *v, uint32_t depth,
+                    uint64_t *words, uint32_t *w) {
+  const FamilyInfo *fam = &m->families[family];
+  const CtorInfo *c = val_is(v, OP_CTOR) ? &m->ctors[v->inst] : NULL;
+  uint32_t p = fam->param_count;
+  uint32_t nest = 0;
+  uint32_t at;
+  uint32_t k;
+  int ok = c != NULL && c->family == family && v->argc == p + c->field_count;
+  if (ok && (depth == 0u || fam->ctor_count > 1u)) {
+    ok = *w < ENTRY_OUT_WORDS_MAX;
+    if (ok)
+      words[*w] = v->inst - fam->first_ctor;
+    *w += 1u;
+  }
+  for (k = 0; ok && k < c->field_count; k++) {
+    at = *w;
+    switch (host_slot(m, c, k, args, &nest)) {
+    case HOST_WORD:
+    case HOST_BOX:
+      ok = at < ENTRY_OUT_WORDS_MAX && host_word(m, v->args[p + k], &words[at]);
+      *w = at + 1u;
+      break;
+    case HOST_NEST:
+      ok = host_put(m, nest, NULL, v->args[p + k], depth + 1u, words, w);
+      *w = at + host_nest_words(m, nest, depth + 1u);
+      break;
+    case HOST_NONE:
+      ok = 0;
+      break;
+    }
+  }
+  return ok;
+}
+
+/* S9a (D8): the result line of a host-form entry: the status 0, then the
+   out words (host_put, 0 in each other word). */
+static int print_host(Machine *m, const char *name, const Entry *e, const Value *v, FILE *out) {
+  uint64_t words[ENTRY_OUT_WORDS_MAX] = {0};
+  uint32_t w = 0;
+  uint32_t k;
+  if (e->result_type == NULL || !host_put(m, e->result_family, e->result_type->args, v, 0u, words, &w)) {
+    diag_fail(m->diag, "EVAL_ENTRY", name, "the entry did not compute an out value");
+    return 1;
+  }
+  fputs("0", out);
+  for (k = 0; k < e->out_words; k++)
+    fprintf(out, " %llu", (unsigned long long)words[k]);
+  fputs("\n", out);
+  return 0;
+}
+
+/* S9a (D40): the arguments of an entry with a list parameter do not match
+   the list form. */
+static const Value *list_form(Machine *m) {
+  if (m->diag->code == NULL)
+    diag_fail(m->diag, "EVAL_ARGS", m->def, "the arguments do not match the list form");
+  return NULL;
+}
+
+/* S9a (D40): the list of the family FAMILY at ARGS[*AT]: the count, then,
+   when the count is at most the bound of the family, that count of Amount
+   words. Element 0 is the head. A count above the bound sets *OVER, takes no
+   element word and gives the empty list. */
+static const Value *list_arg(Machine *m, uint32_t family, char *const *args, uint32_t arg_count, uint32_t *at,
+                             int *over) {
+  uint32_t nil = m->families[family].first_ctor;
+  const Value *v = val_make(m, OP_CTOR, nil, 0, NULL, NULL, NULL);
+  uint64_t n = 0;
+  uint32_t first;
+  uint32_t k;
+  if (*at >= arg_count)
+    return list_form(m);
+  if (!parse_u64(args[*at], &n))
+    return entry_arg(m, args[*at], ARG_TYPE_NAT, 0u) == NULL ? NULL : list_form(m);
+  *at += 1u;
+  first = *at;
+  if (n > family_bound(m, family)) {
+    *over = 1;
+    return v;
+  }
+  if (n > (uint64_t)(arg_count - first))
+    return list_form(m);
+  *at = first + (uint32_t)n;
+  for (k = (uint32_t)n; k > 0u && v != NULL; k--) {
+    const Value *pair[2];
+    pair[0] = entry_arg(m, args[first + k - 1u], ARG_TYPE_AMOUNT, m->ctors[nil + 1u].fields[0].type->inst + 1u);
+    pair[1] = v;
+    v = pair[0] == NULL ? NULL : val_ctor(m, nil + 1u, pair, 2);
+  }
+  return v;
+}
+
+/* S9a (D40): eval of an entry with a list parameter. A scalar is one word, a
+   list is its count and its elements, and each word is used once. A list
+   above its bound gives the status 1 with no out word, as the Wasm entry
+   does (D29). */
+static int eval_lists(Machine *m, const char *name, const Entry *e, const Value *v, char *const *args,
+                      uint32_t arg_count, FILE *out) {
+  uint32_t at = 0;
+  uint32_t i;
+  int over = 0;
+  for (i = 0; i < e->param_count && v != NULL; i++) {
+    ArgType type = e->param_flag[i] ? ARG_TYPE_FLAG
+                   : e->param_word[i] ? ARG_TYPE_WORD
+                   : e->param_amount[i] ? ARG_TYPE_AMOUNT
+                   : ARG_TYPE_NAT;
+    const Value *arg = e->param_list[i] != 0u ? list_arg(m, e->param_list[i] - 1u, args, arg_count, &at, &over)
+                       : at < arg_count ? entry_arg(m, args[at++], type, e->param_amount[i])
+                       : list_form(m);
+    v = arg == NULL ? NULL : apply_value(m, v, arg);
+  }
+  v = v != NULL && at != arg_count ? list_form(m) : v;
+  if (v == NULL)
+    return strcmp(m->diag->code != NULL ? m->diag->code : "", "EVAL_ARGS") == 0 ? 2 : 1;
+  if (over) {
+    fputs("1\n", out);
+    return 0;
+  }
+  return print_host(m, name, e, v, out);
+}
+
 int eval_command(Machine *m, const char *name, char *const *args, int arg_count, FILE *out, FILE *err) {
   uint32_t d = find_def(m, name);
   Entry entry;
@@ -5232,17 +5570,23 @@ int eval_command(Machine *m, const char *name, char *const *args, int arg_count,
     fprintf(out, "%s\n", buf);
     return 0;
   }
+  if (entry.list_count != 0u)
+    return eval_lists(m, name, &entry, v, args, (uint32_t)arg_count, out);
   if ((uint32_t)arg_count != entry.param_count) {
     diag_fail(m->diag, "EVAL_ARGS", name, "the entry takes %u arguments, found %d", entry.param_count, arg_count);
     return 2;
   }
   for (i = 0; i < entry.param_count && v != NULL; i++) {
-    const Value *arg = entry_arg(m, args[i], entry.param_flag[i] ? ARG_TYPE_FLAG : entry.param_word[i] ? ARG_TYPE_WORD : ARG_TYPE_NAT);
+    ArgType type = entry.param_flag[i] ? ARG_TYPE_FLAG
+                   : entry.param_word[i] ? ARG_TYPE_WORD
+                   : entry.param_amount[i] ? ARG_TYPE_AMOUNT
+                   : ARG_TYPE_NAT;
+    const Value *arg = entry_arg(m, args[i], type, entry.param_amount[i]);
     v = arg == NULL ? NULL : apply_value(m, v, arg);
   }
   if (v == NULL)
     return strcmp(m->diag->code != NULL ? m->diag->code : "", "EVAL_ARGS") == 0 ? 2 : 1;
-  return print_result(m, name, v, out, err);
+  return entry.out_words != 0u ? print_host(m, name, &entry, v, out) : print_result(m, name, v, out, err);
 }
 
 static uint32_t find_family(const Machine *m, const char *name) {

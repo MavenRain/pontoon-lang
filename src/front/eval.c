@@ -572,14 +572,14 @@ static int val_closed(const Value *v, uint32_t *nodes) {
 /* Record the def INDEX when it is a sealed def: its arity is the count of
    its outer binders, and apply_value finds its last closure by the body
    under them. */
-static void seal_note(Machine *m, uint32_t index) {
+static void seal_add(Machine *m, uint32_t index, const char *const *names, size_t count) {
   const DefInfo *d = &m->defs[index];
   const Core *body = d->body;
   uint32_t arity = 0u;
   size_t i;
   int sealed = 0;
-  for (i = 0; i < sizeof SEALED_DEFS / sizeof SEALED_DEFS[0]; i++)
-    sealed = sealed || (d->name != NULL && strcmp(d->name, SEALED_DEFS[i]) == 0);
+  for (i = 0; i < count; i++)
+    sealed = sealed || (d->name != NULL && strcmp(d->name, names[i]) == 0);
   if (!sealed || m->seal_count >= SEAL_MAX)
     return;
   while (body != NULL && body->kind == CORE_LAM) {
@@ -592,6 +592,42 @@ static void seal_note(Machine *m, uint32_t index) {
   m->seal_arity[m->seal_count] = arity;
   m->seal_body[m->seal_count] = body;
   m->seal_count++;
+}
+
+static void seal_note(Machine *m, uint32_t index) {
+  seal_add(m, index, SEALED_DEFS, sizeof SEALED_DEFS / sizeof SEALED_DEFS[0]);
+}
+
+/* S10a (OPEN-2 (B)): a base family is a domain family with the name of a
+   Nat row of the S5 base table and the shape of one Nat box: no parameter,
+   no index, one point constructor with one Nat field. In the module a base
+   value is a heap block with one field. At the host boundary it is one i64
+   word. Key and Sig do not have this shape. */
+static const char *const BASE_WORD_NAMES[] = {"Domain",    "Token", "Amount",     "Shares", "Height",
+                                              "Nullifier", "Hash",  "Commitment", "Root"};
+
+WordFamily word_family(const Machine *m, uint32_t family) {
+  const FamilyInfo *fam;
+  const CtorInfo *ctor;
+  const FieldInfo *fld;
+  size_t i;
+  int named = 0;
+  if (family >= m->family_count)
+    return WORD_FAMILY_NONE;
+  fam = &m->families[family];
+  if (fam->origin == ORIGIN_PROGRAM || fam->name == NULL || fam->param_count != 0u || fam->index_count != 0u ||
+      fam->ctor_count != 1u)
+    return WORD_FAMILY_NONE;
+  ctor = &m->ctors[fam->first_ctor];
+  if (ctor->field_count != 1u || ctor->interval_count != 0u || ctor->fields == NULL)
+    return WORD_FAMILY_NONE;
+  fld = &ctor->fields[0];
+  if (fld->recursive || fld->path || fld->history || fld->type == NULL || fld->type->kind != CORE_OP ||
+      fld->type->op != OP_NAT || fld->type->argc != 0u)
+    return WORD_FAMILY_NONE;
+  for (i = 0; i < sizeof BASE_WORD_NAMES / sizeof BASE_WORD_NAMES[0]; i++)
+    named = named || strcmp(fam->name, BASE_WORD_NAMES[i]) == 0;
+  return named ? WORD_FAMILY_BASE : WORD_FAMILY_NONE;
 }
 
 const Value *def_value(Machine *m, uint32_t index) {

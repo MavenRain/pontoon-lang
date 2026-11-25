@@ -1,0 +1,10 @@
+-- The S10a (u2) lowering of an elim applied to more arguments.
+-- prNone, prKeepVal: prMake on run-time Nat values.
+def prNone : (g cap : Nat) -> Nat := fun (g cap : Nat) => option 1 (fun (r : PoolRule) => 0) (prMake (amountOf g) (amountOf cap))
+def prKeepVal : (g cap : Nat) -> Nat := fun (g cap : Nat) => option 0 (fun (r : PoolRule) => amountNat (prKeep r)) (prMake (amountOf g) (amountOf cap))
+-- fnElim: an elim at Sum with a function-typed motive, applied to a.
+def fnElim : (a b : Nat) -> Nat := fun (a b : Nat) => (elim (fun (k : Sum Unit Unit) => Nat -> Nat) (fun (u : Unit) (n : Nat) => 0) (fun (u : Unit) (n : Nat) => n) (amLe (amountOf a) (amountOf b))) a
+-- pathElim: an elim at Sum with a Path motive, applied to refl.
+def pathElim : (a b : Nat) -> Nat := fun (a b : Nat) => (elim (fun (k : Sum Unit Unit) => Path (Sum Unit Unit) (amLe (amountOf a) (amountOf b)) k -> Nat) (fun (u : Unit) (h : Path (Sum Unit Unit) (amLe (amountOf a) (amountOf b)) (inl u)) => 0) (fun (u : Unit) (h : Path (Sum Unit Unit) (amLe (amountOf a) (amountOf b)) (inr u)) => 1) (amLe (amountOf a) (amountOf b))) refl
+-- unitArm: an elim at Unit applied to an argument, in the inr arm.
+def unitArm : (a b : Nat) -> Nat := fun (a b : Nat) => (elim (fun (k : Sum Unit Unit) => Nat -> Nat) (fun (u : Unit) (n : Nat) => 0) (fun (u : Unit) => elim (fun (v : Unit) => Nat -> Nat) (fun (n : Nat) => n) u) (amLe (amountOf a) (amountOf b))) a

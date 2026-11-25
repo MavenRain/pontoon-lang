@@ -1,0 +1,9 @@
+-- The host list of S10a. A Prices parameter of a host-form entry is a list in
+-- the host region of the memory: the count word, then the elements.
+-- plIn: pcIn over a host list (no crypto in the call graph). An entry with a
+-- list parameter has a host-form result (S9a D36), thus Amount: 1 = yes, 0 = no.
+def plIn : (p : Prices) -> Amount := fun (p : Prices) => elim (fun (k : Sum Unit Unit) => Amount) (fun (u : Unit) => amountOf 0) (fun (u : Unit) => amountOf 1) (pcIn p)
+-- amOut: a one-field family result (Amount, out 2).
+def amOut : (n : Nat) -> Amount := fun (n : Nat) => amountOf n
+-- amIn: a base parameter (one unsigned i64 word, S10a OPEN-2 (B)).
+def amIn : (a : Amount) -> Nat := fun (a : Amount) => amountNat a

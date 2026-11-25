@@ -1,0 +1,3 @@
+-- A def named memory in a module with no host-form entry. The module has no
+-- memory export, so the name does not clash and the lowering accepts it.
+def memory : Nat -> Nat := fun (n : Nat) => n

@@ -1,0 +1,5 @@
+-- A def named memory next to a host-form entry. The check accepts it, but
+-- the lowering refuses it: the host form exports the Wasm memory under the
+-- name memory, and two exports cannot have the same name.
+def amOut : (n : Nat) -> Amount := fun (n : Nat) => amountOf n
+def memory : Nat -> Nat := fun (n : Nat) => n

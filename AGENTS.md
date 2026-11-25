@@ -1,7 +1,8 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S0: the kit and the plan. The domain types and the
-operations of `design/DESIGN.md` are not built yet.
+pontoon-lang is at S10a (`docs/PLAN.md` section 12). `langc` checks and
+evaluates the domain types and the operations of `design/DESIGN.md`. It
+lowers the T1 entries of `domain/t1.lang` to one Wasm module.
 
 ## When to use it
 

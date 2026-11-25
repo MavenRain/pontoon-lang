@@ -295,14 +295,15 @@ for pair in swap:t2Swap attest:t2Attest quote:t2Quote relref:t2Relref elig:t2Eli
 done
 echo "noir t2: $noirt2 golden proofs passed, defs equal to test/crypto/t2.lang"
 
-# eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval examples/entries.lang
-# NAME ARGS` must exit STATUS and print `langc: CODE: NAME: ...` on stderr.
+# eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval $evfile NAME ARGS`
+# must exit STATUS and print `langc: CODE: NAME: ...` on stderr.
+evfile=examples/entries.lang
 eval_refused() {
   want_status=$1
   code=$2
   shift 2
   status=0
-  build/langc --kit eval examples/entries.lang "$@" 2>"$tmp/err" >/dev/null || status=$?
+  build/langc --kit eval "$evfile" "$@" 2>"$tmp/err" >/dev/null || status=$?
   case "$status:$(head -n 1 "$tmp/err")" in
     "$want_status:langc: $code: $1: "*) ;;
     *) echo "FAIL eval $*: want exit $want_status and $code, got exit $status"; fail=$((fail + 1)) ;;
@@ -313,6 +314,10 @@ eval_refused 2 EVAL_ARGS addPrice x 1
 eval_refused 2 EVAL_ARGS addPrice 18446744073709551616 1
 eval_refused 2 EVAL_ARGS pick 2 4 9
 eval_refused 1 EVAL_ENTRY nope
+# S10a (u5): the list form and the base word (test/ir/hostlist.lang).
+evfile=test/ir/hostlist.lang
+eval_refused 2 EVAL_ARGS plIn 2 5
+eval_refused 2 EVAL_ARGS amIn x
 
 # The target (S3). The Wasm writer is in the build: `langc build
 # examples/functions.lang` must exit 0 and write a module that wasm-validate
@@ -370,6 +375,7 @@ ir_refused tree.lang "REFUSE_RUNTIME_TREE: tips: "
 ir_refused spine.lang "REFUSE_LOWER: trapHead: heap use has no static bound"
 ir_refused lazy.lang "REFUSE_LOWER: lazy: heap use has no static bound"
 ir_refused hop.lang "REFUSE_LOWER: hopDepth: a recursive fold over a block of families"
+ir_refused memhost.lang "REFUSE_LOWER: memory: the name memory clashes with the memory export of the host form"
 echo "ir refusals: $irrefusals checked"
 
 # The IR lowerings (S3): `langc
@@ -394,6 +400,9 @@ cmp -s "$tmp/block.lang.ir" test/ir/block.ir || { echo "FAIL block.lang: the IR 
 ir_lowered wide.lang
 ir_lowered base.lang
 ir_lowered femul.lang
+ir_lowered memnohost.lang
+ir_lowered prkit.lang
+ir_lowered hostlist.lang
 echo "ir lowerings: $irlowered lowered"
 
 # The writer (S3): `langc --kit build
@@ -539,6 +548,61 @@ got=$(node test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
 build/langc $(kit examples/kit.txt crypto.lang) build examples/crypto.lang -o "$tmp/crypto.wasm" 2>/dev/null || true
 got=$(node test/run-wasm.mjs "$tmp/crypto.wasm" weq 4294967297 1 2>&1) || true
 [ "$got" = "1" ] || { echo "FAIL wasm weq 4294967297 1: want 1, got $got"; fail=$((fail + 1)); }
+
+# The host rows (S10a u5, the port of the S9a t1 rows): a rows file has lines
+# KIND|CALL|WANT for the entries of SRC (built with --kit). A D row compares
+# node with `langc eval`, as the loop above does (the at:B: prefixes, the
+# commas and the out:N word go). A G row compares node with WANT. A build
+# fail, a node fail, a mismatch or a trap line is a FAIL. The h prefix keeps
+# the names of the caller.
+hostrows() {
+  hname=$1
+  hsrc=$2
+  hd=0
+  hg=0
+  hbad=0
+  if ! build/langc --kit build "$hsrc" -o "$tmp/${hname}r.wasm" 2>"$tmp/w.err"; then
+    echo "FAIL $hname build: $(head -n 1 "$tmp/w.err")"
+    fail=$((fail + 1))
+  else
+    : >"$tmp/hcalls.txt"
+    : >"$tmp/hwant.txt"
+    while IFS='|' read -r hkind hcall hwant; do
+      echo "$hcall" >>"$tmp/hcalls.txt"
+      case "$hkind" in
+        D)
+          hd=$((hd + 1))
+          hst=0
+          hargs=$(echo "${hcall% out:*}" | awk '{ gsub(/at:[0-9]+:/, ""); gsub(/,/, " "); print }')
+          hwant=$(build/langc --kit eval "$hsrc" $hargs 2>/dev/null </dev/null) || hst=$?
+          [ "$hst" -eq 0 ] || hwant="eval-exit-$hst"
+          ;;
+        G) hg=$((hg + 1)) ;;
+        *) hwant="bad-kind-$hkind" ;;
+      esac
+      echo "$hwant" >>"$tmp/hwant.txt"
+    done <"$3"
+    if ! node test/run-wasm.mjs "$tmp/${hname}r.wasm" - <"$tmp/hcalls.txt" >"$tmp/hgot.txt" 2>"$tmp/w.err"; then
+      echo "FAIL $hname node: $(head -n 1 "$tmp/w.err")"
+      fail=$((fail + 1))
+    else
+      paste -d '|' "$tmp/hcalls.txt" "$tmp/hwant.txt" "$tmp/hgot.txt" | awk -F '|' '$2 != $3' >"$tmp/hbad.txt"
+      hbad=$(rg -c '.' "$tmp/hbad.txt" || echo 0)
+      [ "$hbad" -eq 0 ] || { echo "FAIL $hname rows: $hbad mismatches, first $(head -n 1 "$tmp/hbad.txt" | cut -c 1-160)"; fail=$((fail + 1)); }
+      htraps=$(cat "$tmp/hwant.txt" "$tmp/hgot.txt" | rg -c -x -F trap || echo 0)
+      [ "$htraps" -eq 0 ] || { echo "FAIL $hname trap: $htraps trap lines (R0)"; fail=$((fail + 1)); }
+    fi
+  fi
+  echo "$hname rows: $hd diff, $hg golden, $hbad mismatches"
+}
+hostrows t1 domain/t1.lang test/ir/t1-rows.txt
+hostrows hostlist test/ir/hostlist.lang test/ir/hostlist-rows.txt
+# OPEN-7 (R0): no trap path in the T1 module, and a second build gives the same bytes.
+hst=0
+hout=$(build/notraptool "$tmp/t1r.wasm" 2>&1) || hst=$?
+[ "$hst" -eq 0 ] && [ -z "$hout" ] || { echo "FAIL t1 notrap: exit $hst: $(echo "$hout" | head -n 1 | cut -c 1-160)"; fail=$((fail + 1)); }
+build/langc --kit build domain/t1.lang -o "$tmp/t1s.wasm" 2>/dev/null || true
+cmp -s "$tmp/t1r.wasm" "$tmp/t1s.wasm" || { echo "FAIL t1 same bytes: a second build of domain/t1.lang differs"; fail=$((fail + 1)); }
 
 status=0
 build/langc 2>/dev/null || status=$?

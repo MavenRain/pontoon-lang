@@ -45,12 +45,20 @@ struct Buf {
   size_t memo_cap; /* 0 or a power of two */
 };
 
+/* S9a (D26): the largest depth of the run-time elims that test their `ih`
+   variable at one time. */
+#define LOW_WATCH_MAX 8u
+
 typedef struct {
   Machine *m;
   uint32_t local_count;
   Operand *levels; /* the operand of each de Bruijn level */
   uint32_t level_count;
   uint32_t level_cap;
+  uint32_t watch[LOW_WATCH_MAX]; /* the levels of the `ih` variables under test */
+  uint32_t watch_count;
+  uint32_t watch_hit; /* bit I: the lowering read the level watch[I] */
+  uint32_t host; /* S9a (D4): 1 in a host-form entry */
 } Low;
 
 static int oom(Low *l) {
@@ -514,6 +522,11 @@ static void stmt_print(const IrStmt *s, FILE *out, unsigned depth) {
     block_print(&s->body, out, depth + 1u);
     close_print(out, depth);
     return;
+  case IR_STMT_STORE:
+    fprintf(out, "out %u := ", (unsigned)s->local);
+    expr_print(s->expr, out, 0);
+    fputs("\n", out);
+    return;
   case IR_STMT_RETURN:
     fputs("return ", out);
     expr_print(s->expr, out, 0);
@@ -540,6 +553,10 @@ static const char *scalar_word(IrScalar s) {
     return "flag";
   case IR_SCALAR_WORD:
     return "word";
+  case IR_SCALAR_AMOUNT:
+    return "amount";
+  case IR_SCALAR_LIST:
+    return "list";
   }
   return "?";
 }
@@ -552,8 +569,12 @@ void ir_print(const IrProgram *prog, FILE *out) {
     fprintf(out, "func %s (", fn->name);
     for (k = 0; k < fn->param_count; k++)
       fprintf(out, "%s%s", k == 0 ? "" : ", ", scalar_word(fn->params[k]));
-    fprintf(out, ") -> %s, %u locals, %u heap words\n", scalar_word(fn->result), (unsigned)fn->local_count,
-            (unsigned)fn->heap_words);
+    fputs(") -> ", out);
+    if (fn->out_words != 0u)
+      fprintf(out, "out %u", (unsigned)fn->out_words);
+    else
+      fputs(scalar_word(fn->result), out);
+    fprintf(out, ", %u locals, %u heap words\n", (unsigned)fn->local_count, (unsigned)fn->heap_words);
     block_print(&fn->body, out, 1u);
   }
 }
@@ -575,8 +596,10 @@ static int lower_into(Low *l, Buf *b, const Value *v, Slot res) {
   return lower(l, b, v, &o) && store(l, b, res, o);
 }
 
-/* RES := FN applied to N new variables, one for each operand of ARGS. */
-static int apply_into(Low *l, Buf *b, const Value *fn, const Operand *args, uint32_t n, Slot res) {
+/* RES := FN applied to N new variables, one for each operand of ARGS, then
+   to the M values of MORE (S10a: the extra arguments of an applied elim). */
+static int apply_more(Low *l, Buf *b, const Value *fn, const Operand *args, uint32_t n, const Value *const *more, uint32_t m,
+                      Slot res) {
   const Value *v = fn;
   const Value *x;
   uint32_t i;
@@ -584,7 +607,14 @@ static int apply_into(Low *l, Buf *b, const Value *fn, const Operand *args, uint
     x = fresh(l, args[i]);
     v = x == NULL ? NULL : apply_value(l->m, v, x);
   }
+  for (i = 0; i < m && v != NULL; i++)
+    v = apply_value(l->m, v, more[i]);
   return got(l, v) && lower_into(l, b, v, res);
+}
+
+/* RES := FN applied to N new variables, one for each operand of ARGS. */
+static int apply_into(Low *l, Buf *b, const Value *fn, const Operand *args, uint32_t n, Slot res) {
+  return apply_more(l, b, fn, args, n, NULL, 0u, res);
 }
 
 /* A C builtin (S8b2, S8c): feMulC md a b (USER ruling Q-S8b-4 (a)), ptMulC md
@@ -943,8 +973,10 @@ static int flag_if(Low *l, Buf *b, const Value *v, Operand *out) {
 }
 
 /* SWITCH on the tag of X, N arms. Arm I applies CASES[I] to the FIELDS[I]
-   fields of the block (with 0 fields, the arm lowers CASES[I]). */
-static int cases_of(Low *l, Buf *b, const Value *xv, const Value *const *cases, const uint32_t *fields, uint32_t n, Operand *out) {
+   fields of the block (with 0 fields, the arm lowers CASES[I]), then to the
+   M values of MORE. */
+static int cases_more(Low *l, Buf *b, const Value *xv, const Value *const *cases, const uint32_t *fields, uint32_t n,
+                      const Value *const *more, uint32_t m, Operand *out) {
   IrBlock *arms = arena_alloc(l->m->arena, ((size_t)n + 1u) * sizeof *arms);
   Operand *args;
   Operand x;
@@ -965,11 +997,15 @@ static int cases_of(Low *l, Buf *b, const Value *xv, const Value *const *cases, 
     for (k = 0; k < fields[i]; k++)
       if (!field_at(l, &arm, x.w, k, &args[k]))
         return 0;
-    if (!apply_into(l, &arm, cases[i], args, fields[i], res))
+    if (!apply_more(l, &arm, cases[i], args, fields[i], more, m, res))
       return 0;
     arms[i] = block_of(&arm);
   }
   return st_switch(l, b, ex_load(l, x.w, 0), arms, n);
+}
+
+static int cases_of(Low *l, Buf *b, const Value *xv, const Value *const *cases, const uint32_t *fields, uint32_t n, Operand *out) {
+  return cases_more(l, b, xv, cases, fields, n, NULL, 0u, out);
 }
 
 static int two_cases(Low *l, Buf *b, const Value *v, uint32_t none_fields, Operand *out) {
@@ -1026,8 +1062,9 @@ static int walk_step(Low *l, Buf *b, const Walk *w, uint32_t k) {
 
 /* The spine walk of X. A node with tag I has the recursive field REC[I] (or
    NO_REC). A node with a recursive field goes on the chain. The walk stops
-   at a node without one (CUR). The cell of the last node comes first. */
-static int walk(Low *l, Buf *b, Operand x, const uint32_t *rec, uint32_t n, Walk *w) {
+   at a node without one (CUR). The cell of the last node comes first. The
+   WHILE has the count FUEL (S9a, D4). */
+static int walk_fuel(Low *l, Buf *b, Operand x, const uint32_t *rec, uint32_t n, uint64_t fuel, Walk *w) {
   IrBlock *arms = arena_alloc(l->m->arena, ((size_t)n + 1u) * sizeof *arms);
   Buf body = buf_under(b);
   Buf arm;
@@ -1044,7 +1081,12 @@ static int walk(Low *l, Buf *b, Operand x, const uint32_t *rec, uint32_t n, Walk
   return set(l, b, w->rev, ex_const(l, 0)) && set(l, b, w->count, ex_const(l, 0)) && set(l, b, w->cur, x.w) &&
          set(l, b, w->cont, ex_const(l, 1)) &&
          st_switch(l, &body, ex_load(l, ex_local(l, w->cur), 0), arms, n) &&
-         st_while(l, b, ex_const(l, SPINE_FUEL), w->cont, &body);
+         st_while(l, b, ex_const(l, fuel), w->cont, &body);
+}
+
+/* The spine walk of X with the fuel SPINE_FUEL. */
+static int walk(Low *l, Buf *b, Operand x, const uint32_t *rec, uint32_t n, Walk *w) {
+  return walk_fuel(l, b, x, rec, n, SPINE_FUEL, w);
 }
 
 /* The start of a pass over the chain of W: NODE := field 0 of the cell. */
@@ -1363,6 +1405,183 @@ static int sum_elim(Low *l, Buf *b, const Value *v, Operand *out) {
 }
 
 /* An eliminator on a variable. */
+/* S9a: the refusal of a stuck elim. */
+static int elim_refuse(Low *l, const Value *v) {
+  (void)v;
+  return refuse(l, "an elim, KMap, Fin or Glue operation");
+}
+
+/* S9a (D26): the lowering reads the operand of LEVEL. */
+static void watch_read(Low *l, uint32_t level) {
+  uint32_t i;
+  for (i = 0; i < l->watch_count; i++)
+    l->watch_hit |= l->watch[i] == level ? (uint32_t)1 << i : 0u;
+}
+
+/* S9a (D3 (ii)): a step of a run-time elim at the node BASE of the
+   constructor C: ACC := FN applied to each field, with ACC after the
+   recursive field R (the induction hypothesis). */
+static int elim_case(Low *l, Buf *b, const IrExpr *base, const Value *fn, const CtorInfo *c, uint32_t r, Slot acc) {
+  Operand *args = arena_alloc(l->m->arena, ((size_t)c->field_count + 2u) * sizeof *args);
+  uint32_t k;
+  uint32_t n = 0;
+  if (args == NULL)
+    return oom(l);
+  for (k = 0; k < c->field_count; k++) {
+    if (!field_at(l, b, base, k, &args[n++]))
+      return 0;
+    if (k == r)
+      args[n++] = slot_get(l, acc);
+  }
+  return apply_into(l, b, fn, args, n, acc);
+}
+
+/* S9a (D3 (ii)): SWITCH on the tag of the node at BASE into ACC. When
+   REC_ARMS is 1, the arms of the constructors with a recursive field apply
+   their case (else the arms of the ones without). The other arms are
+   empty. */
+static int elim_switch(Low *l, Buf *b, const IrExpr *base, const Value *v, const uint32_t *rec, int rec_arms, Slot acc) {
+  const FamilyInfo *fam = &l->m->families[v->field - 1u];
+  IrBlock *arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  Buf arm;
+  uint32_t i;
+  if (arms == NULL)
+    return oom(l);
+  for (i = 0; i < fam->ctor_count; i++) {
+    arm = buf_under(b);
+    if ((rec[i] != NO_REC) == rec_arms &&
+        !elim_case(l, &arm, base, v->args[1u + i], &l->m->ctors[fam->first_ctor + i], rec[i], acc))
+      return 0;
+    arms[i] = block_of(&arm);
+  }
+  return st_switch(l, b, ex_load(l, base, 0), arms, fam->ctor_count);
+}
+
+/* S9a (D3 (ii), D4): a run-time elim with a case that reads `ih`. The walk
+   of the spine of X, the case of the stop node into ACC, then a pass from
+   the last recursive node to the first. In a host-form entry, the walk over
+   a family with the bound B stops after B + 1 nodes: a longer spine returns
+   the status 1, and the pass is a WHILE with a count-down local. Else the
+   walk has the fuel SPINE_FUEL and the pass is a REPEAT; then an ALLOC in a
+   step has no static heap bound. */
+static int elim_walk(Low *l, Buf *b, const Value *v, Operand x, const uint32_t *rec, Slot acc) {
+  const FamilyInfo *fam = &l->m->families[v->field - 1u];
+  uint64_t bound = l->host != 0u ? family_bound(l->m, v->field - 1u) : 0u;
+  uint64_t fuel = bound != 0u ? bound + 1u : SPINE_FUEL;
+  const IrExpr *node;
+  Walk w;
+  Buf stop = buf_under(b);
+  Buf go = buf_under(b);
+  Buf in = buf_under(b);
+  Buf body = buf_under(b);
+  uint32_t left;
+  if (!walk_fuel(l, b, x, rec, fam->ctor_count, fuel, &w))
+    return 0;
+  if (bound != 0u && !(emit(l, &stop, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 1))) &&
+                       st_if(l, b, ex_local(l, w.cont), &stop, &go)))
+    return 0;
+  if (!elim_switch(l, &in, ex_local(l, w.cur), v, rec, 0, acc) || !splice(l, b, &in) ||
+      !chain_node(l, &body, &w, &node) || !elim_switch(l, &body, node, v, rec, 1, acc))
+    return 0;
+  if (bound == 0u)
+    return chain_end(l, b, &w, &body);
+  left = local_new(l);
+  return set(l, b, left, ex_local(l, w.count)) &&
+         set(l, &body, w.rev, field_op(l, ex_local(l, w.rev), 1).w) &&
+         set(l, &body, left, ex_bin(l, IR_OP_SUB, ex_local(l, left), ex_const(l, 1))) &&
+         st_while(l, b, ex_const(l, fuel), left, &body);
+}
+
+/* S9a (D3, D4, D26 to D28): a stuck elim of a family at run time. Arm I
+   applies case I to each field, with a variable for the induction
+   hypothesis after a recursive field. That variable has no value in an
+   arm. When no case reads it, the elim is a SWITCH on the tag of the
+   scrutinee. When a case reads it, the elim is the walk of elim_walk. These
+   stay refusals: a function motive, a word family, a block of families, a
+   family with an index or a path constructor, and a constructor with two
+   recursive fields. S10a (u2): a family with a parameter is no refusal. */
+static int family_elim(Low *l, Buf *b, const Value *v, Operand *out) {
+  const FamilyInfo *fam = &l->m->families[v->field - 1u];
+  IrBlock *arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  uint32_t *rec = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *rec);
+  const CtorInfo *c;
+  const Value *var;
+  const Value *type;
+  Operand *args;
+  Operand x;
+  Slot res;
+  Buf arm;
+  uint32_t i;
+  uint32_t k;
+  uint32_t n;
+  uint32_t ih;
+  uint32_t slot;
+  uint32_t hit = 0;
+  int ok;
+  if (arms == NULL || rec == NULL)
+    return oom(l);
+  if (fam->block_count > 1u || fam->index_count != 0u || v->argc != fam->ctor_count + 2u)
+    return elim_refuse(l, v);
+  for (i = 0; i < fam->ctor_count; i++) {
+    c = &l->m->ctors[fam->first_ctor + i];
+    rec[i] = NO_REC;
+    if (c->interval_count != 0u)
+      return elim_refuse(l, v);
+    for (k = 0; k < c->field_count; k++) {
+      if (c->fields[k].recursive && rec[i] != NO_REC)
+        return elim_refuse(l, v);
+      if (c->fields[k].recursive)
+        rec[i] = k;
+    }
+  }
+  var = fresh(l, operand(ex_const(l, 0)));
+  type = var == NULL ? NULL : apply_value(l->m, v->args[0], var);
+  if (!got(l, type))
+    return 0;
+  if (type->kind == VAL_PI)
+    return elim_refuse(l, v);
+  res = slot_new(l);
+  *out = slot_get(l, res);
+  if (!lower(l, b, v->args[v->argc - 1u], &x))
+    return 0;
+  for (i = 0; i < fam->ctor_count && hit == 0u; i++) {
+    c = &l->m->ctors[fam->first_ctor + i];
+    arm = buf_under(b);
+    args = arena_alloc(l->m->arena, ((size_t)c->field_count + 2u) * sizeof *args);
+    if (args == NULL)
+      return oom(l);
+    if (rec[i] != NO_REC && l->watch_count == LOW_WATCH_MAX)
+      return elim_refuse(l, v);
+    n = 0;
+    ih = NO_REC;
+    for (k = 0; k < c->field_count; k++) {
+      if (!field_at(l, &arm, x.w, k, &args[n++]))
+        return 0;
+      if (k == rec[i]) {
+        ih = n;
+        args[n++] = operand(ex_const(l, 0));
+      }
+    }
+    slot = l->watch_count;
+    if (ih != NO_REC) {
+      l->watch[slot] = l->level_count + ih;
+      l->watch_hit &= ~((uint32_t)1 << slot);
+      l->watch_count++;
+    }
+    ok = apply_into(l, &arm, v->args[1u + i], args, n, res);
+    if (ih != NO_REC) {
+      l->watch_count--;
+      hit = (l->watch_hit >> slot) & 1u;
+    }
+    if (!ok)
+      return 0;
+    arms[i] = block_of(&arm);
+  }
+  if (hit != 0u)
+    return elim_walk(l, b, v, x, rec, res);
+  return st_switch(l, b, ex_load(l, x.w, 0), arms, fam->ctor_count);
+}
+
 static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   switch (v->op) {
   case OP_NAT:
@@ -1491,7 +1710,9 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_FM_LEN:
     return refuse(l, "len (the op count of a FreeMon trace at run time)");
   case OP_ELIM:
-    return sum_elim(l, b, v, out);
+    /* S9a (D3): an elim at a family goes to family_elim. The elim at Sum
+       (OI-23) stays in sum_elim. */
+    return v->field != 0u ? family_elim(l, b, v, out) : sum_elim(l, b, v, out);
   case OP_KMAP:
   case OP_KMAP_OF:
   case OP_KMAP_GET:
@@ -1506,6 +1727,41 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
     return refuse(l, "an elim, KMap, Fin or Glue operation");
   }
   return internal(l, "an unknown operation");
+}
+
+/* (elim P C1 C2 X) A1 .. Am with a run-time X (S10a u2, OPEN-1 (a)): the
+   motive gives a function type, thus each arm gets the extra arguments, as
+   elim P' (fun x => C1 x A1 .. Am) (fun y => C2 y A1 .. Am) X. The heads: an
+   elim at Sum, either and option (a SWITCH as in lower_stuck, with the
+   arguments applied in each arm) and an elim at Unit (C applied to the
+   arguments, no SWITCH). Each other head is a function value at run time. */
+static int lower_app(Low *l, Buf *b, const Value *v, Operand *out) {
+  static const uint32_t OPTION_FIELDS[2] = {0u, 1u};
+  const Value **more;
+  const Value *h = v;
+  const Value *c;
+  uint32_t m = 0;
+  uint32_t i;
+  for (; h->kind == VAL_APP; h = h->dom)
+    m++;
+  if (h->kind != VAL_STUCK)
+    return closure(l);
+  more = arena_alloc(l->m->arena, ((size_t)m + 1u) * sizeof *more);
+  if (more == NULL)
+    return oom(l);
+  for (i = m, h = v; i > 0u; i--, h = h->dom)
+    more[i - 1u] = h->arg;
+  if (h->op == OP_ELIM && h->field == 0u && h->inst == 2u)
+    return cases_more(l, b, h->args[3], h->args + 1, SUM_FIELDS, 2, more, m, out);
+  if (h->op == OP_EITHER)
+    return cases_more(l, b, h->args[2], h->args, SUM_FIELDS, 2, more, m, out);
+  if (h->op == OP_OPTION_ELIM)
+    return cases_more(l, b, h->args[2], h->args, OPTION_FIELDS, 2, more, m, out);
+  if (h->op != OP_ELIM || h->field != 0u || h->inst != 1u)
+    return closure(l);
+  for (c = h->args[1], i = 0; i < m && c != NULL; i++)
+    c = apply_value(l->m, c, more[i]);
+  return lower(l, b, c, out);
 }
 
 static int lower_value(Low *l, Buf *b, const Value *v, Operand *out) {
@@ -1523,11 +1779,13 @@ static int lower_value(Low *l, Buf *b, const Value *v, Operand *out) {
   case VAL_PAPP:
     return internal(l, "a stuck cubical operation");
   case VAL_LAM:
-  case VAL_APP:
     return closure(l);
+  case VAL_APP:
+    return lower_app(l, b, v, out);
   case VAL_VAR:
     if (v->nat >= l->level_count)
       return internal(l, "a variable without an operand");
+    watch_read(l, v->nat);
     *out = l->levels[v->nat];
     return 1;
   case VAL_OP:
@@ -1575,6 +1833,7 @@ static int heap_stmt(const IrStmt *s, uint64_t *out) {
   *out = 0;
   switch (s->kind) {
     case IR_STMT_SET:
+    case IR_STMT_STORE:
     case IR_STMT_RETURN:
       return 1;
     case IR_STMT_ALLOC:
@@ -1612,7 +1871,153 @@ static int heap_block(const IrBlock *b, uint64_t *out) {
   return ok;
 }
 
+typedef char entry_out_words_fit[ENTRY_OUT_WORDS_MAX <= IR_OUT_WORDS_MAX ? 1 : -1];
+
+/* S9a (D5): out word WORD := E. */
+static int out_store(Low *l, Buf *b, uint32_t word, const IrExpr *e) {
+  IrStmt *s = stmt_expr(l, IR_STMT_STORE, e);
+  if (s != NULL)
+    s->local = word;
+  return emit(l, b, s);
+}
+
+/* S9a (D5), S10a (u2): the host form. The result node at R goes to the
+   out words: host_node puts the tag word and a SWITCH on the tag, and the
+   arm of each constructor puts its fields (host_fields) and 0 in each other
+   word. A field of a nested family puts its words in the same form
+   (host_slot). Then the entry returns the status 0. */
+static int host_fields(Low *l, Buf *b, const CtorInfo *c, const Value *const *args, const IrExpr *base,
+                       uint32_t depth, uint32_t w, uint32_t end);
+
+/* S10a (u2): the out words W to END of the node at BASE of the family
+   FAMILY. A family with one constructor below the depth 0 has no tag
+   word. */
+static int host_node(Low *l, Buf *b, uint32_t family, const Value *const *args, const IrExpr *base,
+                     uint32_t depth, uint32_t w, uint32_t end) {
+  const FamilyInfo *fam = &l->m->families[family];
+  IrBlock *arms;
+  Buf arm;
+  uint32_t i;
+  if (fam->ctor_count == 1u && depth != 0u)
+    return host_fields(l, b, &l->m->ctors[fam->first_ctor], args, base, depth, w, end);
+  arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  if (arms == NULL)
+    return oom(l);
+  for (i = 0; i < fam->ctor_count; i++) {
+    arm = buf_under(b);
+    if (!out_store(l, &arm, w, ex_const(l, i)) ||
+        !host_fields(l, &arm, &l->m->ctors[fam->first_ctor + i], args, base, depth, w + 1u, end))
+      return 0;
+    arms[i] = block_of(&arm);
+  }
+  return st_switch(l, b, ex_load(l, base, 0), arms, fam->ctor_count);
+}
+
+/* S10a (u2): the field K of the node at BASE is the node word 1 + K. A
+   base field is a block of one Nat: its out word is that Nat. */
+static int host_fields(Low *l, Buf *b, const CtorInfo *c, const Value *const *args, const IrExpr *base,
+                       uint32_t depth, uint32_t w, uint32_t end) {
+  const IrExpr *x;
+  uint32_t nest = 0;
+  uint32_t n;
+  uint32_t k;
+  int ok = 1;
+  for (k = 0; ok && k < c->field_count; k++) {
+    x = ex_load(l, base, k + 1u);
+    switch (host_slot(l->m, c, k, args, &nest)) {
+    case HOST_WORD:
+      ok = out_store(l, b, w, x);
+      w += 1u;
+      break;
+    case HOST_BOX:
+      ok = x != NULL && out_store(l, b, w, ex_load(l, x, 1));
+      w += 1u;
+      break;
+    case HOST_NEST:
+      n = host_nest_words(l->m, nest, depth + 1u);
+      x = x != NULL ? atom(l, b, x) : NULL;
+      ok = n != 0u && x != NULL && host_node(l, b, nest, NULL, x, depth + 1u, w, w + n);
+      w += n;
+      break;
+    case HOST_NONE:
+      ok = 0;
+      break;
+    }
+  }
+  for (; ok && w < end; w++)
+    ok = out_store(l, b, w, ex_const(l, 0));
+  return ok;
+}
+
+static int host_result(Low *l, Buf *b, const Entry *e, Operand r) {
+  const IrExpr *base = atom(l, b, r.w);
+  if (base == NULL || e->result_type == NULL)
+    return 0;
+  return host_node(l, b, e->result_family, e->result_type->args, base, 0u, 0u, e->out_words) &&
+         emit(l, b, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 0)));
+}
+
 /* The entry INDEX, applied to a variable for each parameter. */
+/* S9a (D37): the byte of list J in the host region. */
+static uint64_t list_at(uint32_t j) {
+  return IR_HOST_HEAP_BASE + IR_HOST_LIST_BYTES * j;
+}
+
+/* S9a (D39): a count above IR_HOST_LIST_MAX in the local K gives the status
+   1 with no out word (D29). LT is unsigned. */
+static int list_over(Low *l, Buf *b, uint32_t k) {
+  Buf stop = buf_under(b);
+  Buf go = buf_under(b);
+  return emit(l, &stop, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 1))) &&
+         st_if(l, b, ex_bin(l, IR_OP_LT, ex_const(l, IR_HOST_LIST_MAX), ex_local(l, k)), &stop, &go);
+}
+
+/* S9a (D39): the cons blocks of the list at the byte BASE, with its count in
+   the local K. A pass from element IR_HOST_LIST_MAX - 1 to element 0 adds a
+   block for each element below the count, so K then holds the block of
+   element 0. */
+static int list_build(Low *l, Buf *b, uint32_t k, uint64_t base) {
+  Buf body = buf_under(b);
+  Buf yes = buf_under(b);
+  Buf no = buf_under(b);
+  uint32_t cur = local_new(l);
+  uint32_t idx = local_new(l);
+  Operand nil;
+  Operand head;
+  Operand cell;
+  Operand ops[2];
+  if (!block_ops(l, b, 0, ops, 0, &nil) || !set(l, b, cur, nil.w) || !set(l, b, idx, ex_const(l, IR_HOST_LIST_MAX)))
+    return 0;
+  /* S10a (OPEN-2 (B)): the head is a base value: a block of one Nat. */
+  head = operand(
+      ex_load(l, ex_bin(l, IR_OP_ADD, ex_const(l, base), ex_bin(l, IR_OP_MUL, ex_local(l, idx), ex_const(l, 8))), 1));
+  if (!block_ops(l, &yes, 0, &head, 1, &ops[0]))
+    return 0;
+  ops[1] = operand(ex_local(l, cur));
+  return block_ops(l, &yes, 1, ops, 2, &cell) && set(l, &yes, cur, cell.w) &&
+         set(l, &body, idx, ex_bin(l, IR_OP_SUB, ex_local(l, idx), ex_const(l, 1))) &&
+         st_if(l, &body, ex_bin(l, IR_OP_LT, ex_local(l, idx), ex_local(l, k)), &yes, &no) &&
+         st_repeat(l, b, ex_const(l, IR_HOST_LIST_MAX), &body) && set(l, b, k, ex_local(l, cur));
+}
+
+/* S9a (D39): the prologue of an entry with a list parameter. The list
+   parameters come last (D36). First each count, then the bound test of each
+   count, then the blocks of each list. */
+static int host_lists(Low *l, Buf *b, const Entry *e) {
+  uint32_t first = e->param_count - e->list_count;
+  uint32_t j;
+  for (j = 0; j < e->list_count; j++)
+    if (!set(l, b, first + j, ex_load(l, ex_const(l, list_at(j)), 0)))
+      return 0;
+  for (j = 0; j < e->list_count; j++)
+    if (!list_over(l, b, first + j))
+      return 0;
+  for (j = 0; j < e->list_count; j++)
+    if (!list_build(l, b, first + j, list_at(j)))
+      return 0;
+  return 1;
+}
+
 static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   Low l;
   Buf body = buf_under(NULL);
@@ -1620,21 +2025,40 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   const Value *v;
   const Value *x;
   Operand r;
+  Operand p;
+  Operand boxed;
   uint32_t k;
   memset(&l, 0, sizeof l);
   l.m = m;
+  l.watch_count = 0;
+  l.watch_hit = 0;
+  l.host = e->out_words != 0u ? 1u : 0u;
   l.local_count = e->param_count;
   m->def = m->defs[index].name;
   m->fuel = EVAL_FUEL_STEPS;
   if (params == NULL)
     return oom(&l);
   v = def_value(m, index);
+  /* S9a (D39): the prologue of the host lists comes before the body. */
+  if (e->list_count != 0u && !host_lists(&l, &body, e))
+    return 0;
   for (k = 0; k < e->param_count && v != NULL; k++) {
-    params[k] = e->param_flag[k] ? IR_SCALAR_FLAG : e->param_word[k] ? IR_SCALAR_WORD : IR_SCALAR_NAT;
-    x = fresh(&l, operand(ex_local(&l, k)));
+    params[k] = e->param_flag[k] ? IR_SCALAR_FLAG
+                : e->param_word[k] ? IR_SCALAR_WORD
+                : e->param_amount[k] ? IR_SCALAR_AMOUNT
+                : e->param_list[k] != 0u ? IR_SCALAR_LIST
+                : IR_SCALAR_NAT;
+    /* S10a (OPEN-2 (B)): a base parameter is one word on Wasm. The module
+       holds it as a block of one Nat (tag 0). */
+    p = operand(ex_local(&l, k));
+    if (e->param_amount[k] != 0u && !block_ops(&l, &body, 0, &p, 1, &boxed))
+      return 0;
+    x = fresh(&l, e->param_amount[k] != 0u ? boxed : p);
     v = x == NULL ? NULL : apply_value(m, v, x);
   }
-  if (!got(&l, v) || !lower(&l, &body, v, &r) || !emit(&l, &body, stmt_expr(&l, IR_STMT_RETURN, r.w)))
+  if (!got(&l, v) || !lower(&l, &body, v, &r))
+    return 0;
+  if (e->out_words != 0u ? !host_result(&l, &body, e, r) : !emit(&l, &body, stmt_expr(&l, IR_STMT_RETURN, r.w)))
     return 0;
   fn->name = m->defs[index].name;
   fn->params = params;
@@ -1643,9 +2067,25 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   fn->local_count = l.local_count;
   fn->body = block_of(&body);
   fn->heap_words = 0;
+  fn->out_words = e->out_words;
+  fn->heap_base = e->out_words != 0u ? IR_HOST_HEAP_BASE + IR_HOST_LIST_BYTES * e->list_count : 0u;
   if (!heap_block(&fn->body, &fn->heap_words) || fn->heap_words > IR_HEAP_WORDS_MAX)
     return diag_fail(m->diag, "REFUSE_LOWER", m->def, "heap use has no static bound");
   return 1;
+}
+
+/* Q-S9-39: the host form exports the Wasm memory under the name memory
+   (wasm.c 404). So a module with a host-form entry cannot also have an
+   entry named memory: the two exports would have the same name. */
+static int memory_clash(const IrProgram *prog) {
+  size_t i;
+  int host = 0;
+  int named = 0;
+  for (i = 0; i < prog->func_count; i++) {
+    host = host || prog->funcs[i].out_words != 0u;
+    named = named || strcmp(prog->funcs[i].name, "memory") == 0;
+  }
+  return host && named;
 }
 
 int lower_program(Machine *m, IrProgram *prog) {
@@ -1666,5 +2106,7 @@ int lower_program(Machine *m, IrProgram *prog) {
     n += entry ? 1u : 0u;
   }
   prog->func_count = n;
+  if (memory_clash(prog))
+    return diag_fail(m->diag, "REFUSE_LOWER", "memory", "the name memory clashes with the memory export of the host form");
   return 1;
 }

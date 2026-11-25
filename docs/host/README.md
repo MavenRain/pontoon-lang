@@ -218,13 +218,31 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
 - Function 0 is the internal allocator `alloc (bytes : i32) -> i64`. It
   increases the heap pointer. It does not check the size, because the
   memory holds the heap bound of each entry.
-- Function 1 + K is entry K. Each entry first sets the heap pointer to 0,
-  so each call starts with an empty heap.
+- Function 1 + K is entry K. Each entry first sets the heap pointer to
+  its heap base, so each call starts with an empty heap. The heap base of
+  an old-form entry is 0.
 - A `Flag` argument is true when it is not 0. The entry sets it to 1.
 - A word is 8 bytes. A heap block holds the tag in word 0 and the word of
   field K in word 1 + K. Each op is total; a value is one word.
 - A tag switch is nested blocks and `br_table`. The last arm is the
   default, so a tag out of range runs the last arm.
+- The host form (S10a, PLAN Q-S10-1 (a)): a host-form entry stores its
+  result in the out words. The T1 entries of `domain/t1.lang` have this
+  form. Bytes 0 to 63 hold at most 8 out words. List parameter J (J = 0,
+  1, ...) starts at byte 64 + 8200 J: a count word, then at most 1024
+  element words. The heap base is after the last list.
+- A host-form entry returns the status 0. It returns the status 1 when a
+  list count is above 1024. A family result starts with its constructor
+  tag, followed by the field words. For example, an `Amount` result uses
+  two words: tag 0 and the amount. A nested family includes a tag word
+  when it has two or more constructors. Unused out words are set to 0.
+- A module with a host-form entry exports memory 0 as `memory`. An entry
+  named `memory` gets `REFUSE_LOWER` (`the name memory clashes with the
+  memory export of the host form`).
+- A host-form entry reads a family value at run time with a bounded walk:
+  a list with the bound B takes at most B + 1 nodes. Thus each loop of
+  the module has a static count or a bound, and the module has no fuel
+  (PLAN Q-S10-2 (a)).
 
 ## Domain slot
 
@@ -251,17 +269,19 @@ how to replace the sample domain.
 | `fmt texts: 2 checked` | for each `test/fmt/X.canon`, the `langc fmt` text of `test/fmt/X.lang` is `X.canon`, and `langc fmt --check` accepts `X.canon` |
 | `fmt not canonical: 1 checked` | `langc fmt --check test/fmt/check.lang` exits with 1 and prints `test/fmt/check.lang:3: not canonical` |
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit status 2) |
-| `evals: 286 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
+| `evals: 314 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
 | `ir: 37 lowered` | `langc ir` lowers each `examples/*.lang` file in the mode that `examples/kit.txt` gives the file, and gives one `func` line for each `abi` line. `examples/functions.lang` gives at least one `func` line |
-| `ir refusals: 6 checked` | `langc --kit check` accepts `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang` and `hop.lang`, and `langc --kit ir` refuses each one with its code (exit 1) |
-| `ir lowerings: 4 lowered` | `langc --kit check` accepts `test/ir/natops.lang`, `block.lang`, `wide.lang` and `base.lang`, and `langc --kit ir` lowers each one (exit 0). The IR text of `natops.lang` and `block.lang` is `test/ir/natops.ir` and `test/ir/block.ir` |
+| `ir refusals: 7 checked` | `langc --kit check` accepts `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang`, `hop.lang` and `memhost.lang`, and `langc --kit ir` refuses each one with its code (exit 1). `memhost.lang` has an entry named `memory` |
+| `ir lowerings: 8 lowered` | `langc --kit check` accepts `test/ir/natops.lang`, `block.lang`, `wide.lang`, `base.lang`, `femul.lang`, `memnohost.lang`, `prkit.lang` and `hostlist.lang`, and `langc --kit ir` lowers each one (exit 0). The IR text of `natops.lang` and `block.lang` is `test/ir/natops.ir` and `test/ir/block.ir` |
 | `notrap modules: 4 checked` | `langc build` writes the modules of `test/ir/natops.lang`, `test/ir/block.lang` and `examples/state-no-history.lang`, and `wasm-validate` accepts each one. `build/notraptool` (`test/notraptool.c`) accepts these three modules and the module of `examples/functions.lang`: no `unreachable`, no `memory.grow`, only the opcodes of `src/wasmop.h`, a divisor guard before each `i64.div_u` and `i64.rem_u`, and memory 0 with maximum = minimum. `build` lowers the `state` family of `examples/state-no-history.lang` as a plain family |
 | `notrap bad rows: 7 checked` | `build/notraptool` refuses each module of `test/notrap/bad/` (`wat2wasm` makes it from its `.wat` file): exit 1 and the message of its line in `test/notrap/bad/expect.txt`. The 7 modules have `unreachable`, `memory.grow`, an `i64.div_u` and an `i64.rem_u` with no guard, a memory maximum above the minimum, a memory with no maximum, and `i32.add` (an opcode that is not in `src/wasmop.h`) |
 | `spine evals: 10 checked` | `langc --kit eval` gives each eval of `test/ir/spine.lang` at 4 |
-| `wasm: 42 modules valid` | all examples, `test/ir/natops.lang`, `test/ir/block.lang`, `test/ir/proof-trap.lang`, `test/ir/wide.lang` and `test/ir/base.lang` pass validation and `build/notraptool` |
-| `differential: 3946 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails |
-| `crypto oracle: 424 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
+| `wasm: 43 modules valid` | all examples, `test/ir/natops.lang`, `test/ir/block.lang`, `test/ir/proof-trap.lang`, `test/ir/wide.lang`, `test/ir/base.lang` and `test/ir/femul.lang` pass validation and `build/notraptool` |
+| `differential: 4010 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails |
+| `t1 rows: 14 diff, 0 golden, 0 mismatches` | `langc --kit build domain/t1.lang` writes the T1 module. For each D row of `test/ir/t1-rows.txt`, node (`test/run-wasm.mjs`, the `at:B:W,...` list form and the `out:N` word count) and `langc eval` give the same status and out words. A G row compares node with the value of the row |
+| `hostlist rows: 11 diff, 0 golden, 0 mismatches` | the same rows check for `test/ir/hostlist.lang` and `test/ir/hostlist-rows.txt`: `plIn` with list counts from 0 to 1025 (the status 1 above 1024, the heap after the list), `amOut` and `amIn` |
+| `crypto oracle: 597 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |
@@ -286,7 +306,12 @@ module's IR; node and `langc eval` must agree on every result.
   of the function at a fresh variable. A dependent result needs a
   declared type.
 - A definition with a `List`, `Prod` or other non-scalar result is not an
-  entry. `ir` and `abi` skip it.
+  entry. `ir` and `abi` skip it. A host-form entry is the exception: its
+  family result goes to the out words.
+- A host-form entry has at most 8 out words. Thus `quoteT1` (23 out
+  words) is not in `domain/t1.lang` at S10a (PLAN section 1.14).
+- A host list has at most 1024 elements. For a larger count the entry
+  returns the status 1.
 - `langc eval` stops after 20000000 steps (`EVAL_FUEL`). The Wasm module
   has no step limit, so a large loop count can run on Wasm and stop in
   `eval`. The grid of `test/grid.awk` uses large values only for

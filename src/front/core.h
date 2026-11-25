@@ -433,6 +433,11 @@ const Value *apply_value(Machine *m, const Value *fn, const Value *arg);
 /* Q-S8b2-2 (a): the unfold of a sealed def application V (OP_DEF_APP), also
    on open arguments. The lowering inlines each def. */
 const Value *seal_unfold(Machine *m, const Value *v);
+/* S10a (OPEN-2 (B)): a value of a base family (Amount, Token, Hash and the
+   other Nat boxes of the S5 base table) is one i64 word at the host
+   boundary. In the module it stays a heap block with one field. */
+typedef enum { WORD_FAMILY_NONE, WORD_FAMILY_BASE } WordFamily;
+WordFamily word_family(const Machine *m, uint32_t family);
 /* transp LINE PHI BASE, for JSON rule 1 (S3b). LINE is a path value in U. */
 const Value *val_transp(Machine *m, const Value *line, const Value *phi, const Value *base);
 /* The body of a LAM, PI, SIGMA, PLAM or PATHP value at ARG. */
