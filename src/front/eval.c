@@ -35,8 +35,9 @@ static const char *const OP_NAMES[] = {
   [OP_WORD] = "Word",
   [OP_W_ADD] = "wAdd", [OP_W_SUB] = "wSub", [OP_W_MUL] = "wMul", [OP_W_MULHI] = "wMulHi", [OP_W_AND] = "wAnd", [OP_W_OR] = "wOr", [OP_W_XOR] = "wXor",
   [OP_W_NOT] = "wNot", [OP_W_SHL] = "wShl", [OP_W_SHR] = "wShr", [OP_W_ROTL] = "wRotl", [OP_W_ROTR] = "wRotr", [OP_W_LT] = "wLt", [OP_W_EQ] = "wEq",
-  [OP_FE_MUL] = "feMulC",
-  [OP_PT_MUL] = "ptMulC", [OP_PAIR_CHECK] = "pairCheckC"
+  [OP_FE_MUL] = "feMulC", [OP_FE_ADD] = "feAddC", [OP_FE_SUB] = "feSubC",
+  [OP_PT_MUL] = "ptMulC", [OP_PAIR_CHECK] = "pairCheckC",
+  [OP_DEF_APP] = "?",
 };
 
 /* The number of arguments of each operation. VARIES: it comes from the
@@ -55,7 +56,7 @@ static const unsigned char OP_ARITY[] = {
   [OP_NAT_DIV] = 2, [OP_NAT_MOD] = 2, [OP_FM_LEN] = 2,
   [OP_WORD] = 0, [OP_W_ADD] = 2, [OP_W_SUB] = 2, [OP_W_MUL] = 2, [OP_W_MULHI] = 2, [OP_W_AND] = 2, [OP_W_OR] = 2, [OP_W_XOR] = 2,
   [OP_W_NOT] = 1, [OP_W_SHL] = 2, [OP_W_SHR] = 2, [OP_W_ROTL] = 2, [OP_W_ROTR] = 2, [OP_W_LT] = 2, [OP_W_EQ] = 2,
-  [OP_FE_MUL] = 3, [OP_PT_MUL] = 3, [OP_PAIR_CHECK] = 2,
+  [OP_FE_MUL] = 3, [OP_FE_ADD] = 3, [OP_FE_SUB] = 3, [OP_PT_MUL] = 3, [OP_PAIR_CHECK] = 2,
   [OP_PROJ] = 1, [OP_KMAP] = 2, [OP_KMAP_OF] = VARIES, [OP_KMAP_GET] = 3, [OP_KMAP_SET] = 4,
   [OP_INTERVAL] = 0, [OP_TRANSP] = 3,
   [OP_SYSTEM] = VARIES, [OP_HCOMP] = 4, [OP_FIN] = 1, [OP_FIN_ADD] = 3,
@@ -520,13 +521,13 @@ static const Value *env_lookup(Machine *m, const Env *env, uint32_t index) {
    steps than the fuel (S8b2 s12: hsMsg took more than 20M steps, the fuel
    at that time; USER ruling Q-S8c-4 (a) makes it 40M), thus a type that
    holds them must not unfold them. */
-static const char *const SEALED_DEFS[] = {"hsMsg", "schnorrCheck", "g16Verify"};
+static const char *const SEALED_DEFS[] = {"hsMsg", "schnorrCheck", "g16Verify", "feInv", "poseidon2", "natFe"};
 
 #define CLOSED_NODES 65536u
 
 /* 1 when V holds no neutral value. Above the node budget the test gives 1:
    the def then unfolds, as without the seal. */
-static int val_closed(const Value *v, uint32_t *nodes) {
+int val_closed(const Value *v, uint32_t *nodes) {
   const Env *e;
   uint32_t i;
   while (v != NULL) {
@@ -1232,6 +1233,12 @@ static const Value *elim_at(Machine *m, uint32_t family, const Value *const *a, 
     b[i] = a[i];
   b[n - 1u] = x;
   return elim_family(m, family, b, n);
+}
+
+/* S10b u3: the family elim H (OP_ELIM, field not 0) at X in place of its
+   scrutinee. A constructor X reduces; a neutral X gives the stuck value. */
+const Value *val_elim_at(Machine *m, const Value *h, const Value *x) {
+  return elim_at(m, h->field - 1u, h->args, h->argc, x);
 }
 
 /* (case fields) @ r for the path constructor value x = A[N - 1] at r. P is
@@ -2051,6 +2058,29 @@ static void pt_sub(const PtMod *d, const uint32_t *x, const uint32_t *y, uint32_
   fe_sub_raw(x, y, t);
   if (lt)
     fe_add_raw(t, d->m, t);
+}
+
+/* feAddC md a b and feSubC md a b (S10b u3, USER ruling O3 (a)): the value
+   of the domain def feAdd or feSub (F is pt_add or pt_sub). One call charges
+   8 steps. */
+static const Value *fe_add_sub_c(Machine *m, Op op, const Value *const *a, uint32_t n,
+                                 void (*f)(const PtMod *, const uint32_t *, const uint32_t *, uint32_t *)) {
+  const Value *out = NULL;
+  const Value *limb[8];
+  PtMod d;
+  uint32_t aw[8];
+  uint32_t bw[8];
+  uint32_t t[8];
+  uint32_t i;
+  if (!fe_mod(m, op, a, n, d.m, &d.n0, &out) || !fe_limbs(m, op, a[1], a, n, aw, &out) ||
+      !fe_limbs(m, op, a[2], a, n, bw, &out))
+    return out;
+  if (!spend(m, 8u))
+    return NULL;
+  f(&d, aw, bw, t);
+  for (i = 0u; i < 8u; i++)
+    limb[i] = val_word(m, t[i]);
+  return val_op(m, VAL_OP, OP_CTOR, a[1]->inst, 0, limb, 8u);
 }
 
 /* jacZero: (0, 0, 0). */
@@ -3730,6 +3760,8 @@ static const Value *transp_data(Machine *m, const Value *head, const Value *line
   case OP_W_LT:
   case OP_W_EQ:
   case OP_FE_MUL:
+  case OP_FE_ADD:
+  case OP_FE_SUB:
   case OP_PT_MUL:
   case OP_PAIR_CHECK:
   case OP_DEF_APP:
@@ -4733,6 +4765,10 @@ static const Value *reduce_op(Machine *m, Op op, uint32_t inst, uint32_t field, 
     return word_test(m, op, a, n, w_eq);
   case OP_FE_MUL:
     return fe_mul_c(m, a, n);
+  case OP_FE_ADD:
+    return fe_add_sub_c(m, OP_FE_ADD, a, n, pt_add);
+  case OP_FE_SUB:
+    return fe_add_sub_c(m, OP_FE_SUB, a, n, pt_sub);
   case OP_PT_MUL:
     return pt_mul_c(m, a, n);
   case OP_PAIR_CHECK:

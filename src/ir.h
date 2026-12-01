@@ -86,7 +86,8 @@ typedef enum {
   IR_STMT_WHILE,  /* counter := expr; run body while counter > 0 and local != 0,
                      counter decreasing by 1 at each run; body sets local */
   IR_STMT_RETURN, /* return expr */
-  IR_STMT_STORE   /* S9a: out word local := expr (the host form) */
+  IR_STMT_STORE,  /* S9a: out word local := expr (the host form) */
+  IR_STMT_CALL    /* S10b: local := call helper callee (fields[0] to fields[field_count - 1]) */
 } IrStmtKind;
 
 struct IrStmt {
@@ -100,27 +101,30 @@ struct IrStmt {
   IrBlock otherwise;
   const IrBlock *arms;
   size_t arm_count;
+  uint32_t callee;      /* S10b (CALL): the helper number */
+  uint64_t callee_heap; /* S10b (CALL): the heap bound of the helper */
+  uint32_t callee_flag; /* S10b ruling 11a (CALL): 1 when the helper gives the tag of a Sum Unit Unit */
+  uint32_t mark;        /* S10b ruling 11a (CALL with callee_flag 1): the local that keeps global 0 over the call */
 };
 
 /* The largest heap bound: 1 GiB of 8-byte words, the arena limit of langc
    eval. */
 #define IR_HEAP_WORDS_MAX ((uint64_t)1 << 27)
 
-/* S9a: the host region. Bytes 0 to 63 of the memory hold the 8 out words of
+/* S9a: the host region. Bytes 0 to 191 of the memory hold the 24 out words of
    a host-form entry: word 0 = the constructor tag of the result, then the
    words of each field, and 0 in each word that the constructor does not
    use. S10a (u2): a field of a nested family gives its words in the same
    form, with a tag word only when the family has two or more constructors.
    The entry returns the status 0. An old-form entry has no host region. */
-#define IR_OUT_WORDS_MAX 8u
+#define IR_OUT_WORDS_MAX 24u
 #define IR_HOST_HEAP_BASE ((uint64_t)8 * IR_OUT_WORDS_MAX)
 
-/* S9a (D37): the host lists. List J of a host-form entry starts at the byte
-   IR_HOST_HEAP_BASE + J * IR_HOST_LIST_BYTES: the count word, then the
-   element words (at most IR_HOST_LIST_MAX). The heap starts after the last
-   list. */
-#define IR_HOST_LIST_MAX 1024u
-#define IR_HOST_LIST_BYTES ((uint64_t)8 * (1u + IR_HOST_LIST_MAX))
+/* S9a (D37), S10b (u4b, ruling 9a): the host lists. The lists of a
+   host-form entry start at the byte IR_HOST_HEAP_BASE, in parameter order.
+   A list takes 8 (1 + B k) bytes: the count word, then B elements of k
+   words (B = the bound of its family, k = the words of one element;
+   front/lower.c list_at). The heap starts after the last list. */
 
 /* One exported entry. The body block ends in RETURN on each path. */
 typedef struct {
@@ -133,15 +137,21 @@ typedef struct {
   uint64_t heap_words; /* the ALLOC words on the longest path (S3) */
   /* S9a: the host form. out_words is the count of the out words that the
      entry stores (0 = an old-form entry). heap_base is the first byte of
-     the heap: 0 for an old-form entry, else IR_HOST_HEAP_BASE plus
-     IR_HOST_LIST_BYTES for each list parameter (D37). */
+     the heap: 0 for an old-form entry, else IR_HOST_HEAP_BASE plus the
+     bytes of each list parameter (D37, front/lower.c list_at). */
   uint32_t out_words;
   uint64_t heap_base;
 } IrFunc;
 
+/* S10b (Q-S10b-1 (a)): a helper is a module function that is not exported.
+   It has one Nat parameter for each open argument, one i64 result,
+   out_words 0 and heap_base 0. It uses the heap pointer of its caller. A
+   CALL statement calls it. */
 typedef struct {
   const IrFunc *funcs;
   size_t func_count;
+  const IrFunc *helpers;
+  size_t helper_count;
 } IrProgram;
 
 #endif

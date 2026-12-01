@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S10a DONE (2026-11-25): `langc build` lowers the T1 entries `swapT1`, `releaseT1` and `refundT1` of `domain/t1.lang` to one Wasm module in the host form (Q-S10-1 (a)). The module exports its memory. The host writes each list argument in the host region: a count word, then at most 1024 element words. An entry returns the status 1 for a count above 1024, and it writes the result to the out words. Each loop has a static count or a bounded walk, thus the module has no fuel (Q-S10-2 (a)). S10b and S10c are next (Q-S10-3 (a)). S9 DONE (2026-11-22): `langc` gives the refusal codes of section 7. The kernel maps its codes at each site, and the text line ends with ` (kernel K)` when the kernel code K is not the code (Q-S9-1 (a)). A guest program that names `Seed`, `seed8`, `sd0` to `sd7` or `sdExpand` gets `REFUSE_WORD` (Q-S9-2 (a)). `langc check --json` prints one JSON line with the diagnostic, its fix hint and the progress counts (Q-S9-3 (a)), and `langc fmt [--check]` prints the canonical text of a program (Q-S9-4 (a)). S8d DONE (2026-11-14): the domain prelude has ChaCha20 on `Word` (a port of the gavel-lang block, Q-S8d-1 (a)), the type `Seed` with the expander `sdExpand` (Q-S8d-2 (a)), and the MPC output check `mpcCert`, a t-of-n certificate on the message `mpcMsg` (Q-S8d-3 (b)). The gate compares 597 rows with the C oracle `build/cryptotool`, and `test/eval/expect.txt` has 314 rows. S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S10 (the T1 lowering to one Wasm module).
+Status: S10b1 DONE (2026-11-30): `langc build` lowers the T1 entries `attestT1`, `quoteT1`, `mpcCertT1` and `govAmendT1` of `domain/t1.lang` to the T1 module (Q-S10b-4 (a)). A domain def on run-time arguments lowers to a helper function of the module, and the IR calls it (Q-S10b-1 (a)). The host form has 24 out words, and the lists start at byte 192 (Q-S10b-3 (a), Q-S10b-11 (a)). A list element has at most 40 words, and `Members` and `Sigs` have the bound 16 (Q-S10b-9 (a), Q-S10b-10 (a)). `govAmendT1` gives the verdict tag and the `Reason` (Q-S10b-2 (a)). `langc build` refuses a function with more than 50000 Wasm locals or a body above 7654321 bytes (Q-S10b-16 (a)). A refused build prints 1 stderr line and leaves no output file (Q-S10b-17 (a)). The gate compares 621 rows with the C oracle `build/cryptotool`, and it has 40 t1 rows and 24 hostlist rows. S10b2 is next (Q-S10b-4 (a)). S10a DONE (2026-11-25): `langc build` lowers the T1 entries `swapT1`, `releaseT1` and `refundT1` of `domain/t1.lang` to one Wasm module in the host form (Q-S10-1 (a)). The module exports its memory. The host writes each list argument in the host region: a count word, then at most 1024 element words. An entry returns the status 1 for a count above 1024, and it writes the result to the out words. Each loop has a static count or a bounded walk, thus the module has no fuel (Q-S10-2 (a)). S10b and S10c are next (Q-S10-3 (a)). S9 DONE (2026-11-22): `langc` gives the refusal codes of section 7. The kernel maps its codes at each site, and the text line ends with ` (kernel K)` when the kernel code K is not the code (Q-S9-1 (a)). A guest program that names `Seed`, `seed8`, `sd0` to `sd7` or `sdExpand` gets `REFUSE_WORD` (Q-S9-2 (a)). `langc check --json` prints one JSON line with the diagnostic, its fix hint and the progress counts (Q-S9-3 (a)), and `langc fmt [--check]` prints the canonical text of a program (Q-S9-4 (a)). S8d DONE (2026-11-14): the domain prelude has ChaCha20 on `Word` (a port of the gavel-lang block, Q-S8d-1 (a)), the type `Seed` with the expander `sdExpand` (Q-S8d-2 (a)), and the MPC output check `mpcCert`, a t-of-n certificate on the message `mpcMsg` (Q-S8d-3 (b)). The gate compares 597 rows with the C oracle `build/cryptotool`, and `test/eval/expect.txt` has 314 rows. S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S10 (the T1 lowering to one Wasm module).
 
 ## 1. Rulings and questions
 
@@ -155,6 +155,18 @@ Status: S10a DONE (2026-11-25): `langc build` lowers the T1 entries `swapT1`, `r
 | 2026-11-22 | Q-S10-2 (a) "No fuel in module (Recommended)": each loop in the module has a static count or a bounded walk. The step limit of `langc eval` stays a rule of the evaluator. A step limit of the `pontoond` interpreter is a question for S11. | USER, S10 |
 | 2026-11-22 | Q-S10-3 (a) "Three slices (Recommended)": S10a (the run-time family values and lists, the host form, `swapT1`, `releaseT1` and `refundT1`), S10b (the crypto entries), S10c (`govReplay`). Edits: section 12. | USER, S10 |
 | 2026-11-22 | Q-S10-4 (a) "Docs now, hints stay (Recommended)": S10a edits the README.md Status line, AGENTS.md lines 3-4 and the gate table of `docs/host/README.md`. The 5 hint texts stay. | USER, S10 |
+| 2026-11-25 | Q-S10b-1 (a) "IR call (Recommended)": a domain def on run-time arguments lowers to one helper function of the module, and an IR call statement calls it. The module does not export the helpers. Edits: section 12, `docs/host/README.md`. | USER, S10b |
+| 2026-11-25 | Q-S10b-2 (a) "Tag + Reason (Recommended)": `govAmendT1` gives the verdict tag and the `Reason` (2 out words). The host builds the new `Params` from the `Amendment`. Edits: section 12. | USER, S10b |
+| 2026-11-25 | Q-S10b-3 (a) "Raise cap to 24 (Recommended)": the host form has at most 24 out words (bytes 0 to 191), and the host region starts at byte 192. Edits: section 12, `docs/host/README.md`. | USER, S10b |
+| 2026-11-25 | Q-S10b-4 (a) "Pairing to S10b2 (Recommended)": S10b1 (the IR call, the prelude of `mpcCert` and `govAmend`, the T1 entries `attestT1`, `quoteT1`, `mpcCertT1` and `govAmendT1`), S10b2 (`pairCheck` and `g16Verify`). Edits: section 12. | USER, S10b |
+| 2026-11-26 | Q-S10b-7 (a) "Seal all 3, cap 8 (Recommended)": `feInv`, `poseidon2` and `natFe` are sealed defs (6 names). `SEAL_MAX` goes from 4 to 8. `HELPER_ARGS_MAX` is a new limit of S10b1, and its value is 6. | USER, S10b |
+| 2026-11-29 | Q-S10b-9 (a) "Fixed width from type": an element of a host list holds the words of its fields (k words, at most 40, `ENTRY_LIST_WORDS_MAX`). Edits: `docs/host/README.md`. | USER, S10b |
+| 2026-11-29 | Q-S10b-10 (a) "M,S 16; rest 1024": `Members` and `Sigs` have the bound 16. The other bound rows (`Prices`, `NfSet`, `Depths`, `Closes`, `PoolWire`, `PoolSet`) have 1024. A list count above the bound gives the status 1. Edits: `docs/host/README.md`. | USER, S10b |
+| 2026-11-29 | Q-S10b-11 (a) "Per-list size, prefix sum": a list with the bound B and elements of k words takes 8 (1 + B k) bytes. The lists start at byte 192, in parameter order. Edits: `docs/host/README.md`. | USER, S10b |
+| 2026-11-29 | Q-S10b-12 (a) "PoolWire in t1.lang": `govAmendT1` gets the pools as the host list `PoolWire` (4 words for each element). `pwSet` in `domain/t1.lang` makes the `PoolSet` with `prMake`, and `none` gives `reject overCap`. `PoolWire` is in `domain/domain.lang`, because a program cannot declare a family. | USER, S10b |
+| 2026-11-29 | Q-S10b-16 (a) "(a) wasm.c slot reuse (Recommended)" and "Yes, refuse at build (Recommended)": the Wasm writer gives each IR local a Wasm local by its live interval. `langc build` refuses a function with more than 50000 Wasm locals (`WASM_LOCALS`) or a body above 7654321 bytes (`WASM_BODY`). These are engine limits of V8, not caps of the language. Edits: `docs/host/README.md`. | USER, S10b |
+| 2026-11-29 | Q-S10b-17 (a) "(a) Fix in main.c": a refused build prints only the line of its refusal and removes the output file. Edits: `docs/host/README.md`. | USER, S10b |
+| 2026-11-30 | Q-S10b-19 (b): a refused build does not remove an output path that starts with `/dev/`. Edits: `docs/host/README.md`. | USER, S10b |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -601,6 +613,82 @@ out words of the host form, thus it goes to S10b.
   AGENTS.md lines 3-4 and the gate table of `docs/host/README.md`, and
   the 5 hint texts stay. (b) S10a edits only the gate table. (c) No doc
   edit in S10. RULED (a).
+
+### 1.15 Questions for the USER (S10b)
+
+The USER ruled each item from 2026-11-25 to 2026-11-30. Table 1.1 has
+the items that change the language or the host form. No item is open.
+An item with no option list gives only the option that the USER chose.
+The comments in `src` use the names of the rulings: 6a is Q-S10b-6, 7a
+is Q-S10b-7, 9a is Q-S10b-9 to Q-S10b-12, 11a is Q-S10b-14, 13a is
+Q-S10b-16, and 14a is Q-S10b-17.
+
+- Q-S10b-1 The crypto in Wasm. (a) A call in the IR: one module function
+  for each prelude def. (b) Inline, with an arena reset for each entry
+  and a higher depth limit. (c) Host imports (a change of the plan
+  rules). RULED (a).
+- Q-S10b-2 The result of `govAmend`. (a) The verdict tag and the `Reason`
+  (2 words); the host builds the new `Params`. (b) A list out region (a
+  change of the ABI of Q-S10-1 (a)). (c) `govAmend` goes to S10c with
+  `govReplay`. RULED (a).
+- Q-S10b-3 `attest` (13 out words) and `quote` (23) against the cap 8.
+  (a) `IR_OUT_WORDS_MAX` 24, and the host region moves from byte 64. (b)
+  Wrappers that give a smaller family. (c) Both stay refused. RULED (a).
+- Q-S10b-4 The cut. (a) S10b1 = the call, the prelude of `mpcCert` and
+  `govAmend`, and the 4 entries; S10b2 = `pairCheck` and `g16Verify`. (b)
+  One slice. (c) S10b1 = the call with `attest` and `quote` only. RULED
+  (a).
+- Q-S10b-5 A stuck `elim` with a function motive over a spine with one
+  shared tail. RULED (a): an IR IF with a value result for each bit; a
+  fresh local carries the value.
+- Q-S10b-6 `natFe` on a run-time `Nat`. RULED (a): `feToMont frMod (fe lo
+  hi 0 0 0 0 0 0)`, with an equality row against the guest fold.
+- Q-S10b-7 The sealed defs. RULED (a): `feInv`, `poseidon2` and `natFe`
+  are sealed (6 names); `SEAL_MAX` 8 and `HELPER_ARGS_MAX` 6.
+- Q-S10b-8 The unit of the entries. (a) First `attestT1` and `quoteT1`,
+  then the list form with elements of more than 1 word, then `mpcCertT1`
+  and `govAmendT1`. (b) One unit for the 4 entries. (c) Only `attestT1`
+  and `quoteT1`. RULED (a).
+- Q-S10b-9 The width of a list element. (a) A fixed width from the type:
+  the words of the fields, at most 40. (b) A width word in the list
+  header. RULED (a).
+- Q-S10b-10 The list bounds. (a) `Members` 16, `Sigs` 16, the other lists
+  1024. (b) `Members` 64, `Sigs` 64. (c) `Members` 16, `Sigs` 16, the
+  other lists 256. RULED (a).
+- Q-S10b-11 The list region. (a) 8 (1 + B k) bytes for each list, in
+  parameter order from byte 192. (b) One stride for all lists. RULED (a).
+- Q-S10b-12 The pool wire. (a) The host list `PoolWire` in
+  `domain/t1.lang` and a guest fold to `PoolSet` (`none` =
+  `reject overCap`); `PoolWire` goes to `domain/domain.lang` only if a
+  probe shows a refusal. (b) `PoolWire` in `domain/domain.lang` next to
+  `PoolSet`. RULED (a). A program cannot declare a family, thus
+  `PoolWire` is in `domain/domain.lang`.
+- Q-S10b-13 The heap of `mpcCertT1` and `govAmendT1`. (a) A heap mark and
+  reset at a helper call with a scalar result. (b) `IR_HEAP_WORDS_MAX`
+  2^32. (c) Defer the 2 entries. (d) Smaller bounds. RULED (a). No helper
+  has a scalar result, thus Q-S10b-14 gives the form.
+- Q-S10b-14 The helpers with a flag result. RULED (a): a helper of
+  `schnorrCheck` or `pairCheck` gives the tag word, and the caller keeps
+  the heap pointer over the call. Copy-out and a defer were not chosen.
+- Q-S10b-15 The walk of `ctCount`. (a) `ctCount` takes `e` apart as an
+  `Fe` before its walk. (b) A lowering change for a sealed helper on open
+  arguments. (c) Copy-out. (d) Defer the 2 entries. RULED (a).
+- Q-S10b-16 The count of Wasm locals. (a) Slot reuse in the Wasm writer,
+  and a refusal at build above the engine limits. (b) A reuse rule in the
+  lowering. (c) A refusal only. (d) A split into helpers. RULED (a).
+- Q-S10b-17 The refused build. RULED (a): `src/main.c` prints no empty
+  diagnostic line, and it removes the output file.
+- Q-S10b-18 The module size limit of `test/notraptool.c`. RULED (a):
+  `MODULE_MAX` 64 MiB, a limit of a test tool, not a cap of the language.
+- Q-S10b-19 An output path below `/dev/`. (a) Remove each refused output.
+  (b) No remove when the path starts with `/dev/`. (c) Write the module
+  to memory first, then make one write to the file. RULED (b).
+- Q-S10b-20 The proof of the 2 engine limits. (a) A limit run with a
+  temporary edit. (b) Test builds with small limits. (c) Real fixtures
+  that reach the limits. RULED (c).
+- Q-S10b-21 The proof of the heap refusal of a helper in
+  `src/front/lower.c`. RULED (a): a read of the code is the proof; no
+  gate row.
 
 ## 2. The reading of R0: no runtime error
 
@@ -1261,7 +1349,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S8d | The crypto prelude part 3 (Q-S8d-1 (a) to Q-S8d-4 (a)): ChaCha20 on `Word`, `Seed` and `sdExpand` (Q-S1-4 (a)), the MPC output check `mpcCert` (Q-S1-1 (a), Q-S8d-3 (b)); the plan is below this table | DONE |
 | S9 | Refusal codes (the kernel code map, Q-S4-1 (a), Q-S9-1 (a)), the 11 seed names (Q-S9-2 (a)), `check --json` (Q-S9-3 (a)), `langc fmt` (Q-S9-4 (a)); the plan is below this table | DONE |
 | S10a | T1 lowering, part 1 (Q-S10-1 (a) to Q-S10-4 (a)): the run-time `elim` of a family value, the bounded walk, the lists of the host form with the bound 1024 and the status 1, the out words, the memory export, the T1 entries `swapT1`, `releaseT1` and `refundT1` of `domain/t1.lang`, the t1 and hostlist rows | DONE |
-| S10b | T1 lowering, part 2 (Q-S10-3 (a)): the crypto prelude in Wasm, `attest`, the checks `g16Verify` and `mpcCert`, and `govAmend` as T1 entries of `domain/t1.lang`; `quoteT1` (23 out words, section 1.14) | NEXT |
+| S10b1 | T1 lowering, part 2, first commit (Q-S10b-1 to Q-S10b-21): the IR call and the helper functions (Q-S10b-1 (a)), the prelude of `mpcCert` and `govAmend` in Wasm, 24 out words and the host region at byte 192 (Q-S10b-3 (a)), the host lists with elements of k words and their bounds (Q-S10b-9 (a) to Q-S10b-11 (a)), the T1 entries `attestT1`, `quoteT1`, `mpcCertT1` and `govAmendT1` (Q-S10b-2 (a), Q-S10b-4 (a)), the slot reuse and the engine limits (Q-S10b-16 (a)), the refused build with no output file (Q-S10b-17 (a), Q-S10b-19 (b)), the t1 and hostlist rows | DONE |
+| S10b2 | T1 lowering, part 2, second commit (Q-S10b-4 (a)): `pairCheck` and `g16Verify` in Wasm | NEXT |
 | S10c | T1 lowering, part 3 (Q-S10-3 (a)): `govReplay` on a `Log` of run-time size as a T1 entry | |
 | S11 | `pontoond`: interpreter, log replay (Q-S0-27 (a)). No crypto code (Q-S0-25 (b)) | |
 | S12 | T5 JSON report | |

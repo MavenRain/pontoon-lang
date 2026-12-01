@@ -13,7 +13,11 @@
    arguments to a family result is a host-form entry, when the family has
    no parameter, no recursive field, one word for each field, and
    ENTRY_OUT_WORDS_MAX out words or less. */
-#define ENTRY_OUT_WORDS_MAX 8u
+#define ENTRY_OUT_WORDS_MAX 24u
+/* S10b (u4b, ruling 9a): the largest count of words of one element of a
+   host list. An element of Sigs is 40 words (Key 16, Sig 24). A list family
+   with wider elements is no host list. */
+#define ENTRY_LIST_WORDS_MAX 40u
 typedef struct {
   uint32_t param_count;
   int param_flag[ENTRY_PARAMS_MAX];
@@ -67,6 +71,10 @@ int entry_of(Machine *m, const Value *type, Entry *out);
 
 /* S9a (D4): the bound of the list family FAMILY, or 0 (no bound). */
 uint32_t family_bound(const Machine *m, uint32_t family);
+
+/* S10b (u4b, ruling 9a): the count of words of one element of the host
+   list FAMILY, or 0 (FAMILY is no host list). */
+uint32_t list_elem_words(const Machine *m, uint32_t family);
 
 /* S10a (u2): the slot of a field in the out words of a host-form result. */
 typedef enum { HOST_NONE, HOST_WORD, HOST_BOX, HOST_NEST } HostSlot;

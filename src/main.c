@@ -158,7 +158,13 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
   out = fopen(opt->out_path, "wb");
   if (out == NULL) return diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path) + 1;
   ok = target_write(&prog, opt->runtime ? TARGET_PART_RUNTIME : TARGET_PART_MAIN, out, stderr);
-  return fclose(out) == 0 && ok ? 0 : 1;
+  /* Ruling 14a (S10b): a build that fails leaves no output file. The
+     writer prints the line of its refusal. A close error after a good
+     write sets the IO diag. Ruling Q-S10b-19 (b): an output path below
+     /dev/ stays, because a remove by root deletes the device node. */
+  if (fclose(out) != 0 && ok) ok = diag_fail(diag, "IO", NULL, "cannot write '%s'", opt->out_path);
+  if (!ok && strncmp(opt->out_path, "/dev/", 5) != 0) remove(opt->out_path);
+  return ok ? 0 : 1;
 }
 
 /* langc [--kit] check --json PROG (S9, Q-S9-3 (a)): exit 0 or 1 with the
@@ -262,8 +268,9 @@ int main(int argc, char **argv) {
   arena_release(&arena);
   /* check --json puts a refusal on stdout only (S9, Q-S9-3 (a)); fmt
      --check prints its own `PROG:LINE: not canonical` line, with no diag
-     (Q-S9-4 (a)). */
+     (Q-S9-4 (a)). The Wasm writer prints the line of its refusal, with no
+     diag (S10b ruling 14a). A diag that is not set has no line. */
   int in_json = status == 1 && opt.command == CMD_CHECK && opt.json;
-  if (status != 0 && !in_json && (opt.command != CMD_FMT || diag.set)) diag_print(&diag, stderr);
+  if (status != 0 && !in_json && diag.set) diag_print(&diag, stderr);
   return status;
 }

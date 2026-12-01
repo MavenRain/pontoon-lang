@@ -444,6 +444,8 @@ def feMul : FeMod -> Fe -> Fe -> Fe :=
 -- feToMont md a is a R mod m. feFromMont md a is a R^-1 mod m.
 -- feMulC md a b is a C builtin with the value of feMul (S8b2). The oracle rows
 -- check it against feMul, and the Wasm target runs feMul in its place.
+-- feAddC and feSubC (S10b u3) are C builtins with the values of feAdd and
+-- feSub, with the same oracle rows and Wasm rule. Only the point ops call them.
 def feToMont : FeMod -> Fe -> Fe := fun (md : FeMod) (a : Fe) => feMulC md a (modR2 md)
 def feFromMont : FeMod -> Fe -> Fe := fun (md : FeMod) (a : Fe) => feMulC md a feOne
 -- The bits of r - 2 and of p - 2, the top bit first (feInv). Each def holds
@@ -536,17 +538,17 @@ def ptDblRaw : FeMod -> Jac -> Jac :=
   fun (md : FeMod) (a : Jac) =>
     ptLet (feMulC md (jcY a) (jcY a)) (fun (yy : Fe) =>
     ptLet (feMulC md (jcX a) yy) (fun (s1 : Fe) =>
-    ptLet (feAdd md s1 s1) (fun (s2 : Fe) =>
-    ptLet (feAdd md s2 s2) (fun (s : Fe) =>
+    ptLet (feAddC md s1 s1) (fun (s2 : Fe) =>
+    ptLet (feAddC md s2 s2) (fun (s : Fe) =>
     ptLet (feMulC md (jcX a) (jcX a)) (fun (xx : Fe) =>
-    ptLet (feAdd md (feAdd md xx xx) xx) (fun (m : Fe) =>
-    ptLet (feSub md (feSub md (feMulC md m m) s) s) (fun (x3 : Fe) =>
+    ptLet (feAddC md (feAddC md xx xx) xx) (fun (m : Fe) =>
+    ptLet (feSubC md (feSubC md (feMulC md m m) s) s) (fun (x3 : Fe) =>
     ptLet (feMulC md yy yy) (fun (y4 : Fe) =>
-    ptLet (feAdd md y4 y4) (fun (y42 : Fe) =>
-    ptLet (feAdd md y42 y42) (fun (y44 : Fe) =>
-    ptLet (feAdd md y44 y44) (fun (y48 : Fe) =>
+    ptLet (feAddC md y4 y4) (fun (y42 : Fe) =>
+    ptLet (feAddC md y42 y42) (fun (y44 : Fe) =>
+    ptLet (feAddC md y44 y44) (fun (y48 : Fe) =>
     ptLet (feMulC md (jcY a) (jcZ a)) (fun (yz : Fe) =>
-    jac x3 (feSub md (feMulC md m (feSub md s x3)) y48) (feAdd md yz yz)))))))))))))
+    jac x3 (feSubC md (feMulC md m (feSubC md s x3)) y48) (feAddC md yz yz)))))))))))))
 -- ptDbl md a is 2 a. Z = 0 or Y = 0 gives the point at infinity.
 def ptDbl : FeMod -> Jac -> Jac :=
   fun (md : FeMod) (a : Jac) =>
@@ -559,16 +561,16 @@ def ptMaddH : FeMod -> Jac -> Fe -> Fe -> Jac :=
     ptLet (feMulC md h h) (fun (hh : Fe) =>
     ptLet (feMulC md h hh) (fun (hhh : Fe) =>
     ptLet (feMulC md (jcX a) hh) (fun (v : Fe) =>
-    ptLet (feSub md (feSub md (feSub md (feMulC md r r) hhh) v) v) (fun (x3 : Fe) =>
-    jac x3 (feSub md (feMulC md r (feSub md v x3)) (feMulC md (jcY a) hhh)) (feMulC md (jcZ a) h)))))
+    ptLet (feSubC md (feSubC md (feSubC md (feMulC md r r) hhh) v) v) (fun (x3 : Fe) =>
+    jac x3 (feSubC md (feMulC md r (feSubC md v x3)) (feMulC md (jcY a) hhh)) (feMulC md (jcZ a) h)))))
 -- ptMaddRaw md a b is a + b when a and b are not at infinity: U = b.x Z^2,
 -- S = b.y Z^3, H = U - X, R = S - Y (11 feMul with ptMaddH). H = 0 gives 2 a
 -- when R = 0, else the point at infinity.
 def ptMaddRaw : FeMod -> Jac -> Pt1 -> Jac :=
   fun (md : FeMod) (a : Jac) (b : Pt1) =>
     ptLet (feMulC md (jcZ a) (jcZ a)) (fun (zz : Fe) =>
-    ptLet (feSub md (feMulC md (p1X b) zz) (jcX a)) (fun (h : Fe) =>
-    ptLet (feSub md (feMulC md (feMulC md (p1Y b) zz) (jcZ a)) (jcY a)) (fun (r : Fe) =>
+    ptLet (feSubC md (feMulC md (p1X b) zz) (jcX a)) (fun (h : Fe) =>
+    ptLet (feSubC md (feMulC md (feMulC md (p1Y b) zz) (jcZ a)) (jcY a)) (fun (r : Fe) =>
     either (fun (u : Unit) => ptMaddH md a h r)
       (fun (u : Unit) => either (fun (v : Unit) => jacZero) (fun (v : Unit) => ptDbl md a) (feIsZero r))
       (feIsZero h))))
@@ -1783,6 +1785,8 @@ family Prices := pcNil | pcCons (pcHead : Amount) (pcTail : Prices)
 family Depths := dpNil | dpCons (dpDomain : Domain) (dpDepth : Height) (dpRest : Depths)
 family PoolSpec := poolSpecOf (psDomain : Domain) (psToken : Token) (psRule : PoolRule)
 family PoolSet := psNil | psCons (psHead : PoolSpec) (psTail : PoolSet)
+-- S10b (u4b2, ruling 9a Q-S10b-12): the pool wire of a T1 entry, 4 words for each element (t1.lang pwSet). It is in this file because a program cannot declare a family (REFUSE_BASE, rule R1).
+family PoolWire := pwNil | pwCons (pwDomain : Domain) (pwToken : Token) (pwKeep : Amount) (pwCap : Amount) (pwRest : PoolWire)
 family Closes := clNil | clCons (clDomain : Domain) (clToken : Token) (clRest : Closes)
 def keyEq : Key -> Key -> Sum Unit Unit := fun (a b : Key) => scPtEq (keyPt a) (keyPt b)
 def rootEq : Root -> Root -> Sum Unit Unit := fun (a b : Root) => flagSum (natEq (rootNat a) (rootNat b))
@@ -1903,11 +1907,16 @@ def mbHas : Key -> Members -> Sum Unit Unit :=
   fun (k : Key) (m : Members) => elim (fun (t : Members) => Sum Unit Unit) sNo (fun (j : Key) (r : Members) (ih : Sum Unit Unit) => sOr (keyEq k j) ih) m
 def csHas : Key -> Fe -> Sigs -> Sum Unit Unit :=
   fun (k : Key) (e : Fe) (s : Sigs) => elim (fun (t : Sigs) => Sum Unit Unit) sNo (fun (j : Key) (g : Sig) (r : Sigs) (ih : Sum Unit Unit) => sOr (sAnd (keyEq k j) (sgOk j e g)) ih) s
+-- ctCount m e s (S10b ruling 12a): the elim on Fe takes the words of e
+-- before the walk over m. Thus the lowering gives the hsMsg CALL of e one
+-- time, not one time for each step of the walk. The value is the same.
 def ctCount : Members -> Fe -> Sigs -> Height :=
   fun (m : Members) (e : Fe) (s : Sigs) =>
-    elim (fun (t : Members) => Height) (heightOf 0)
-      (fun (k : Key) (r : Members) (ih : Height) =>
-        elim (fun (b : Sum Unit Unit) => Height) (fun (u : Unit) => ih) (fun (u : Unit) => htInc ih) (sAnd (csHas k e s) (sNot (mbHas k r)))) m
+    elim (fun (f : Fe) => Height)
+      (fun (x0 x1 x2 x3 x4 x5 x6 x7 : Word) =>
+        elim (fun (t : Members) => Height) (heightOf 0)
+          (fun (k : Key) (r : Members) (ih : Height) =>
+            elim (fun (b : Sum Unit Unit) => Height) (fun (u : Unit) => ih) (fun (u : Unit) => htInc ih) (sAnd (csHas k (fe x0 x1 x2 x3 x4 x5 x6 x7) s) (sNot (mbHas k r)))) m) e
 def smEq : Statement -> Statement -> Sum Unit Unit :=
   fun (s t : Statement) => sAnd (rootEq (smRoot s) (smRoot t)) (htEq (smAt s) (smAt t))
 def ctCheck : Members -> Height -> Statement -> Certificate -> Sum Unit Unit :=

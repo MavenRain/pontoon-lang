@@ -473,12 +473,18 @@ static void curve_rows(Rng *rng, unsigned *bad) {
 /* The feMulC rows (S8b2): the C builtin feMulC against the guest feMul on the
    same A and B. A row gives 1 when the two products are equal, so the C
    oracle is not used. Each limb of TOP is 0xffffffff: limb 7 of a round
-   wraps (feReduce). */
+   wraps (feReduce). S10b u3 (USER ruling O3 (a)): each pair also gives the
+   AddC row (feAddC against feAdd) and the SubC row (feSubC against feSub).
+   The rows use no more random values. */
 static void mulc_row(const Field *f, const Fe *a, const Fe *b) {
-  printf("test/crypto/crypto %sMulC", f->prefix);
-  put_fe(a);
-  put_fe(b);
-  printf(" => 1\n");
+  static const char *const ops[] = {"MulC", "AddC", "SubC"};
+  size_t i;
+  for (i = 0u; i < sizeof ops / sizeof ops[0]; i++) {
+    printf("test/crypto/crypto %s%s", f->prefix, ops[i]);
+    put_fe(a);
+    put_fe(b);
+    printf(" => 1\n");
+  }
 }
 
 static void mulc_rows(const Field *f, Rng *rng) {

@@ -59,7 +59,40 @@ typedef struct {
   uint32_t watch_count;
   uint32_t watch_hit; /* bit I: the lowering read the level watch[I] */
   uint32_t host; /* S9a (D4): 1 in a host-form entry */
+  struct Helpers *helpers; /* S10b: the helper table of the module */
 } Low;
+
+/* S10b (Q-S10b-1 (a)): the helper table of one module. A C builtin on an
+   open argument lowers to a CALL of a helper: the domain def applied to
+   the closed arguments and to one parameter for each open argument. The
+   key is the operation, the mask of the open arguments and each closed
+   argument by its value (O7 (a): closed_same, so two equal values at two
+   addresses give one helper). The key keeps the first address; the arena
+   is not freed between entries. */
+#define HELPERS_MAX 32u
+#define HELPER_ARGS_MAX 6u
+/* S10b u3 (B3): the def field of a key for a C builtin op. */
+#define NO_DEF UINT32_MAX
+
+typedef struct {
+  Op op;
+  uint32_t def;  /* S10b u3 (B3): the def index of a sealed def key, else NO_DEF */
+  uint32_t mask; /* bit I: argument I is open */
+  const Value *closed[HELPER_ARGS_MAX];
+  uint32_t building; /* 1 while the lowering of the helper runs */
+  uint32_t flag;     /* S10b ruling 11a: 1 when the helper gives the tag of a Sum Unit Unit */
+} HelperKey;
+
+typedef struct Helpers {
+  HelperKey keys[HELPERS_MAX];
+  IrFunc fns[HELPERS_MAX];
+  uint32_t count;
+} Helpers;
+
+/* 1 when bit I of MASK is set, else 0. */
+static uint32_t open_at(uint32_t mask, uint32_t i) {
+  return (mask >> i) & 1u;
+}
 
 static int oom(Low *l) {
   return diag_fail(l->m->diag, "OOM", l->m->def, "out of memory");
@@ -206,11 +239,13 @@ static int memo_put(Low *l, Buf *b, const Value *v, Operand o) {
   return 1;
 }
 
-/* A value with a lowering worth one memo entry: an operation or a stuck
-   operation (flag 54). A number, a type, a variable and a closure are
-   constants, a level or a diagnostic. */
-static int memo_kind(const Value *v) {
-  return v->kind == VAL_OP || v->kind == VAL_STUCK;
+/* A value with a lowering worth one memo entry: an operation, a stuck
+   operation (flag 54) or (S10b O5 (a)) an application when no level is
+   under test. A memo hit does not read the levels of the value, thus an
+   application is a key only when watch_count is 0. A number, a type, a
+   variable and a closure are constants, a level or a diagnostic. */
+static int memo_kind(const Low *l, const Value *v) {
+  return v->kind == VAL_OP || v->kind == VAL_STUCK || (v->kind == VAL_APP && l->watch_count == 0u);
 }
 
 static int buf_grow(Low *l, Buf *b) {
@@ -522,6 +557,17 @@ static void stmt_print(const IrStmt *s, FILE *out, unsigned depth) {
     block_print(&s->body, out, depth + 1u);
     close_print(out, depth);
     return;
+  case IR_STMT_CALL:
+    fprintf(out, "l%u := call %u (", (unsigned)s->local, (unsigned)s->callee);
+    for (i = 0; i < s->field_count; i++) {
+      fputs(i == 0 ? "" : ", ", out);
+      expr_print(s->fields[i], out, 0);
+    }
+    fputs(")", out);
+    if (s->callee_flag != 0u)
+      fprintf(out, " mark l%u", (unsigned)s->mark);
+    fputs("\n", out);
+    return;
   case IR_STMT_STORE:
     fprintf(out, "out %u := ", (unsigned)s->local);
     expr_print(s->expr, out, 0);
@@ -577,6 +623,15 @@ void ir_print(const IrProgram *prog, FILE *out) {
     fprintf(out, ", %u locals, %u heap words\n", (unsigned)fn->local_count, (unsigned)fn->heap_words);
     block_print(&fn->body, out, 1u);
   }
+  /* S10b: the helpers come after the entries. */
+  for (i = 0; i < prog->helper_count; i++) {
+    const IrFunc *fn = &prog->helpers[i];
+    fprintf(out, "helper %u %s (", (unsigned)i, fn->name);
+    for (k = 0; k < fn->param_count; k++)
+      fprintf(out, "%s%s", k == 0 ? "" : ", ", scalar_word(fn->params[k]));
+    fprintf(out, ") -> nat, %u locals, %u heap words\n", (unsigned)fn->local_count, (unsigned)fn->heap_words);
+    block_print(&fn->body, out, 1u);
+  }
 }
 
 static int lower(Low *l, Buf *b, const Value *v, Operand *out);
@@ -617,15 +672,236 @@ static int apply_into(Low *l, Buf *b, const Value *fn, const Operand *args, uint
   return apply_more(l, b, fn, args, n, NULL, 0u, res);
 }
 
+static int heap_block(const IrBlock *b, uint64_t *out);
+
+/* S10b u3 (O7 (a)): the depth bound of closed_same. */
+#define HELPER_SAME_DEPTH 256u
+
+/* S10b u3 (O7 (a)): 1 when the closed values A and B have equal fields,
+   else 0. The test compares data field by field: a number, a Word, a
+   level, a variable, an operation with its arguments and a neutral
+   application. A closure, a type with a binder, a path type and an
+   interval are equal only at one address. The test uses no Machine and no
+   fuel, and it gives no diagnostic. After DEPTH steps only the address
+   test is done. A 0 for two equal values only makes one more helper. */
+static int closed_same(const Value *a, const Value *b, uint32_t depth) {
+  uint32_t i;
+  for (; depth > 0u && a != b; depth--) {
+    if (a == NULL || b == NULL || a->kind != b->kind)
+      return 0;
+    switch (a->kind) {
+    case VAL_NAT:
+    case VAL_WORD:
+    case VAL_UNIV:
+    case VAL_VAR:
+      return a->nat == b->nat;
+    case VAL_LAM:
+    case VAL_PI:
+    case VAL_SIGMA:
+    case VAL_PLAM:
+    case VAL_PATHP:
+    case VAL_IVAL:
+      return 0;
+    case VAL_APP:
+    case VAL_PAPP:
+      if (!closed_same(a->dom, b->dom, depth - 1u))
+        return 0;
+      a = a->arg;
+      b = b->arg;
+      break;
+    case VAL_OP:
+    case VAL_STUCK:
+      if (a->op != b->op || a->inst != b->inst || a->field != b->field || a->argc != b->argc)
+        return 0;
+      if (a->argc == 0u)
+        return 1;
+      for (i = 0u; i + 1u < a->argc; i++)
+        if (!closed_same(a->args[i], b->args[i], depth - 1u))
+          return 0;
+      a = a->args[a->argc - 1u];
+      b = b->args[b->argc - 1u];
+      break;
+    }
+  }
+  return a == b;
+}
+
+/* S10b: the number of the helper for OP on the arguments of V with the open
+   mask MASK, or HELPERS_MAX when the table has no such helper. */
+static uint32_t helper_find(const Helpers *h, Op op, uint32_t def, const Value *v, uint32_t arity, uint32_t mask) {
+  uint32_t k;
+  uint32_t i;
+  int same;
+  for (k = 0u; k < h->count; k++) {
+    same = h->keys[k].op == op && h->keys[k].def == def && h->keys[k].mask == mask;
+    for (i = 0u; i < arity && same; i++)
+      same = open_at(mask, i) != 0u || closed_same(h->keys[k].closed[i], v->args[i], HELPER_SAME_DEPTH);
+    if (same)
+      return k;
+  }
+  return HELPERS_MAX;
+}
+
+/* S10b: lowers helper K one time: the domain def F applied to the closed
+   arguments of V and to one new parameter for each open argument. The
+   helper has its own locals and its own depth count. NAME is the def name
+   for the diagnostics. */
+static int helper_build(Low *l, uint32_t k, const char *name, const Value *f, const Value *v, uint32_t arity) {
+  Helpers *h = l->helpers;
+  HelperKey *key = &h->keys[k];
+  IrFunc *fn = &h->fns[k];
+  Machine *m = l->m;
+  Low c;
+  Buf body = buf_under(NULL);
+  IrScalar *params = arena_alloc(m->arena, (size_t)arity * sizeof *params);
+  unsigned depth = m->depth;
+  const char *def = m->def;
+  const Value *x;
+  Operand r;
+  uint32_t n = 0u;
+  uint32_t i;
+  int ok;
+  memset(&c, 0, sizeof c);
+  c.m = m;
+  c.helpers = h;
+  if (params == NULL)
+    return oom(l);
+  for (i = 0u; i < arity; i++) {
+    params[i] = IR_SCALAR_NAT;
+    c.local_count += open_at(key->mask, i);
+  }
+  m->depth = 0u;
+  m->def = name;
+  for (i = 0u; i < arity && f != NULL; i++) {
+    x = open_at(key->mask, i) != 0u ? fresh(&c, operand(ex_local(&c, n++))) : v->args[i];
+    f = x == NULL ? NULL : apply_value(m, f, x);
+  }
+  /* S10b u3 (B): a sealed def on a parameter stays sealed. Unfold it here,
+     else the helper calls itself. */
+  f = key->def != NO_DEF && f != NULL && f->kind == VAL_STUCK && f->op == OP_DEF_APP ? seal_unfold(m, f) : f;
+  /* S10b ruling 11a: a flag helper gives word 0 (the tag) of its Sum Unit
+     Unit block, thus no heap address goes out of the helper. */
+  ok = got(&c, f) && lower(&c, &body, f, &r) &&
+       emit(&c, &body, stmt_expr(&c, IR_STMT_RETURN, key->flag != 0u ? ex_load(&c, r.w, 0u) : r.w));
+  m->depth = depth;
+  m->def = def;
+  if (!ok)
+    return 0;
+  fn->name = name;
+  fn->params = params;
+  fn->param_count = n;
+  fn->result = IR_SCALAR_NAT;
+  fn->local_count = c.local_count;
+  fn->body = block_of(&body);
+  fn->heap_words = 0;
+  fn->out_words = 0u;
+  fn->heap_base = 0u;
+  key->building = 0u;
+  if (!heap_block(&fn->body, &fn->heap_words) || fn->heap_words > IR_HEAP_WORDS_MAX)
+    return diag_fail(m->diag, "REFUSE_LOWER", name, "heap use has no static bound");
+  return 1;
+}
+
+/* S10b ruling 11a: the domain defs with a Sum Unit Unit result. A helper of
+   one of these defs gives the tag word, not the block (a flag helper).
+   pairCheck is the domain def of the op pairCheckC. */
+static const char *const FLAG_DEFS[] = {"schnorrCheck", "pairCheck"};
+
+/* S10b: adds the row for OP on V with the open mask MASK, then lowers the
+   helper. *K gets the row number. */
+static int helper_new(Low *l, Op op, uint32_t def, const Value *v, uint32_t arity, uint32_t mask, const char *name,
+                      const Value *f, uint32_t *k) {
+  Helpers *h = l->helpers;
+  HelperKey *key = &h->keys[h->count];
+  uint32_t i;
+  key->op = op;
+  key->def = def;
+  key->mask = mask;
+  key->building = 1u;
+  for (i = 0u; i < HELPER_ARGS_MAX; i++)
+    key->closed[i] = i < arity && open_at(mask, i) == 0u ? v->args[i] : NULL;
+  key->flag = 0u;
+  for (i = 0u; i < sizeof FLAG_DEFS / sizeof FLAG_DEFS[0]; i++)
+    key->flag = name != NULL && strcmp(name, FLAG_DEFS[i]) == 0 ? 1u : key->flag;
+  *k = h->count++;
+  return helper_build(l, *k, name, f, v, arity);
+}
+
+/* S10b ruling 11a: after the call of a flag helper, OUT := a new block
+   [tag, 0], the Sum Unit Unit value (the form of block_ops). TAG is the
+   local with the result of the call. */
+static int flag_block(Low *l, Buf *b, uint32_t tag, Operand *out) {
+  const IrExpr **fields = arena_alloc(l->m->arena, 2u * sizeof *fields);
+  IrStmt *s = stmt_new(l, IR_STMT_ALLOC);
+  if (fields == NULL || s == NULL)
+    return fields == NULL ? oom(l) : 0;
+  fields[0] = ex_local(l, tag);
+  fields[1] = ex_const(l, 0u);
+  s->local = local_new(l);
+  s->fields = fields;
+  s->field_count = 2u;
+  *out = operand(ex_local(l, s->local));
+  return fields[0] != NULL && fields[1] != NULL && emit(l, b, s);
+}
+
+/* S10b (Q-S10b-1 (a)): OUT := a call of the helper for OP on the arguments
+   of V. MASK gives the open arguments, and the call gives their words. The
+   first call makes the helper. A helper that calls itself and a full table
+   are refused. */
+static int helper_call(Low *l, Buf *b, const Value *v, Op op, uint32_t def, const char *name, const Value *f,
+                       uint32_t arity, uint32_t mask, Operand *out) {
+  Helpers *h = l->helpers;
+  const IrExpr **fields = arena_alloc(l->m->arena, (size_t)arity * sizeof *fields);
+  IrStmt *s = stmt_new(l, IR_STMT_CALL);
+  uint32_t k = h == NULL ? HELPERS_MAX : helper_find(h, op, def, v, arity, mask);
+  uint32_t n = 0u;
+  uint32_t i;
+  Operand o;
+  if (fields == NULL || s == NULL)
+    return oom(l);
+  if (h == NULL)
+    return internal(l, "a call with no helper table");
+  if (k < HELPERS_MAX && h->keys[k].building != 0u)
+    return refuse(l, "a helper that calls itself");
+  if (k == HELPERS_MAX && h->count == HELPERS_MAX)
+    return refuse(l, "more than 32 helpers in one module");
+  if (k == HELPERS_MAX && !helper_new(l, op, def, v, arity, mask, name, f, &k))
+    return 0;
+  for (i = 0u; i < arity; i++) {
+    o.w = NULL;
+    if (open_at(mask, i) != 0u && !lower(l, b, v->args[i], &o))
+      return 0;
+    fields[n] = o.w;
+    n += open_at(mask, i);
+  }
+  s->local = local_new(l);
+  s->fields = fields;
+  s->field_count = n;
+  s->callee = k;
+  s->callee_heap = h->fns[k].heap_words;
+  s->callee_flag = h->keys[k].flag;
+  s->mark = s->callee_flag != 0u ? local_new(l) : 0u;
+  *out = operand(ex_local(l, s->local));
+  return emit(l, b, s) && (s->callee_flag == 0u || flag_block(l, b, s->local, out));
+}
+
 /* A C builtin (S8b2, S8c): feMulC md a b (USER ruling Q-S8b-4 (a)), ptMulC md
    k p (Q-S8b-4 (a)) or pairCheckC md ps (Q-S8c-2 (a)), as OP tells. Wasm runs
    the guest spec: the value of the domain def feMul, ptMul or pairCheck,
-   applied to the arguments, is lowered in place of the C builtin (the
-   lowering inlines each domain def). */
+   applied to the arguments. S10b (Q-S10b-1 (a)): with an open argument the
+   lowering gives a CALL of a helper made from the domain def. With all
+   arguments closed the lowering inlines the def as before. S10b u3 (USER
+   ruling O3 (a)): feAddC and feSubC use the domain defs feAdd and feSub. */
 static int builtin_spec(Low *l, Buf *b, const Value *v, Op op, Operand *out) {
-  const char *spec = op == OP_PAIR_CHECK ? "pairCheck" : op == OP_PT_MUL ? "ptMul" : "feMul";
+  const char *spec = op == OP_PAIR_CHECK ? "pairCheck"
+                     : op == OP_PT_MUL   ? "ptMul"
+                     : op == OP_FE_ADD   ? "feAdd"
+                     : op == OP_FE_SUB   ? "feSub"
+                                         : "feMul";
   uint32_t arity = op == OP_PAIR_CHECK ? 2u : 3u;
   const Value *f = NULL;
+  uint32_t mask = 0u;
+  uint32_t nodes;
   uint32_t i;
   for (i = 0u; i < l->m->def_count && f == NULL; i++)
     if (strcmp(l->m->defs[i].name, spec) == 0)
@@ -633,16 +909,77 @@ static int builtin_spec(Low *l, Buf *b, const Value *v, Op op, Operand *out) {
   if (f == NULL && !l->m->diag->set)
     return refuse(l, op == OP_PAIR_CHECK ? "pairCheckC without the domain def pairCheck"
                      : op == OP_PT_MUL ? "ptMulC without the domain def ptMul"
+                     : op == OP_FE_ADD ? "feAddC without the domain def feAdd"
+                     : op == OP_FE_SUB ? "feSubC without the domain def feSub"
                                        : "feMulC without the domain def feMul");
+  for (i = 0u; i < arity; i++) {
+    nodes = 0u;
+    mask |= val_closed(v->args[i], &nodes) != 0 ? 0u : 1u << i;
+  }
+  if (f != NULL && mask != 0u)
+    return helper_call(l, b, v, op, NO_DEF, spec, f, arity, mask, out);
   for (i = 0u; i < arity && f != NULL; i++)
     f = apply_value(l->m, f, v->args[i]);
   return got(l, f) && lower(l, b, f, out);
 }
 
+/* S10b u3 (B2, ruling 7a): the sealed defs that the lowering makes into a
+   helper when an argument is open. */
+static const char *const HELPER_DEFS[] = {"feInv", "hsMsg", "poseidon2", "schnorrCheck"};
+
+/* S10b u3 (ruling 6a): natFe N on an open Nat N. The value is feToMont frMod
+   (fe lo hi 0 0 0 0 0 0), with lo and hi the 32-bit limbs of N (a Nat is one
+   64-bit word). N is below p, thus the value is N * R mod p, as the guest
+   fold gives. */
+static int nat_fe(Low *l, Buf *b, const Value *v, Operand *out) {
+  const Value *limbs[8];
+  const Value *f = NULL;
+  const Value *md = NULL;
+  uint32_t fe = UINT32_MAX;
+  Operand x;
+  uint32_t i;
+  for (i = 0u; i < l->m->def_count; i++) {
+    f = f == NULL && strcmp(l->m->defs[i].name, "feToMont") == 0 ? def_value(l->m, i) : f;
+    md = md == NULL && strcmp(l->m->defs[i].name, "frMod") == 0 ? def_value(l->m, i) : md;
+  }
+  for (i = 0u; i < l->m->ctor_count; i++)
+    fe = fe == UINT32_MAX && strcmp(l->m->ctors[i].name, "fe") == 0 ? i : fe;
+  if (f == NULL || md == NULL || fe == UINT32_MAX || l->m->ctors[fe].field_count != 8u)
+    return l->m->diag->set ? 0 : refuse(l, "natFe without the domain defs feToMont and frMod and the constructor fe");
+  if (!lower(l, b, v->args[0], &x))
+    return 0;
+  limbs[0] = fresh(l, operand(atom(l, b, ex_bin(l, IR_OP_MOD, x.w, ex_const(l, (uint64_t)1 << 32)))));
+  limbs[1] = fresh(l, operand(atom(l, b, ex_bin(l, IR_OP_DIV, x.w, ex_const(l, (uint64_t)1 << 32)))));
+  for (i = 2u; i < 8u; i++)
+    limbs[i] = val_word(l->m, 0u);
+  if (!got(l, limbs[0]) || !got(l, limbs[1]))
+    return 0;
+  f = apply_value(l->m, f, md);
+  f = f == NULL ? NULL : apply_value(l->m, f, val_ctor(l->m, fe, limbs, 8u));
+  return got(l, f) && lower(l, b, f, out);
+}
+
 /* Q-S8b2-2 (a): a sealed def on open arguments. The lowering inlines each
-   domain def, thus it unfolds the def here. */
+   domain def, thus it unfolds the def here. S10b u3: natFe on an open Nat
+   uses nat_fe (ruling 6a). A def of HELPER_DEFS with an open argument gives
+   a CALL of a helper made from the def (B). */
 static int sealed_spec(Low *l, Buf *b, const Value *v, Operand *out) {
-  const Value *f = seal_unfold(l->m, v);
+  const char *name = l->m->defs[v->inst].name;
+  const Value *f = NULL;
+  uint32_t mask = 0u;
+  uint32_t nodes;
+  uint32_t i;
+  for (i = 0u; i < sizeof HELPER_DEFS / sizeof HELPER_DEFS[0]; i++)
+    f = f == NULL && strcmp(name, HELPER_DEFS[i]) == 0 ? def_value(l->m, v->inst) : f;
+  for (i = 0u; i < v->argc; i++) {
+    nodes = 0u;
+    mask |= val_closed(v->args[i], &nodes) != 0 ? 0u : 1u << i;
+  }
+  if (strcmp(name, "natFe") == 0 && v->argc == 1u && mask != 0u)
+    return nat_fe(l, b, v, out);
+  if (f != NULL && mask != 0u && v->argc <= HELPER_ARGS_MAX)
+    return helper_call(l, b, v, OP_DEF_APP, v->inst, name, f, v->argc, mask, out);
+  f = seal_unfold(l->m, v);
   return got(l, f) && lower(l, b, f, out);
 }
 
@@ -737,6 +1074,8 @@ static int lower_canon(Low *l, Buf *b, const Value *v, Operand *out) {
   case OP_W_LT:
   case OP_W_EQ:
   case OP_FE_MUL:
+  case OP_FE_ADD:
+  case OP_FE_SUB:
   case OP_PT_MUL:
   case OP_PAIR_CHECK:
   case OP_DEF_APP:
@@ -1682,6 +2021,10 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
     return word_cmp(l, b, v, IR_OP_EQ, out);
   case OP_FE_MUL:
     return builtin_spec(l, b, v, OP_FE_MUL, out);
+  case OP_FE_ADD:
+    return builtin_spec(l, b, v, OP_FE_ADD, out);
+  case OP_FE_SUB:
+    return builtin_spec(l, b, v, OP_FE_SUB, out);
   case OP_PT_MUL:
     return builtin_spec(l, b, v, OP_PT_MUL, out);
   case OP_PAIR_CHECK:
@@ -1735,6 +2078,126 @@ static int lower_stuck(Low *l, Buf *b, const Value *v, Operand *out) {
    elim at Sum, either and option (a SWITCH as in lower_stuck, with the
    arguments applied in each arm) and an elim at Unit (C applied to the
    arguments, no SWITCH). Each other head is a function value at run time. */
+/* S10b u3 (A3, A4): F = one arm of the either under the family elim H. F must
+   be a constructor of the family of H with one recursive field (*REST, the
+   same value in the two arms, not U) and closed other fields. Then the case
+   of H for F, applied to the fields, IH and ACC[0 .. M - 1], must be IH
+   applied to M values: XS[0 .. M - 1] gets them. Else 0. */
+static int fold_arm(Low *l, const Value *h, const Value *f, const Value *u, const Value *ih, const Value *const *acc,
+                    uint32_t m, const Value **xs, const Value **rest) {
+  const FamilyInfo *fam = &l->m->families[h->field - 1u];
+  const CtorInfo *c;
+  const Value *y;
+  uint32_t nodes;
+  uint32_t r = NO_REC;
+  uint32_t n = 0;
+  uint32_t k;
+  if (f == NULL || !val_is(f, OP_CTOR) || f->inst >= l->m->ctor_count || l->m->ctors[f->inst].family != h->field - 1u)
+    return 0;
+  c = &l->m->ctors[f->inst];
+  if (c->interval_count != 0u || f->argc != fam->param_count + c->field_count)
+    return 0;
+  for (k = 0; k < c->field_count; k++) {
+    nodes = 0;
+    if (c->fields[k].recursive) {
+      r = k;
+      n++;
+    } else if (!val_closed(f->args[fam->param_count + k], &nodes))
+      return 0;
+  }
+  if (n != 1u)
+    return 0;
+  y = f->args[fam->param_count + r];
+  if ((y->kind == VAL_VAR && y->nat == u->nat) || (*rest != NULL && *rest != y))
+    return 0;
+  *rest = y;
+  y = h->args[1u + (f->inst - fam->first_ctor)];
+  for (k = 0; k < c->field_count && y != NULL; k++) {
+    y = apply_value(l->m, y, f->args[fam->param_count + k]);
+    y = k == r && y != NULL ? apply_value(l->m, y, ih) : y;
+  }
+  for (k = 0; k < m && y != NULL; k++)
+    y = apply_value(l->m, y, acc[k]);
+  for (k = m; k > 0u && y != NULL && y->kind == VAL_APP; k--, y = y->dom)
+    xs[k - 1u] = y->arg;
+  return k == 0u && y != NULL && y->kind == VAL_VAR && y->nat == ih->nat;
+}
+
+/* S10b u3 (A, Q-S10b-5 (a)): the family elim H on a stuck either, applied to
+   MORE[0 .. M - 1]. When the two arms give constructors with one shared
+   recursive field T and each case calls `ih` on M new values X, then the
+   value is elim P cs T (if C then X_G else X_F). Each step puts the X values
+   in new slots under one IF (the IF of the either) and continues with T. A C
+   loop: the C depth does not grow for each step. When T is not an either,
+   the elim at T reduces and the lowering continues on that value. Other
+   shapes keep the refusal of today (closure()). */
+static int shared_fold(Low *l, Buf *b, const Value *h, const Value *const *more, uint32_t m, Operand *out) {
+  const Value **acc = arena_alloc(l->m->arena, ((size_t)m + 1u) * sizeof *acc);
+  const Value **xs = arena_alloc(l->m->arena, (2u * (size_t)m + 1u) * sizeof *xs);
+  Slot *s = arena_alloc(l->m->arena, ((size_t)m + 1u) * sizeof *s);
+  const Value *e = h->args[h->argc - 1u];
+  const Value *u;
+  const Value *ih;
+  const Value *rest;
+  const Value *r;
+  Operand x;
+  Buf arms[2];
+  uint32_t i;
+  uint32_t j;
+  uint32_t w;
+  uint32_t hit;
+  int ok;
+  if (acc == NULL || xs == NULL || s == NULL)
+    return oom(l);
+  u = fresh(l, operand(ex_const(l, 0)));
+  ih = fresh(l, operand(ex_const(l, 0)));
+  if (!got(l, u) || !got(l, ih))
+    return 0;
+  for (i = 0; i < m; i++)
+    acc[i] = more[i];
+  while (e->kind == VAL_STUCK && e->op == OP_EITHER) {
+    rest = NULL;
+    for (j = 0; j < 2u; j++)
+      if (!fold_arm(l, h, apply_value(l->m, e->args[j], u), u, ih, acc, m, xs + (size_t)j * m, &rest))
+        return closure(l);
+    if (l->watch_count == LOW_WATCH_MAX)
+      return closure(l);
+    if (!lower(l, b, e->args[2], &x))
+      return 0;
+    for (i = 0; i < m; i++)
+      s[i] = slot_new(l);
+    for (j = 0; j < 2u; j++) {
+      arms[j] = buf_under(b);
+      w = l->watch_count;
+      l->watch[w] = (uint32_t)ih->nat;
+      l->watch_hit &= ~((uint32_t)1 << w);
+      l->watch_count++;
+      for (ok = 1, i = 0; i < m && ok; i++)
+        ok = lower_into(l, &arms[j], xs[(size_t)j * m + i], s[i]);
+      l->watch_count--;
+      hit = (l->watch_hit >> w) & 1u;
+      if (!ok)
+        return 0;
+      if (hit != 0u)
+        return closure(l);
+    }
+    if (!two_arms(l, b, x, &arms[0], &arms[1]))
+      return 0;
+    for (i = 0; i < m; i++) {
+      acc[i] = fresh(l, slot_get(l, s[i]));
+      if (!got(l, acc[i]))
+        return 0;
+    }
+    e = rest;
+  }
+  if (e->kind == VAL_VAR || e->kind == VAL_APP || e->kind == VAL_STUCK || e->kind == VAL_PAPP)
+    return closure(l);
+  r = val_elim_at(l->m, h, e);
+  for (i = 0; i < m && r != NULL; i++)
+    r = apply_value(l->m, r, acc[i]);
+  return got(l, r) && lower(l, b, r, out);
+}
+
 static int lower_app(Low *l, Buf *b, const Value *v, Operand *out) {
   static const uint32_t OPTION_FIELDS[2] = {0u, 1u};
   const Value **more;
@@ -1757,6 +2220,8 @@ static int lower_app(Low *l, Buf *b, const Value *v, Operand *out) {
     return cases_more(l, b, h->args[2], h->args, SUM_FIELDS, 2, more, m, out);
   if (h->op == OP_OPTION_ELIM)
     return cases_more(l, b, h->args[2], h->args, OPTION_FIELDS, 2, more, m, out);
+  if (h->op == OP_ELIM && h->field != 0u)
+    return shared_fold(l, b, h, more, m, out);
   if (h->op != OP_ELIM || h->field != 0u || h->inst != 1u)
     return closure(l);
   for (c = h->args[1], i = 0; i < m && c != NULL; i++)
@@ -1800,21 +2265,31 @@ static int lower(Low *l, Buf *b, const Value *v, Operand *out) {
   int ok;
   if (v == NULL)
     return got(l, v);
-  if (memo_kind(v) && memo_find(b, v, out))
+  if (memo_kind(l, v) && memo_find(b, v, out))
     return 1;
   if (l->m->depth >= EVAL_DEPTH_LIMIT)
     return diag_fail(l->m->diag, "EVAL_DEPTH", l->m->def, "the lowering nests deeper than %u levels", EVAL_DEPTH_LIMIT);
   l->m->depth++;
   ok = lower_value(l, b, v, out);
   l->m->depth--;
-  return ok && (!memo_kind(v) || memo_put(l, b, v, *out));
+  return ok && (!memo_kind(l, v) || memo_put(l, b, v, *out));
 }
 
 /* The heap bound (S3): the ALLOC words on the longest path of a block.
    An IF or a SWITCH takes its largest branch. A REPEAT or a WHILE with a
    constant count takes the count times its body. The bound stops at
    IR_HEAP_WORDS_MAX + 1. 0 (no static bound) when an ALLOC is under a
-   REPEAT or a WHILE with a run-time count. */
+   REPEAT or a WHILE with a run-time count.
+   S10b ruling 11a: each stmt and each block gives a pair (KEPT, PEAK). KEPT
+   is the words that stay in use after it. PEAK is the most words in use
+   while it runs. After the call of a flag helper, the caller sets the heap
+   pointer back: the call gives kept 0 and peak the bound of the helper. A
+   block gives kept = the sum of the kept words of its stmts, and peak = the
+   largest (kept words before stmt I + peak of stmt I). A REPEAT or a WHILE
+   of N on a body with the pair (K, P) gives kept N*K and peak (N-1)*K + P.
+   A run-time count is permitted only when P is 0. With no flag call, kept =
+   peak at each stmt, thus the bound is the same as before 11a. The bound of
+   a function is the peak of its body. */
 static uint64_t heap_add(uint64_t a, uint64_t b) {
   return a + b > IR_HEAP_WORDS_MAX ? IR_HEAP_WORDS_MAX + 1u : a + b;
 }
@@ -1823,52 +2298,77 @@ static uint64_t heap_times(uint64_t count, uint64_t words) {
   return words != 0 && count > IR_HEAP_WORDS_MAX / words ? IR_HEAP_WORDS_MAX + 1u : count * words;
 }
 
-static int heap_block(const IrBlock *b, uint64_t *out);
+static int heap_seq(const IrBlock *b, uint64_t *kept, uint64_t *peak);
 
-static int heap_stmt(const IrStmt *s, uint64_t *out) {
-  uint64_t x = 0;
-  uint64_t y = 0;
+static int heap_stmt(const IrStmt *s, uint64_t *kept, uint64_t *peak) {
+  uint64_t kx = 0;
+  uint64_t px = 0;
+  uint64_t ky = 0;
+  uint64_t py = 0;
+  uint64_t n = 0;
   size_t k;
   int ok = 1;
-  *out = 0;
+  *kept = 0;
+  *peak = 0;
   switch (s->kind) {
     case IR_STMT_SET:
     case IR_STMT_STORE:
     case IR_STMT_RETURN:
       return 1;
     case IR_STMT_ALLOC:
-      *out = heap_add(0, s->field_count);
+      *kept = heap_add(0, s->field_count);
+      *peak = *kept;
+      return 1;
+    case IR_STMT_CALL: /* S10b: the helper allocates from the heap of its caller */
+      *peak = heap_add(0, s->callee_heap);
+      *kept = s->callee_flag != 0u ? 0u : *peak;
       return 1;
     case IR_STMT_IF:
-      ok = heap_block(&s->body, &x) && heap_block(&s->otherwise, &y);
-      *out = x > y ? x : y;
+      ok = heap_seq(&s->body, &kx, &px) && heap_seq(&s->otherwise, &ky, &py);
+      *kept = kx > ky ? kx : ky;
+      *peak = px > py ? px : py;
       return ok;
     case IR_STMT_SWITCH:
       for (k = 0; k < s->arm_count && ok; k++) {
-        ok = heap_block(&s->arms[k], &y);
-        x = y > x ? y : x;
+        ok = heap_seq(&s->arms[k], &ky, &py);
+        kx = ky > kx ? ky : kx;
+        px = py > px ? py : px;
       }
-      *out = x;
+      *kept = kx;
+      *peak = px;
       return ok;
     case IR_STMT_REPEAT:
     case IR_STMT_WHILE:
-      ok = heap_block(&s->body, &x) && (x == 0 || s->expr->kind == IR_EXPR_CONST);
-      *out = s->expr->kind == IR_EXPR_CONST ? heap_times(s->expr->value, x) : 0;
+      ok = heap_seq(&s->body, &kx, &px) && (px == 0 || s->expr->kind == IR_EXPR_CONST);
+      n = s->expr->kind == IR_EXPR_CONST ? s->expr->value : 0;
+      *kept = heap_times(n, kx);
+      *peak = n == 0 ? 0 : heap_add(heap_times(n - 1u, kx), px);
       return ok;
   }
   return 0;
 }
 
-static int heap_block(const IrBlock *b, uint64_t *out) {
-  uint64_t x = 0;
+static int heap_seq(const IrBlock *b, uint64_t *kept, uint64_t *peak) {
+  uint64_t k = 0;
+  uint64_t p = 0;
+  uint64_t at = 0;
   size_t i;
   int ok = 1;
-  *out = 0;
+  *kept = 0;
+  *peak = 0;
   for (i = 0; i < b->count && ok; i++) {
-    ok = heap_stmt(b->items[i], &x);
-    *out = heap_add(*out, x);
+    ok = heap_stmt(b->items[i], &k, &p);
+    at = heap_add(*kept, p);
+    *peak = at > *peak ? at : *peak;
+    *kept = heap_add(*kept, k);
   }
   return ok;
+}
+
+/* The heap bound of a function body: the peak of the block. */
+static int heap_block(const IrBlock *b, uint64_t *out) {
+  uint64_t kept = 0;
+  return heap_seq(b, &kept, out);
 }
 
 typedef char entry_out_words_fit[ENTRY_OUT_WORDS_MAX <= IR_OUT_WORDS_MAX ? 1 : -1];
@@ -1958,46 +2458,124 @@ static int host_result(Low *l, Buf *b, const Entry *e, Operand r) {
 }
 
 /* The entry INDEX, applied to a variable for each parameter. */
-/* S9a (D37): the byte of list J in the host region. */
-static uint64_t list_at(uint32_t j) {
-  return IR_HOST_HEAP_BASE + IR_HOST_LIST_BYTES * j;
+/* S9a (D37), S10b (u4b, ruling 9a): the bytes of list I of the entry E: the
+   count word, then B elements of k words (B = family_bound, k =
+   list_elem_words of its family). For k 1 and B 1024 this is 8200 bytes. */
+static uint64_t list_bytes(const Machine *m, const Entry *e, uint32_t i) {
+  uint32_t family = e->param_list[e->param_count - e->list_count + i] - 1u;
+  return (uint64_t)8 * (1u + (uint64_t)family_bound(m, family) * list_elem_words(m, family));
 }
 
-/* S9a (D39): a count above IR_HOST_LIST_MAX in the local K gives the status
+/* S9a (D37), S10b (u4b, ruling 9a): the byte of list J in the host region:
+   the lists come after the out words, in parameter order. */
+static uint64_t list_at(const Machine *m, const Entry *e, uint32_t j) {
+  uint64_t at = IR_HOST_HEAP_BASE;
+  uint32_t i;
+  for (i = 0; i < j; i++)
+    at += list_bytes(m, e, i);
+  return at;
+}
+
+/* S9a (D39): a count above the bound BOUND in the local K gives the status
    1 with no out word (D29). LT is unsigned. */
-static int list_over(Low *l, Buf *b, uint32_t k) {
+static int list_over(Low *l, Buf *b, uint32_t k, uint32_t bound) {
   Buf stop = buf_under(b);
   Buf go = buf_under(b);
   return emit(l, &stop, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 1))) &&
-         st_if(l, b, ex_bin(l, IR_OP_LT, ex_const(l, IR_HOST_LIST_MAX), ex_local(l, k)), &stop, &go);
+         st_if(l, b, ex_bin(l, IR_OP_LT, ex_const(l, bound), ex_local(l, k)), &stop, &go);
 }
 
-/* S9a (D39): the cons blocks of the list at the byte BASE, with its count in
-   the local K. A pass from element IR_HOST_LIST_MAX - 1 to element 0 adds a
-   block for each element below the count, so K then holds the block of
-   element 0. */
-static int list_build(Low *l, Buf *b, uint32_t k, uint64_t base) {
+/* S10b (u4b): the place of the next word of a host list element: the list
+   at the byte BASE, the element index in the local IDX, WIDTH words for
+   each element, and the word W of the element. */
+typedef struct {
+  uint64_t base;
+  uint32_t idx;
+  uint32_t width;
+  uint32_t w;
+} ElemAt;
+
+/* S10b (u4b): a load of the next word of the element at A. */
+static const IrExpr *elem_word(Low *l, ElemAt *a) {
+  const IrExpr *at = ex_bin(l, IR_OP_ADD, ex_const(l, a->base),
+                            ex_bin(l, IR_OP_MUL, ex_local(l, a->idx), ex_const(l, (uint64_t)8 * a->width)));
+  a->w += 1u;
+  return ex_load(l, at, a->w);
+}
+
+static int list_node(Low *l, Buf *b, uint32_t family, ElemAt *a, Operand *out);
+
+/* S10b (u4b, ruling 9a): the operand of the field K of the constructor C of
+   a host list element (the reverse of host_fields). A Word field keeps the
+   low 32 bits, as a Word parameter does (wasm.c flag_norm). A base field is
+   a block of one Nat (S10a OPEN-2 (B)). A nested family is a block for each
+   constructor, with no tag word in the element (list_node). */
+static int list_field(Low *l, Buf *b, const CtorInfo *c, uint32_t k, ElemAt *a, Operand *out) {
+  uint32_t nest = 0;
+  const IrExpr *x;
+  Operand box;
+  switch (host_slot(l->m, c, k, NULL, &nest)) {
+  case HOST_WORD:
+    x = elem_word(l, a);
+    *out = operand(c->fields[k].type->op == OP_WORD ? ex_bin(l, IR_OP_W_AND, x, ex_const(l, 0xffffffffu)) : x);
+    return x != NULL;
+  case HOST_BOX:
+    box = operand(elem_word(l, a));
+    return box.w != NULL && block_ops(l, b, 0, &box, 1, out);
+  case HOST_NEST:
+    return list_node(l, b, nest, a, out);
+  case HOST_NONE:
+    return 0;
+  }
+  return 0;
+}
+
+/* S10b (u4b): the block of the nested family FAMILY (one constructor,
+   check.c list_node_words) from the element words at A. */
+static int list_node(Low *l, Buf *b, uint32_t family, ElemAt *a, Operand *out) {
+  const CtorInfo *c = &l->m->ctors[l->m->families[family].first_ctor];
+  Operand ops[ENTRY_LIST_WORDS_MAX];
+  uint32_t k;
+  int ok = c->field_count <= ENTRY_LIST_WORDS_MAX;
+  for (k = 0; ok && k < c->field_count; k++)
+    ok = list_field(l, b, c, k, a, &ops[k]);
+  return ok && block_ops(l, b, 0, ops, c->field_count, out);
+}
+
+/* S9a (D39), S10b (u4b): the cons blocks of the list of the family FAMILY at
+   the byte BASE, with its count in the local K. A pass from element B - 1 to
+   element 0 (B = family_bound) adds a block for each element below the
+   count, so K then holds the block of element 0. The cons block has the
+   fields of the element (list_field), then the tail. */
+static int list_build(Low *l, Buf *b, uint32_t k, uint64_t base, uint32_t family) {
+  const CtorInfo *cons = &l->m->ctors[l->m->families[family].first_ctor + 1u];
+  uint32_t bound = family_bound(l->m, family);
   Buf body = buf_under(b);
   Buf yes = buf_under(b);
   Buf no = buf_under(b);
   uint32_t cur = local_new(l);
   uint32_t idx = local_new(l);
   Operand nil;
-  Operand head;
   Operand cell;
-  Operand ops[2];
-  if (!block_ops(l, b, 0, ops, 0, &nil) || !set(l, b, cur, nil.w) || !set(l, b, idx, ex_const(l, IR_HOST_LIST_MAX)))
+  Operand ops[ENTRY_LIST_WORDS_MAX + 1u];
+  ElemAt a;
+  uint32_t i;
+  int ok = cons->field_count >= 2u && cons->field_count <= ENTRY_LIST_WORDS_MAX + 1u;
+  a.base = base;
+  a.idx = idx;
+  a.width = list_elem_words(l->m, family);
+  a.w = 0;
+  if (!ok || !block_ops(l, b, 0, ops, 0, &nil) || !set(l, b, cur, nil.w) || !set(l, b, idx, ex_const(l, bound)))
     return 0;
-  /* S10a (OPEN-2 (B)): the head is a base value: a block of one Nat. */
-  head = operand(
-      ex_load(l, ex_bin(l, IR_OP_ADD, ex_const(l, base), ex_bin(l, IR_OP_MUL, ex_local(l, idx), ex_const(l, 8))), 1));
-  if (!block_ops(l, &yes, 0, &head, 1, &ops[0]))
+  for (i = 0; ok && i + 1u < cons->field_count; i++)
+    ok = list_field(l, &yes, cons, i, &a, &ops[i]);
+  if (!ok)
     return 0;
-  ops[1] = operand(ex_local(l, cur));
-  return block_ops(l, &yes, 1, ops, 2, &cell) && set(l, &yes, cur, cell.w) &&
+  ops[cons->field_count - 1u] = operand(ex_local(l, cur));
+  return block_ops(l, &yes, 1, ops, cons->field_count, &cell) && set(l, &yes, cur, cell.w) &&
          set(l, &body, idx, ex_bin(l, IR_OP_SUB, ex_local(l, idx), ex_const(l, 1))) &&
          st_if(l, &body, ex_bin(l, IR_OP_LT, ex_local(l, idx), ex_local(l, k)), &yes, &no) &&
-         st_repeat(l, b, ex_const(l, IR_HOST_LIST_MAX), &body) && set(l, b, k, ex_local(l, cur));
+         st_repeat(l, b, ex_const(l, bound), &body) && set(l, b, k, ex_local(l, cur));
 }
 
 /* S9a (D39): the prologue of an entry with a list parameter. The list
@@ -2007,18 +2585,18 @@ static int host_lists(Low *l, Buf *b, const Entry *e) {
   uint32_t first = e->param_count - e->list_count;
   uint32_t j;
   for (j = 0; j < e->list_count; j++)
-    if (!set(l, b, first + j, ex_load(l, ex_const(l, list_at(j)), 0)))
+    if (!set(l, b, first + j, ex_load(l, ex_const(l, list_at(l->m, e, j)), 0)))
       return 0;
   for (j = 0; j < e->list_count; j++)
-    if (!list_over(l, b, first + j))
+    if (!list_over(l, b, first + j, family_bound(l->m, e->param_list[first + j] - 1u)))
       return 0;
   for (j = 0; j < e->list_count; j++)
-    if (!list_build(l, b, first + j, list_at(j)))
+    if (!list_build(l, b, first + j, list_at(l->m, e, j), e->param_list[first + j] - 1u))
       return 0;
   return 1;
 }
 
-static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
+static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn, Helpers *h) {
   Low l;
   Buf body = buf_under(NULL);
   IrScalar *params = arena_alloc(m->arena, ((size_t)e->param_count + 1u) * sizeof *params);
@@ -2030,6 +2608,7 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   uint32_t k;
   memset(&l, 0, sizeof l);
   l.m = m;
+  l.helpers = h;
   l.watch_count = 0;
   l.watch_hit = 0;
   l.host = e->out_words != 0u ? 1u : 0u;
@@ -2068,7 +2647,7 @@ static int lower_entry(Machine *m, uint32_t index, const Entry *e, IrFunc *fn) {
   fn->body = block_of(&body);
   fn->heap_words = 0;
   fn->out_words = e->out_words;
-  fn->heap_base = e->out_words != 0u ? IR_HOST_HEAP_BASE + IR_HOST_LIST_BYTES * e->list_count : 0u;
+  fn->heap_base = e->out_words != 0u ? list_at(m, e, e->list_count) : 0u;
   if (!heap_block(&fn->body, &fn->heap_words) || fn->heap_words > IR_HEAP_WORDS_MAX)
     return diag_fail(m->diag, "REFUSE_LOWER", m->def, "heap use has no static bound");
   return 1;
@@ -2090,22 +2669,28 @@ static int memory_clash(const IrProgram *prog) {
 
 int lower_program(Machine *m, IrProgram *prog) {
   IrFunc *funcs = arena_alloc(m->arena, ((size_t)m->def_count + 1u) * sizeof *funcs);
+  Helpers *h = arena_alloc(m->arena, sizeof *h);
   Entry e;
   size_t n = 0;
   uint32_t i;
   int entry;
   prog->funcs = funcs;
   prog->func_count = 0;
-  if (funcs == NULL)
+  prog->helpers = NULL;
+  prog->helper_count = 0;
+  if (funcs == NULL || h == NULL)
     return diag_fail(m->diag, "OOM", m->def, "out of memory");
+  memset(h, 0, sizeof *h);
   for (i = 0; i < m->def_count; i++) {
     m->fuel = EVAL_FUEL_STEPS;
     entry = m->defs[i].origin == ORIGIN_PROGRAM && entry_of(m, m->defs[i].type, &e) && !e.result_option;
-    if (entry && !lower_entry(m, i, &e, &funcs[n]))
+    if (entry && !lower_entry(m, i, &e, &funcs[n], h))
       return 0;
     n += entry ? 1u : 0u;
   }
   prog->func_count = n;
+  prog->helpers = h->fns;
+  prog->helper_count = h->count;
   if (memory_clash(prog))
     return diag_fail(m->diag, "REFUSE_LOWER", "memory", "the name memory clashes with the memory export of the host form");
   return 1;

@@ -221,6 +221,14 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
 - Function 1 + K is entry K. Each entry first sets the heap pointer to
   its heap base, so each call starts with an empty heap. The heap base of
   an old-form entry is 0.
+- S10b (PLAN Q-S10b-1 (a)): a domain def on run-time arguments lowers to
+  a helper function. The helpers follow the entries, and the module does
+  not export them. A helper has one `i64` parameter for each open
+  argument and one `i64` result, and it uses the heap pointer of its
+  caller. A helper of `schnorrCheck` or `pairCheck` gives the tag word;
+  the caller keeps the heap pointer over the call (PLAN Q-S10b-14 (a)).
+- The writer gives each IR local a Wasm local by its live interval (PLAN
+  Q-S10b-16 (a)).
 - A `Flag` argument is true when it is not 0. The entry sets it to 1.
 - A word is 8 bytes. A heap block holds the tag in word 0 and the word of
   field K in word 1 + K. Each op is total; a value is one word.
@@ -228,14 +236,20 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   default, so a tag out of range runs the last arm.
 - The host form (S10a, PLAN Q-S10-1 (a)): a host-form entry stores its
   result in the out words. The T1 entries of `domain/t1.lang` have this
-  form. Bytes 0 to 63 hold at most 8 out words. List parameter J (J = 0,
-  1, ...) starts at byte 64 + 8200 J: a count word, then at most 1024
-  element words. The heap base is after the last list.
+  form. Bytes 0 to 191 hold at most 24 out words (`IR_OUT_WORDS_MAX`,
+  PLAN Q-S10b-3 (a)). The lists start at byte 192, in parameter order. A
+  list with the bound B and elements of k words takes 8 (1 + B k) bytes:
+  a count word, then at most B elements (PLAN Q-S10b-11 (a)). An element
+  holds the words of its fields, at most 40 (`ENTRY_LIST_WORDS_MAX`, PLAN
+  Q-S10b-9 (a)). When each list has k = 1 and B = 1024, list J starts at
+  byte 192 + 8200 J. The heap base is after the last list.
 - A host-form entry returns the status 0. It returns the status 1 when a
-  list count is above 1024. A family result starts with its constructor
-  tag, followed by the field words. For example, an `Amount` result uses
-  two words: tag 0 and the amount. A nested family includes a tag word
-  when it has two or more constructors. Unused out words are set to 0.
+  list count is above the bound of its family: 16 for `Members` and
+  `Sigs`, 1024 for the other lists (PLAN Q-S10b-10 (a)). A family result
+  starts with its constructor tag, followed by the field words. For
+  example, an `Amount` result uses two words: tag 0 and the amount. A
+  nested family includes a tag word when it has two or more
+  constructors. Unused out words are set to 0.
 - A module with a host-form entry exports memory 0 as `memory`. An entry
   named `memory` gets `REFUSE_LOWER` (`the name memory clashes with the
   memory export of the host form`).
@@ -243,6 +257,24 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   a list with the bound B takes at most B + 1 nodes. Thus each loop of
   the module has a static count or a bound, and the module has no fuel
   (PLAN Q-S10-2 (a)).
+- `langc build` refuses a function with more than 50000 Wasm locals
+  (`WASM_LOCALS_MAX`) or with a body above 7654321 bytes
+  (`WASM_BODY_BYTES_MAX`). These are engine limits of V8, not caps of the
+  language (PLAN Q-S10b-16 (a)). The writer also refuses an IR that nests
+  deeper than 2000 levels (`WASM_DEPTH_MAX`). Each refusal prints one
+  line with the code `WASM_LOCALS`, `WASM_BODY` or `WASM_DEPTH`.
+- A refused build exits with 1, prints 1 stderr line and leaves no output
+  file (PLAN Q-S10b-17 (a)). A refused build does not remove an output
+  path that starts with `/dev/` (PLAN Q-S10b-19 (b)).
+- A read of the code is the proof of these sites, and no gate row covers
+  them: the `OOM` line of `src/wasm.c` when there is no memory for the
+  slots of the locals; the `/dev/` check of `src/main.c` (a user that is
+  not root cannot remove a device node, thus a row cannot see the check);
+  the `REFUSE_LOWER` of a helper with no static heap bound in
+  `src/front/lower.c` (PLAN Q-S10b-21 (a)); and the four `return 0` of
+  `src/wasm.c` after the switches of `emit_op`, `emit_expr`, `emit_stmt`
+  and `flag_norm`. Each switch has an arm for each value of its enum,
+  thus only a value outside the enum gets to the `return 0`.
 
 ## Domain slot
 
@@ -279,9 +311,9 @@ how to replace the sample domain.
 | `spine evals: 10 checked` | `langc --kit eval` gives each eval of `test/ir/spine.lang` at 4 |
 | `wasm: 43 modules valid` | all examples, `test/ir/natops.lang`, `test/ir/block.lang`, `test/ir/proof-trap.lang`, `test/ir/wide.lang`, `test/ir/base.lang` and `test/ir/femul.lang` pass validation and `build/notraptool` |
 | `differential: 4010 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails |
-| `t1 rows: 14 diff, 0 golden, 0 mismatches` | `langc --kit build domain/t1.lang` writes the T1 module. For each D row of `test/ir/t1-rows.txt`, node (`test/run-wasm.mjs`, the `at:B:W,...` list form and the `out:N` word count) and `langc eval` give the same status and out words. A G row compares node with the value of the row |
-| `hostlist rows: 11 diff, 0 golden, 0 mismatches` | the same rows check for `test/ir/hostlist.lang` and `test/ir/hostlist-rows.txt`: `plIn` with list counts from 0 to 1025 (the status 1 above 1024, the heap after the list), `amOut` and `amIn` |
-| `crypto oracle: 597 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
+| `t1 rows: 40 diff, 0 golden, 0 mismatches` | `langc --kit build domain/t1.lang` writes the T1 module. For each D row of `test/ir/t1-rows.txt`, node (`test/run-wasm.mjs`, the `at:B:W,...` list form and the `out:N` word count) and `langc eval` give the same status and out words. A G row compares node with the value of the row |
+| `hostlist rows: 24 diff, 0 golden, 0 mismatches` | the same rows check for `test/ir/hostlist.lang` and `test/ir/hostlist-rows.txt`: `plIn` with list counts from 0 to 1025 (the status 1 above 1024, the heap after the list), `amOut` and `amIn` |
+| `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |
@@ -291,6 +323,11 @@ The gate also checks the usage and IO exit codes, five `eval` refusals and
 the absence of em-dashes and en-dashes outside `design/DESIGN.md`. It
 checks memory 0 of the modules of `test/ir/natops.lang` and
 `examples/functions.lang` (0 heap words): 1 page, minimum = maximum.
+
+`langc --kit build` refuses `test/ir/deepnest.lang` (`WASM_DEPTH`),
+`test/ir/manylocals.lang` (`WASM_LOCALS`) and `test/ir/bigbody.lang`
+(`WASM_BODY`): each build exits with 1, prints 1 stderr line and leaves
+no output file (PLAN Q-S10b-17 (a), Q-S10b-20 (c)).
 `langc eval` refuses a Flag of 2 with `EVAL_ARGS` (`pick 2 4 9`). The doc
 check of lang-template (`perl bin/doc-check.pl` with this repository as
 the root) must report 0 problems.
@@ -308,10 +345,13 @@ module's IR; node and `langc eval` must agree on every result.
 - A definition with a `List`, `Prod` or other non-scalar result is not an
   entry. `ir` and `abi` skip it. A host-form entry is the exception: its
   family result goes to the out words.
-- A host-form entry has at most 8 out words. Thus `quoteT1` (23 out
-  words) is not in `domain/t1.lang` at S10a (PLAN section 1.14).
-- A host list has at most 1024 elements. For a larger count the entry
-  returns the status 1.
+- A host-form entry has at most 24 out words (PLAN Q-S10b-3 (a)).
+  `quoteT1` (`Verdict Legs`) uses 23.
+- A host list has at most B elements, the bound of its family: 16 for
+  `Members` and `Sigs`, 1024 for the other lists. For a larger count the
+  entry returns the status 1. An element has at most 40 words.
+- `langc build` refuses a function above 50000 Wasm locals or with a body
+  above 7654321 bytes (engine limits of V8, PLAN Q-S10b-16 (a)).
 - `langc eval` stops after 20000000 steps (`EVAL_FUEL`). The Wasm module
   has no step limit, so a large loop count can run on Wasm and stop in
   `eval`. The grid of `test/grid.awk` uses large values only for

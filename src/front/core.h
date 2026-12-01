@@ -121,7 +121,12 @@ typedef enum {
   /* S8b2 (USER ruling Q-S8b2-2 (a)): a sealed def (eval.c SEALED_DEFS) on
      arguments that are not all closed. A neutral: INST is the def index and
      the args are the arguments of the def, in order. */
-  OP_DEF_APP
+  OP_DEF_APP,
+  /* S10b u3 (USER ruling O3 (a)): feAddC md a b and feSubC md a b, the
+     values of the domain defs feAdd and feSub as C builtins. Only the point
+     ops call them. The lowering keys a helper by the op. */
+  OP_FE_ADD,
+  OP_FE_SUB
 } Op;
 
 /* The instance of pure, map, bind and filter (formers F5 and F8). */
@@ -336,7 +341,7 @@ typedef struct {
 } DefInfo;
 
 /* Q-S8b2-2 (a): the maximum count of sealed defs (eval.c SEALED_DEFS). */
-#define SEAL_MAX 4u
+#define SEAL_MAX 8u
 
 /* Q-S8b2-2 (a): the maximum count of rows in the seal memo. */
 #define SEAL_MEMO_MAX 256u
@@ -433,6 +438,12 @@ const Value *apply_value(Machine *m, const Value *fn, const Value *arg);
 /* Q-S8b2-2 (a): the unfold of a sealed def application V (OP_DEF_APP), also
    on open arguments. The lowering inlines each def. */
 const Value *seal_unfold(Machine *m, const Value *v);
+/* S10b u3: the family elim H (OP_ELIM, field not 0) at X in place of its
+   scrutinee. A constructor X reduces; a neutral X gives the stuck value. */
+const Value *val_elim_at(Machine *m, const Value *h, const Value *x);
+/* S10b: 1 when V holds no neutral value (also above a node budget). NODES
+   counts the visited nodes: start it at 0. */
+int val_closed(const Value *v, uint32_t *nodes);
 /* S10a (OPEN-2 (B)): a value of a base family (Amount, Token, Hash and the
    other Nat boxes of the S5 base table) is one i64 word at the host
    boundary. In the module it stays a heap block with one field. */

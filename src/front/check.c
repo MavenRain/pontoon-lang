@@ -110,6 +110,8 @@ typedef enum {
   RULE_WORD2, /* S8b: a Word op (Q-S8b-1 (a)) */
   RULE_LEN, /* S3: len A r */
   RULE_FE_MUL, /* S8b2: feMulC md a b (Q-S8b-4 (a)) */
+  RULE_FE_ADD, /* S10b u3: feAddC md a b (O3 (a)) */
+  RULE_FE_SUB, /* S10b u3: feSubC md a b (O3 (a)) */
   RULE_PT_MUL, /* S8b2: ptMulC md k p (Q-S8b-4 (a)) */
   RULE_PAIR_CHECK, /* S8c: pairCheckC md ps (Q-S8c-2 (a)) */
   RULE_FLAG_IF,
@@ -227,6 +229,8 @@ static const Builtin BUILTINS[] = {
   {"wLt", 2, RULE_WORD2, OP_W_LT, OP_SUM, 0, VIS_WORD},
   {"wEq", 2, RULE_WORD2, OP_W_EQ, OP_SUM, 0, VIS_WORD},
   {"feMulC", 3, RULE_FE_MUL, OP_FE_MUL, OP_FAMILY, 0, VIS_WORD},
+  {"feAddC", 3, RULE_FE_ADD, OP_FE_ADD, OP_FAMILY, 0, VIS_WORD},
+  {"feSubC", 3, RULE_FE_SUB, OP_FE_SUB, OP_FAMILY, 0, VIS_WORD},
   {"ptMulC", 3, RULE_PT_MUL, OP_PT_MUL, OP_FAMILY, 0, VIS_WORD},
   {"pairCheckC", 2, RULE_PAIR_CHECK, OP_PAIR_CHECK, OP_SUM, 0, VIS_WORD},
 };
@@ -2230,8 +2234,10 @@ static const Core *rule_len(Call *k) {
 
 /* feMulC md a b (S8b2, USER ruling Q-S8b-4 (a)): the Montgomery product
    a b R^-1 mod (modM md) of the domain def feMul, as a C builtin. md has the
-   type FeMod, a and b the type Fe. The domain file declares FeMod and Fe. */
-static const Core *rule_fe_mul(Call *k) {
+   type FeMod, a and b the type Fe. The domain file declares FeMod and Fe.
+   S10b u3 (USER ruling O3 (a)): feAddC md a b and feSubC md a b have the
+   same types. OP is the op of the builtin. */
+static const Core *rule_fe_op(Call *k, Op op) {
   Checker *c = k->c;
   uint32_t mod = find_family(c->m, "FeMod");
   uint32_t fe = find_family(c->m, "Fe");
@@ -2246,7 +2252,7 @@ static const Core *rule_fe_mul(Call *k) {
   args[1] = args[0] == NULL ? NULL : check(c, k->args[1], tf);
   args[2] = args[1] == NULL ? NULL : check(c, k->args[2], tf);
   k->type = tf;
-  return args[2] == NULL ? NULL : core_op(c, OP_FE_MUL, 0, 0, args, 3);
+  return args[2] == NULL ? NULL : core_op(c, op, 0, 0, args, 3);
 }
 
 /* ptMulC md k p (S8b2, USER ruling Q-S8b-4 (a)): the scalar product k p of
@@ -2497,7 +2503,11 @@ static const Core *rule(Call *k) {
   case RULE_LEN:
     return rule_len(k);
   case RULE_FE_MUL:
-    return rule_fe_mul(k);
+    return rule_fe_op(k, OP_FE_MUL);
+  case RULE_FE_ADD:
+    return rule_fe_op(k, OP_FE_ADD);
+  case RULE_FE_SUB:
+    return rule_fe_op(k, OP_FE_SUB);
   case RULE_PT_MUL:
     return rule_pt_mul(k);
   case RULE_PAIR_CHECK:
@@ -5205,12 +5215,22 @@ static uint32_t host_words(const Machine *m, const Value *t) {
 
 /* S9a (D4): the bound of the list family FAMILY, or 0 (no bound). This
    language has no bound walk at check time: a row is the run-time bound of
-   a host list (ir.h IR_HOST_LIST_MAX). */
+   a host list (lower.c list_build). S10b (u4b, ruling 9a): Members and Sigs
+   have the bound 16, each other row 1024. PoolSet is no host list (a
+   PoolRule has a path field). Its row is the bound of a fold over it in a
+   host entry (lower.c elim_walk). */
 static const struct {
   const char *family;
   uint32_t bound;
 } LIST_BOUNDS[] = {
   {"Prices", 1024u},
+  {"NfSet", 1024u},
+  {"Members", 16u},
+  {"Sigs", 16u},
+  {"Depths", 1024u},
+  {"Closes", 1024u},
+  {"PoolWire", 1024u},
+  {"PoolSet", 1024u},
 };
 
 uint32_t family_bound(const Machine *m, uint32_t family) {
@@ -5221,23 +5241,80 @@ uint32_t family_bound(const Machine *m, uint32_t family) {
   return 0;
 }
 
-/* S9a (D36): 1 when FAMILY is a host list: a bounded list family of the form
-   `nil | cons (head : A) (tail : FAMILY)`, with A a base family (S10a: the
-   head of Prices is an Amount). */
-static int host_list(const Machine *m, uint32_t family) {
+static uint32_t list_node_words(const Machine *m, uint32_t family, uint32_t depth);
+
+/* S10b (u4b, ruling 9a): the words of the field K of the constructor C of a
+   host list element at the depth DEPTH. A Nat or a Word is 1 word, a base
+   family is 1 word (the Nat of its block), a nested family gives the words
+   of list_node_words. 0 = no list form: a Flag, a recursive field, a path
+   or a field with no out form. */
+static uint32_t list_field_words(const Machine *m, const CtorInfo *c, uint32_t k, uint32_t depth) {
+  uint32_t nest = 0;
+  switch (host_slot(m, c, k, NULL, &nest)) {
+  case HOST_WORD:
+    return c->fields[k].type->op == OP_FLAG ? 0u : 1u;
+  case HOST_BOX:
+    return 1u;
+  case HOST_NEST:
+    return list_node_words(m, nest, depth + 1u);
+  case HOST_NONE:
+    return 0u;
+  }
+  return 0u;
+}
+
+/* S10b (u4b): the words of a nested family in a host list element: the sum
+   of the words of its fields, with no tag word. The family must have one
+   constructor with 1 or more fields, at each depth, and an out form
+   (host_nest_words). 0 = no list form. */
+static uint32_t list_node_words(const Machine *m, uint32_t family, uint32_t depth) {
+  const FamilyInfo *fam = &m->families[family];
+  const CtorInfo *c = fam->ctor_count == 1u ? &m->ctors[fam->first_ctor] : NULL;
+  uint32_t sum = 0;
+  uint32_t n = 0;
+  uint32_t k;
+  if (c == NULL || c->field_count == 0u || host_nest_words(m, family, depth) == 0u)
+    return 0u;
+  for (k = 0; k < c->field_count; k++) {
+    n = list_field_words(m, c, k, depth);
+    if (n == 0u)
+      return 0u;
+    sum += n;
+  }
+  return sum;
+}
+
+/* S9a (D36), S10b (u4b, ruling 9a): the words k of one element of the host
+   list FAMILY: a bounded list family of the form `nil | cons F0 .. Fn-2
+   (tail : FAMILY)`. k is the sum of the words of the fields F0 to Fn-2
+   (list_field_words at the depth 0, so a nested family is at the depth 1).
+   0 = no host list, or k is more than ENTRY_LIST_WORDS_MAX. */
+uint32_t list_elem_words(const Machine *m, uint32_t family) {
   const FamilyInfo *fam = &m->families[family];
   const CtorInfo *nil;
   const CtorInfo *cons;
-  const Core *head;
+  uint32_t sum = 0;
+  uint32_t n = 0;
+  uint32_t k;
   if (family_bound(m, family) == 0u || fam->param_count != 0u || fam->index_count != 0u || fam->ctor_count != 2u)
-    return 0;
+    return 0u;
   nil = &m->ctors[fam->first_ctor];
   cons = &m->ctors[fam->first_ctor + 1u];
-  if (nil->field_count != 0u || nil->interval_count != 0u || cons->interval_count != 0u || cons->field_count != 2u)
-    return 0;
-  head = cons->fields[0].type;
-  return head != NULL && head->kind == CORE_OP && head->op == OP_FAMILY &&
-         word_family(m, head->inst) == WORD_FAMILY_BASE && !cons->fields[0].recursive && cons->fields[1].recursive;
+  if (nil->field_count != 0u || nil->interval_count != 0u || cons->interval_count != 0u || cons->field_count < 2u ||
+      !cons->fields[cons->field_count - 1u].recursive)
+    return 0u;
+  for (k = 0; k + 1u < cons->field_count; k++) {
+    n = list_field_words(m, cons, k, 0u);
+    if (n == 0u || sum + n > ENTRY_LIST_WORDS_MAX)
+      return 0u;
+    sum += n;
+  }
+  return sum;
+}
+
+/* S9a (D36): 1 when FAMILY is a host list (list_elem_words). */
+static int host_list(const Machine *m, uint32_t family) {
+  return list_elem_words(m, family) != 0u;
 }
 
 int entry_of(Machine *m, const Value *type, Entry *out) {
@@ -5479,16 +5556,59 @@ static const Value *list_form(Machine *m) {
   return NULL;
 }
 
-/* S9a (D40): the list of the family FAMILY at ARGS[*AT]: the count, then,
-   when the count is at most the bound of the family, that count of Amount
-   words. Element 0 is the head. A count above the bound sets *OVER, takes no
-   element word and gives the empty list. */
+static const Value *list_node_value(Machine *m, uint32_t family, char *const *args, uint32_t *at);
+
+/* S10b (u4b, ruling 9a): the value of the field K of the constructor C of a
+   host list element, from the word ARGS[*AT] and after (the
+   list_field_words form). *AT moves past the words of the field. */
+static const Value *list_field_value(Machine *m, const CtorInfo *c, uint32_t k, char *const *args, uint32_t *at) {
+  uint32_t nest = 0;
+  switch (host_slot(m, c, k, NULL, &nest)) {
+  case HOST_WORD:
+    *at += 1u;
+    return entry_arg(m, args[*at - 1u], c->fields[k].type->op == OP_WORD ? ARG_TYPE_WORD : ARG_TYPE_NAT, 0u);
+  case HOST_BOX:
+    *at += 1u;
+    return entry_arg(m, args[*at - 1u], ARG_TYPE_AMOUNT, nest + 1u);
+  case HOST_NEST:
+    return list_node_value(m, nest, args, at);
+  case HOST_NONE:
+    return NULL;
+  }
+  return NULL;
+}
+
+/* S10b (u4b): the value of the nested family FAMILY (one constructor, the
+   list_node_words form) from the word ARGS[*AT] and after. */
+static const Value *list_node_value(Machine *m, uint32_t family, char *const *args, uint32_t *at) {
+  uint32_t ctor = m->families[family].first_ctor;
+  const CtorInfo *c = &m->ctors[ctor];
+  const Value *f[ENTRY_LIST_WORDS_MAX];
+  uint32_t k;
+  int ok = c->field_count <= ENTRY_LIST_WORDS_MAX;
+  for (k = 0; ok && k < c->field_count; k++) {
+    f[k] = list_field_value(m, c, k, args, at);
+    ok = f[k] != NULL;
+  }
+  return ok ? val_ctor(m, ctor, f, c->field_count) : NULL;
+}
+
+/* S9a (D40), S10b (u4b): the list of the family FAMILY at ARGS[*AT]: the
+   count, then, when the count is at most the bound of the family, that
+   count of elements of k words each (list_elem_words). Element 0 is the
+   head. A count above the bound sets *OVER, takes no element word and gives
+   the empty list. */
 static const Value *list_arg(Machine *m, uint32_t family, char *const *args, uint32_t arg_count, uint32_t *at,
                              int *over) {
   uint32_t nil = m->families[family].first_ctor;
+  const CtorInfo *cons = &m->ctors[nil + 1u];
+  uint32_t width = list_elem_words(m, family);
   const Value *v = val_make(m, OP_CTOR, nil, 0, NULL, NULL, NULL);
+  const Value *f[ENTRY_LIST_WORDS_MAX + 1u];
   uint64_t n = 0;
   uint32_t first;
+  uint32_t pos;
+  uint32_t i;
   uint32_t k;
   if (*at >= arg_count)
     return list_form(m);
@@ -5500,14 +5620,17 @@ static const Value *list_arg(Machine *m, uint32_t family, char *const *args, uin
     *over = 1;
     return v;
   }
-  if (n > (uint64_t)(arg_count - first))
+  if (n * width > (uint64_t)(arg_count - first) || cons->field_count > ENTRY_LIST_WORDS_MAX + 1u)
     return list_form(m);
-  *at = first + (uint32_t)n;
+  *at = first + (uint32_t)n * width;
   for (k = (uint32_t)n; k > 0u && v != NULL; k--) {
-    const Value *pair[2];
-    pair[0] = entry_arg(m, args[first + k - 1u], ARG_TYPE_AMOUNT, m->ctors[nil + 1u].fields[0].type->inst + 1u);
-    pair[1] = v;
-    v = pair[0] == NULL ? NULL : val_ctor(m, nil + 1u, pair, 2);
+    pos = first + (k - 1u) * width;
+    for (i = 0; v != NULL && i + 1u < cons->field_count; i++) {
+      f[i] = list_field_value(m, cons, i, args, &pos);
+      v = f[i] == NULL ? NULL : v;
+    }
+    f[cons->field_count - 1u] = v;
+    v = v == NULL ? NULL : val_ctor(m, nil + 1u, f, cons->field_count);
   }
   return v;
 }

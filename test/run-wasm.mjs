@@ -25,7 +25,7 @@ const call = ([entry, ...words]) => {
     // the harness writes the u64 words W at the byte B of the memory.
     for (const w of rest.filter((x) => x.startsWith("at:"))) {
       const [, at, list] = w.split(":");
-      const vals = list.split(",").map((x) => BigInt(x));
+      const vals = list.split(",").map((x) => BigInt(x.replace(/w$/, "")));
       new BigUint64Array(instance.exports.memory.buffer, Number(at), vals.length).set(vals);
     }
     const argv = rest.filter((x) => !x.startsWith("at:"));

@@ -427,6 +427,41 @@ if [ "$status" -ne 0 ] || ! wasm-validate "$tmp/block.wasm" 2>>"$tmp/err"; then
   echo "FAIL build block: want exit 0 and a valid module, got exit $status: $(head -n 1 "$tmp/err")"
   fail=$((fail + 1))
 fi
+# S10b ruling 14a: a refusal of the Wasm writer gives 1 stderr line and no
+# output file. test/ir/deepnest.lang nests 1024 option levels: its IR
+# nests deeper than WASM_DEPTH_MAX (2000). check and ir accept the file.
+status=0
+rm -f "$tmp/deepnest.wasm"
+build/langc --kit build test/ir/deepnest.lang -o "$tmp/deepnest.wasm" 2>"$tmp/err" || status=$?
+errs=$(rg -c '' "$tmp/err" || echo 0)
+case "$status:$errs:$(head -n 1 "$tmp/err")" in
+  "1:1:langc: WASM_DEPTH: -: the IR nests deeper than 2000 levels")
+    [ ! -e "$tmp/deepnest.wasm" ] || { echo "FAIL build deepnest: the refused build left $tmp/deepnest.wasm"; fail=$((fail + 1)); } ;;
+  *) echo "FAIL build deepnest: want exit 1, 1 stderr line and WASM_DEPTH, got exit $status, $errs lines: $(head -n 1 "$tmp/err")"; fail=$((fail + 1)) ;;
+esac
+# Q-S10b-20 (c): the same refusal for the 2 engine limits. The fold body
+# of test/ir/manylocals.lang has 12544 natSub leaves: main has more than
+# WASM_LOCALS_MAX (50000) locals. The body of main in test/ir/bigbody.lang
+# has 83968 leaves: it is larger than WASM_BODY_BYTES_MAX (7654321)
+# bytes. check and ir accept the 2 files.
+status=0
+rm -f "$tmp/manylocals.wasm"
+build/langc --kit build test/ir/manylocals.lang -o "$tmp/manylocals.wasm" 2>"$tmp/err" || status=$?
+errs=$(rg -c '' "$tmp/err" || echo 0)
+case "$status:$errs:$(head -n 1 "$tmp/err")" in
+  "1:1:langc: WASM_LOCALS: -: the function main has "*" locals; the limit is 50000")
+    [ ! -e "$tmp/manylocals.wasm" ] || { echo "FAIL build manylocals: the refused build left $tmp/manylocals.wasm"; fail=$((fail + 1)); } ;;
+  *) echo "FAIL build manylocals: want exit 1, 1 stderr line and WASM_LOCALS, got exit $status, $errs lines: $(head -n 1 "$tmp/err")"; fail=$((fail + 1)) ;;
+esac
+status=0
+rm -f "$tmp/bigbody.wasm"
+build/langc --kit build test/ir/bigbody.lang -o "$tmp/bigbody.wasm" 2>"$tmp/err" || status=$?
+errs=$(rg -c '' "$tmp/err" || echo 0)
+case "$status:$errs:$(head -n 1 "$tmp/err")" in
+  "1:1:langc: WASM_BODY: -: the body of the function main has "*" bytes; the limit is 7654321")
+    [ ! -e "$tmp/bigbody.wasm" ] || { echo "FAIL build bigbody: the refused build left $tmp/bigbody.wasm"; fail=$((fail + 1)); } ;;
+  *) echo "FAIL build bigbody: want exit 1, 1 stderr line and WASM_BODY, got exit $status, $errs lines: $(head -n 1 "$tmp/err")"; fail=$((fail + 1)) ;;
+esac
 # The module of examples/state-no-history.lang: build lowers a
 # state family as a plain family. The same build check; the notrap row
 # below uses it. Its differential row is in the Wasm block below.

@@ -7,3 +7,10 @@ def plIn : (p : Prices) -> Amount := fun (p : Prices) => elim (fun (k : Sum Unit
 def amOut : (n : Nat) -> Amount := fun (n : Nat) => amountOf n
 -- amIn: a base parameter (one unsigned i64 word, S10a OPEN-2 (B)).
 def amIn : (a : Amount) -> Nat := fun (a : Amount) => amountNat a
+-- S10b (u4b, ruling 9a): host lists with k words for each element.
+-- dpIn: a Depths list (Domain, Height: k 2). The depth of the domain d, 0 = no domain.
+def dpIn : (d : Nat) -> (s : Depths) -> Amount := fun (d : Nat) (s : Depths) => elim (fun (v : Verdict Height) => Amount) (fun (h : Height) => amountOf (heightNat h)) (fun (r : Reason) => amountOf 0) (dpFind (domainOf d) s)
+-- dpPl: two lists. The Prices region is after the Depths region: 192 + 8 (1 + 1024 x 2) = 16584.
+def dpPl : (d : Nat) -> (s : Depths) -> (p : Prices) -> Amount := fun (d : Nat) (s : Depths) (p : Prices) => elim (fun (k : Sum Unit Unit) => Amount) (fun (u : Unit) => amountOf 0) (fun (u : Unit) => dpIn d s) (pcIn p)
+-- mbIn: a Members list (Key = Pt1 = 2 Fe: k 16, nested blocks, Word fields). 1 = the key of the 16 words is a member.
+def mbIn : (a0 a1 a2 a3 a4 a5 a6 a7 b0 b1 b2 b3 b4 b5 b6 b7 : Word) -> (m : Members) -> Amount := fun (a0 a1 a2 a3 a4 a5 a6 a7 b0 b1 b2 b3 b4 b5 b6 b7 : Word) (m : Members) => elim (fun (k : Sum Unit Unit) => Amount) (fun (u : Unit) => amountOf 0) (fun (u : Unit) => amountOf 1) (mbHas (keyOf (pt1 (fe a0 a1 a2 a3 a4 a5 a6 a7) (fe b0 b1 b2 b3 b4 b5 b6 b7))) m)

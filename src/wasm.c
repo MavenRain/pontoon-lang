@@ -10,8 +10,8 @@
      base (0 for an old-form entry), and it sets a Flag parameter to 1 when
      it is not 0.
    - S9a: a host-form entry (IrFunc out_words != 0) returns a status and
-     stores its result in the out words at bytes 0 to 63. Its heap base is
-     64. A module with such an entry exports memory 0 as "memory".
+     stores its result in the out words at bytes 0 to 191. Its heap base is
+     192. A module with such an entry exports memory 0 as "memory".
    - A word is 8 bytes. Word K of the block at address A is at A + 8K.
 
    Each entry has three i64 scratch locals after the IR locals: S and S + 1
@@ -24,6 +24,7 @@
    first pass counts the bytes, the second pass writes them after the size.
    So the back end needs no buffer. */
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "target.h"
@@ -58,6 +59,8 @@ typedef struct {
   FILE *out;
   size_t count;
   FILE *err;
+  uint32_t call_base; /* S10b: the function index of helper 0 */
+  const uint32_t *slot; /* S10b ruling 13a: the Wasm slot of each IR local of the function body in work */
 } Sink;
 
 typedef int (*Part)(Sink *s, const void *arg);
@@ -95,7 +98,7 @@ static int put_name(Sink *s, const char *name) {
 
 /* Writes the byte size of PART, then PART. */
 static int sized(Sink *s, Part part, const void *arg) {
-  Sink count = {NULL, 0, s->err};
+  Sink count = {NULL, 0, s->err, s->call_base, NULL};
   return part(&count, arg) && put_uleb(s, count.count) && part(s, arg);
 }
 
@@ -242,7 +245,7 @@ static int emit_expr(Sink *s, const IrExpr *e, uint32_t t, unsigned depth) {
     case IR_EXPR_CONST:
       return i64_const(s, e->value);
     case IR_EXPR_LOCAL:
-      return op2(s, OP_LOCAL_GET, e->local);
+      return op2(s, OP_LOCAL_GET, s->slot[e->local]);
     case IR_EXPR_BINARY:
       return emit_expr(s, e->left, t, depth + 1u) && emit_expr(s, e->right, t, depth + 1u) && emit_op(s, e->op, t);
     case IR_EXPR_LOAD:
@@ -261,7 +264,7 @@ static int emit_alloc(Sink *s, const IrStmt *st, uint32_t t, unsigned depth) {
     ok = op2(s, OP_LOCAL_GET, t + 2u) && put_byte(s, OP_I32_WRAP_I64) && emit_expr(s, st->fields[k], t, depth + 1u) &&
          memarg(s, OP_I64_STORE, (uint32_t)k);
   }
-  return ok && op2(s, OP_LOCAL_GET, t + 2u) && op2(s, OP_LOCAL_SET, st->local);
+  return ok && op2(s, OP_LOCAL_GET, t + 2u) && op2(s, OP_LOCAL_SET, s->slot[st->local]);
 }
 
 /* Blocks: exit, then arm n - 1 down to arm 0 (the innermost). br_table
@@ -289,20 +292,28 @@ static int emit_switch(Sink *s, const IrStmt *st, uint32_t t, unsigned depth) {
 /* counter := expr; then, at the top of each run, leave when counter = 0 or
    (for WHILE) local = 0. counter decreases by 1 after each run. */
 static int emit_loop(Sink *s, const IrStmt *st, int is_while, uint32_t t, unsigned depth) {
-  return emit_expr(s, st->expr, t, depth + 1u) && op2(s, OP_LOCAL_SET, st->counter) && put_byte(s, OP_BLOCK) &&
+  return emit_expr(s, st->expr, t, depth + 1u) && op2(s, OP_LOCAL_SET, s->slot[st->counter]) && put_byte(s, OP_BLOCK) &&
          put_byte(s, TYPE_EMPTY) && put_byte(s, OP_LOOP) && put_byte(s, TYPE_EMPTY) &&
-         op2(s, OP_LOCAL_GET, st->counter) && put_byte(s, OP_I64_EQZ) && op2(s, OP_BR_IF, 1) &&
-         (!is_while || (op2(s, OP_LOCAL_GET, st->local) && put_byte(s, OP_I64_EQZ) && op2(s, OP_BR_IF, 1))) &&
-         emit_block(s, &st->body, t, depth + 1u) && op2(s, OP_LOCAL_GET, st->counter) && i64_const(s, 1) &&
-         put_byte(s, OP_I64_SUB) && op2(s, OP_LOCAL_SET, st->counter) && op2(s, OP_BR, 0) && put_byte(s, OP_END) &&
+         op2(s, OP_LOCAL_GET, s->slot[st->counter]) && put_byte(s, OP_I64_EQZ) && op2(s, OP_BR_IF, 1) &&
+         (!is_while || (op2(s, OP_LOCAL_GET, s->slot[st->local]) && put_byte(s, OP_I64_EQZ) && op2(s, OP_BR_IF, 1))) &&
+         emit_block(s, &st->body, t, depth + 1u) && op2(s, OP_LOCAL_GET, s->slot[st->counter]) && i64_const(s, 1) &&
+         put_byte(s, OP_I64_SUB) && op2(s, OP_LOCAL_SET, s->slot[st->counter]) && op2(s, OP_BR, 0) && put_byte(s, OP_END) &&
          put_byte(s, OP_END);
+}
+
+/* S10b: pushes the argument words of a CALL statement. */
+static int emit_args(Sink *s, const IrStmt *st, uint32_t t, unsigned depth) {
+  size_t k;
+  int ok = 1;
+  for (k = 0; k < st->field_count && ok; k++) ok = emit_expr(s, st->fields[k], t, depth + 1u);
+  return ok;
 }
 
 static int emit_stmt(Sink *s, const IrStmt *st, uint32_t t, unsigned depth) {
   if (depth > WASM_DEPTH_MAX) return deep(s);
   switch (st->kind) {
     case IR_STMT_SET:
-      return emit_expr(s, st->expr, t, depth + 1u) && op2(s, OP_LOCAL_SET, st->local);
+      return emit_expr(s, st->expr, t, depth + 1u) && op2(s, OP_LOCAL_SET, s->slot[st->local]);
     case IR_STMT_ALLOC:
       return emit_alloc(s, st, t, depth);
     case IR_STMT_IF: /* expr = 0: otherwise, else: body */
@@ -317,6 +328,14 @@ static int emit_stmt(Sink *s, const IrStmt *st, uint32_t t, unsigned depth) {
       return emit_loop(s, st, 1, t, depth);
     case IR_STMT_STORE: /* S9a: out word K is at the constant address 8K */
       return i32_const(s, 0) && emit_expr(s, st->expr, t, depth + 1u) && memarg(s, OP_I64_STORE, st->local);
+    case IR_STMT_CALL: /* S10b: the arguments, then call 1 + N + callee */
+      /* S10b ruling 11a: a flag helper gives a tag word. The local mark keeps
+         global 0 (the heap pointer) over the call, then global 0 gets it
+         back: the words of the helper are free after the call. */
+      return (st->callee_flag == 0u || (op2(s, OP_GLOBAL_GET, 0) && op2(s, OP_LOCAL_SET, s->slot[st->mark]))) &&
+             emit_args(s, st, t, depth) && op2(s, OP_CALL, (uint64_t)s->call_base + st->callee) &&
+             op2(s, OP_LOCAL_SET, s->slot[st->local]) &&
+             (st->callee_flag == 0u || (op2(s, OP_LOCAL_GET, s->slot[st->mark]) && op2(s, OP_GLOBAL_SET, 0)));
     case IR_STMT_RETURN:
       return emit_expr(s, st->expr, t, depth + 1u) && put_byte(s, OP_RETURN);
   }
@@ -365,36 +384,285 @@ static size_t wasm_params(const IrFunc *fn) {
   return n;
 }
 
+/* S10b ruling 13a: the slots of the locals. Lower gives each statement
+   result a new IR local, thus a large body has more locals than a Wasm
+   engine permits. A local is live from the first statement that names it
+   to the last statement that names it. Two locals that are not live at the
+   same time can have the same Wasm slot. A position is the number of a
+   statement in the order of the walk. A local that a REPEAT or a WHILE
+   names is live to the end of the outermost such loop, because a later run
+   of the body can read it. A parameter keeps its index. */
+#define SLOT_NONE 0xFFFFFFFFu
+/* The limits of a Wasm engine (V8): the locals of one function, parameters
+   included, and the bytes of one function body. */
+#define WASM_LOCALS_MAX 50000u
+#define WASM_BODY_BYTES_MAX 7654321u
+
+typedef struct {
+  uint32_t *last;        /* the position of the last statement that names the local */
+  uint32_t *slot;        /* the Wasm slot of the local, or SLOT_NONE */
+  uint32_t *free_slots;  /* the slots that no live local has */
+  uint32_t *list;        /* in a loop: the locals that the loop names; else: the locals of which the life ends at this statement */
+  unsigned char *listed; /* 1 when the local is in the list of the loop */
+  uint32_t params;
+  uint32_t free_count;
+  uint32_t list_count;
+  uint32_t slot_count;
+  uint32_t pos;
+  uint32_t loops; /* the number of open loops */
+  int assign;     /* 0: the walk finds last; 1: the walk gives the slots */
+  int deep;       /* 1 when the IR nests deeper than WASM_DEPTH_MAX */
+} Live;
+
+/* One name of the local L at the position pos. */
+static void live_touch(Live *v, uint32_t l) {
+  if (l < v->params) return;
+  if (v->assign && v->slot[l] == SLOT_NONE)
+    v->slot[l] = v->free_count != 0u ? v->free_slots[--v->free_count] : v->slot_count++;
+  if (v->loops != 0u) {
+    if (!v->listed[l]) v->list[v->list_count++] = l;
+    v->listed[l] = 1;
+    return;
+  }
+  if (!v->assign) {
+    v->last[l] = v->pos;
+    return;
+  }
+  /* SLOT_NONE in last: the local goes into the list one time only. */
+  if (v->last[l] == v->pos) {
+    v->last[l] = SLOT_NONE;
+    v->list[v->list_count++] = l;
+  }
+}
+
+/* The slots of the locals of which the life ends at this statement become
+   free after the statement names all its locals, thus two locals of one
+   statement do not get the same slot. */
+static void live_flush(Live *v) {
+  uint32_t k;
+  for (k = 0; k < v->list_count; k++) v->free_slots[v->free_count++] = v->slot[v->list[k]];
+  v->list_count = 0;
+}
+
+/* The end of an outermost loop has its own position. */
+static void live_loop_end(Live *v) {
+  uint32_t k;
+  v->pos++;
+  for (k = 0; k < v->list_count; k++) {
+    uint32_t l = v->list[k];
+    v->listed[l] = 0;
+    if (v->assign && v->last[l] == v->pos) v->free_slots[v->free_count++] = v->slot[l];
+    if (!v->assign) v->last[l] = v->pos;
+  }
+  v->list_count = 0;
+}
+
+static void live_expr(Live *v, const IrExpr *e, unsigned depth) {
+  if (depth > WASM_DEPTH_MAX) {
+    v->deep = 1;
+    return;
+  }
+  switch (e->kind) {
+    case IR_EXPR_CONST:
+      return;
+    case IR_EXPR_LOCAL:
+      live_touch(v, e->local);
+      return;
+    case IR_EXPR_BINARY:
+      live_expr(v, e->left, depth + 1u);
+      live_expr(v, e->right, depth + 1u);
+      return;
+    case IR_EXPR_LOAD:
+      live_expr(v, e->left, depth + 1u);
+      return;
+  }
+}
+
+/* The locals that the statement ST names, not those of its blocks. */
+static void live_head(Live *v, const IrStmt *st, unsigned depth) {
+  size_t k;
+  switch (st->kind) {
+    case IR_STMT_SET:
+      live_touch(v, st->local);
+      live_expr(v, st->expr, depth + 1u);
+      return;
+    case IR_STMT_ALLOC:
+      live_touch(v, st->local);
+      for (k = 0; k < st->field_count; k++) live_expr(v, st->fields[k], depth + 1u);
+      return;
+    case IR_STMT_IF:
+    case IR_STMT_SWITCH:
+    case IR_STMT_RETURN:
+    case IR_STMT_STORE: /* local is the number of an out word, not a local */
+      live_expr(v, st->expr, depth + 1u);
+      return;
+    case IR_STMT_REPEAT:
+      live_touch(v, st->counter);
+      live_expr(v, st->expr, depth + 1u);
+      return;
+    case IR_STMT_WHILE:
+      live_touch(v, st->counter);
+      live_touch(v, st->local);
+      live_expr(v, st->expr, depth + 1u);
+      return;
+    case IR_STMT_CALL:
+      live_touch(v, st->local);
+      if (st->callee_flag != 0u) live_touch(v, st->mark);
+      for (k = 0; k < st->field_count; k++) live_expr(v, st->fields[k], depth + 1u);
+      return;
+  }
+}
+
+static void live_block(Live *v, const IrBlock *b, unsigned depth);
+
+static void live_stmt(Live *v, const IrStmt *st, unsigned depth) {
+  size_t k;
+  if (depth > WASM_DEPTH_MAX) {
+    v->deep = 1;
+    return;
+  }
+  v->pos++;
+  v->loops += st->kind == IR_STMT_REPEAT || st->kind == IR_STMT_WHILE ? 1u : 0u;
+  live_head(v, st, depth);
+  if (v->loops == 0u) live_flush(v);
+  switch (st->kind) {
+    case IR_STMT_SET:
+    case IR_STMT_ALLOC:
+    case IR_STMT_RETURN:
+    case IR_STMT_STORE:
+    case IR_STMT_CALL:
+      return;
+    case IR_STMT_IF:
+      live_block(v, &st->otherwise, depth + 1u);
+      live_block(v, &st->body, depth + 1u);
+      return;
+    case IR_STMT_SWITCH:
+      for (k = 0; k < st->arm_count; k++) live_block(v, &st->arms[k], depth + 1u);
+      return;
+    case IR_STMT_REPEAT:
+    case IR_STMT_WHILE:
+      live_block(v, &st->body, depth + 1u);
+      v->loops--;
+      if (v->loops == 0u) live_loop_end(v);
+      return;
+  }
+}
+
+static void live_block(Live *v, const IrBlock *b, unsigned depth) {
+  size_t i;
+  if (depth > WASM_DEPTH_MAX) {
+    v->deep = 1;
+    return;
+  }
+  for (i = 0; i < b->count && !v->deep; i++) live_stmt(v, b->items[i], depth + 1u);
+}
+
+/* Gives a new array with the slot of each local of FN, or NULL after a
+   message. *COUNT gets the number of slots, parameters included. The caller
+   frees the array. */
+static uint32_t *slots_new(Sink *s, const IrFunc *fn, uint32_t *count) {
+  size_t n = fn->local_count != 0u ? fn->local_count : 1u;
+  Live v;
+  uint32_t l;
+  int ok;
+  memset(&v, 0, sizeof v);
+  v.last = calloc(n, sizeof *v.last);
+  v.slot = calloc(n, sizeof *v.slot);
+  v.free_slots = calloc(n, sizeof *v.free_slots);
+  v.list = calloc(n, sizeof *v.list);
+  v.listed = calloc(n, 1);
+  v.params = (uint32_t)fn->param_count;
+  ok = v.last != NULL && v.slot != NULL && v.free_slots != NULL && v.list != NULL && v.listed != NULL;
+  if (ok) {
+    for (l = 0; l < fn->local_count; l++) v.slot[l] = l < v.params ? l : SLOT_NONE;
+    live_block(&v, &fn->body, 0);
+    v.assign = 1;
+    v.pos = 0;
+    v.slot_count = v.params;
+    live_block(&v, &fn->body, 0);
+  } else {
+    fputs("langc: OOM: -: no memory for the slots of the locals\n", s->err);
+  }
+  free(v.last);
+  free(v.free_slots);
+  free(v.list);
+  free(v.listed);
+  if (ok && v.deep) ok = deep(s);
+  if (!ok) {
+    free(v.slot);
+    return NULL;
+  }
+  *count = v.slot_count;
+  return v.slot;
+}
+
+/* T slots and the 3 scratch locals are the locals of the function. */
+static int locals_fit(Sink *s, const IrFunc *fn, uint32_t t) {
+  if ((uint64_t)t + 3u <= WASM_LOCALS_MAX) return 1;
+  fprintf(s->err, "langc: WASM_LOCALS: -: the function %s has %lu locals; the limit is %u\n", fn->name,
+          (unsigned long)t + 3ul, WASM_LOCALS_MAX);
+  return 0;
+}
+
 static int part_entry(Sink *s, const void *arg) {
   const IrFunc *fn = arg;
-  uint32_t t = fn->local_count;
+  uint32_t t = 0;
+  uint32_t *slot = slots_new(s, fn, &t);
   size_t k;
-  int ok = put_uleb(s, 1) && put_uleb(s, (uint64_t)(fn->local_count - wasm_params(fn)) + 3u) &&
-           put_byte(s, TYPE_I64) && i64_const(s, fn->heap_base) && op2(s, OP_GLOBAL_SET, 0);
+  int ok = slot != NULL && locals_fit(s, fn, t) && put_uleb(s, 1) &&
+           put_uleb(s, (uint64_t)(t - wasm_params(fn)) + 3u) && put_byte(s, TYPE_I64) && i64_const(s, fn->heap_base) &&
+           op2(s, OP_GLOBAL_SET, 0);
+  s->slot = slot;
   for (k = 0; k < fn->param_count && ok; k++) ok = flag_norm(s, fn, k);
   /* The body ends in RETURN (lower_entry), so no code follows it. */
-  return ok && emit_block(s, &fn->body, t, 0) && put_byte(s, OP_END);
+  ok = ok && emit_block(s, &fn->body, t, 0) && put_byte(s, OP_END);
+  s->slot = NULL;
+  free(slot);
+  return ok;
+}
+
+/* S10b: a helper body. The helper uses the heap pointer of its caller, thus
+   it does not set global 0. Its parameters are Nat words, thus it has no
+   flag_norm. */
+static int part_helper(Sink *s, const void *arg) {
+  const IrFunc *fn = arg;
+  uint32_t t = 0;
+  uint32_t *slot = slots_new(s, fn, &t);
+  int ok = slot != NULL && locals_fit(s, fn, t);
+  s->slot = slot;
+  ok = ok && put_uleb(s, 1) && put_uleb(s, (uint64_t)(t - fn->param_count) + 3u) && put_byte(s, TYPE_I64) &&
+       emit_block(s, &fn->body, t, 0) && put_byte(s, OP_END);
+  s->slot = NULL;
+  free(slot);
+  return ok;
+}
+
+/* The type of FN: one i64 for each Wasm parameter, one i64 result. */
+static int func_type(Sink *s, const IrFunc *fn) {
+  size_t k;
+  int ok = put_byte(s, TYPE_FUNC) && put_uleb(s, wasm_params(fn));
+  for (k = 0; k < wasm_params(fn) && ok; k++) ok = put_byte(s, TYPE_I64);
+  return ok && put_uleb(s, 1) && put_byte(s, TYPE_I64);
 }
 
 static int part_types(Sink *s, const void *arg) {
   const IrProgram *prog = arg;
   size_t i;
-  size_t k;
-  int ok = put_uleb(s, 1u + prog->func_count) && put_byte(s, TYPE_FUNC) && put_uleb(s, 1) && put_byte(s, TYPE_I32) &&
-           put_uleb(s, 1) && put_byte(s, TYPE_I64);
-  for (i = 0; i < prog->func_count && ok; i++) {
-    ok = put_byte(s, TYPE_FUNC) && put_uleb(s, wasm_params(&prog->funcs[i]));
-    for (k = 0; k < wasm_params(&prog->funcs[i]) && ok; k++) ok = put_byte(s, TYPE_I64);
-    ok = ok && put_uleb(s, 1) && put_byte(s, TYPE_I64);
-  }
+  int ok = put_uleb(s, 1u + prog->func_count + prog->helper_count) && put_byte(s, TYPE_FUNC) && put_uleb(s, 1) &&
+           put_byte(s, TYPE_I32) && put_uleb(s, 1) && put_byte(s, TYPE_I64);
+  for (i = 0; i < prog->func_count && ok; i++) ok = func_type(s, &prog->funcs[i]);
+  /* S10b: type 1 + N + H is the type of helper H (N = func_count). */
+  for (i = 0; i < prog->helper_count && ok; i++) ok = func_type(s, &prog->helpers[i]);
   return ok;
 }
 
+/* Function I has type I. */
 static int part_functions(Sink *s, const void *arg) {
   const IrProgram *prog = arg;
+  size_t n = prog->func_count + prog->helper_count;
   size_t i;
-  int ok = put_uleb(s, 1u + prog->func_count);
-  for (i = 0; i <= prog->func_count && ok; i++) ok = put_uleb(s, i);
+  int ok = put_uleb(s, 1u + n);
+  for (i = 0; i <= n && ok; i++) ok = put_uleb(s, i);
   return ok;
 }
 
@@ -436,11 +704,26 @@ static int part_exports(Sink *s, const void *arg) {
   return ok && (!host || (put_name(s, "memory") && put_byte(s, 2) && put_uleb(s, 0)));
 }
 
+/* S10b ruling 13a: the byte size of the body of FN, then the body. A body
+   above the engine limit gives a message, not a module. */
+static int sized_body(Sink *s, Part part, const IrFunc *fn) {
+  Sink count = {NULL, 0, s->err, s->call_base, NULL};
+  if (!part(&count, fn)) return 0;
+  if (count.count > WASM_BODY_BYTES_MAX) {
+    fprintf(s->err, "langc: WASM_BODY: -: the body of the function %s has %lu bytes; the limit is %u\n", fn->name,
+            (unsigned long)count.count, WASM_BODY_BYTES_MAX);
+    return 0;
+  }
+  return put_uleb(s, count.count) && part(s, fn);
+}
+
 static int part_code(Sink *s, const void *arg) {
   const IrProgram *prog = arg;
   size_t i;
-  int ok = put_uleb(s, 1u + prog->func_count) && sized(s, part_alloc, NULL);
-  for (i = 0; i < prog->func_count && ok; i++) ok = sized(s, part_entry, &prog->funcs[i]);
+  int ok = put_uleb(s, 1u + prog->func_count + prog->helper_count) && sized(s, part_alloc, NULL);
+  for (i = 0; i < prog->func_count && ok; i++) ok = sized_body(s, part_entry, &prog->funcs[i]);
+  /* S10b: the helper bodies come after the entry bodies. */
+  for (i = 0; i < prog->helper_count && ok; i++) ok = sized_body(s, part_helper, &prog->helpers[i]);
   return ok;
 }
 
@@ -453,7 +736,7 @@ int target_abi_line(const IrFunc *fn, FILE *out, FILE *err) {
 /* Both parts are the module bytes. */
 int target_write(const IrProgram *prog, TargetPart part, FILE *out, FILE *err) {
   static const unsigned char header[8] = {0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00};
-  Sink s = {out, 0, err};
+  Sink s = {out, 0, err, (uint32_t)(1u + prog->func_count), NULL};
   size_t i;
   int ok = 1;
   (void)part;
