@@ -69,18 +69,27 @@ typedef struct {
    argument by its value (O7 (a): closed_same, so two equal values at two
    addresses give one helper). The key keeps the first address; the arena
    is not freed between entries. */
-#define HELPERS_MAX 32u
+#define HELPERS_MAX 64u
 #define HELPER_ARGS_MAX 6u
 /* S10b u3 (B3): the def field of a key for a C builtin op. */
 #define NO_DEF UINT32_MAX
+/* S10b2 (u2, ruling Q-S10b2-10 (a)): the flag of a key. HELPER_TAG: the
+   helper gives the tag of a Sum Unit Unit (S10b ruling 11a). HELPER_SLOT:
+   a loop step helper puts its result in the slot block of the caller and
+   gives 0. */
+#define HELPER_TAG 1u
+#define HELPER_SLOT 2u
+/* S10b2 (u2): the arm field of a key that is not a loop step key. */
+#define NO_ARM UINT32_MAX
 
 typedef struct {
   Op op;
   uint32_t def;  /* S10b u3 (B3): the def index of a sealed def key, else NO_DEF */
+  uint32_t arm;  /* S10b2 (u2): the cons constructor of a loop step key, else NO_ARM */
   uint32_t mask; /* bit I: argument I is open */
   const Value *closed[HELPER_ARGS_MAX];
   uint32_t building; /* 1 while the lowering of the helper runs */
-  uint32_t flag;     /* S10b ruling 11a: 1 when the helper gives the tag of a Sum Unit Unit */
+  uint32_t flag;     /* 0, HELPER_TAG or HELPER_SLOT */
 } HelperKey;
 
 typedef struct Helpers {
@@ -573,6 +582,13 @@ static void stmt_print(const IrStmt *s, FILE *out, unsigned depth) {
     expr_print(s->expr, out, 0);
     fputs("\n", out);
     return;
+  case IR_STMT_PUT:
+    fputs("put ", out);
+    expr_print(s->field_count == 1u ? s->fields[0] : NULL, out, 0);
+    fprintf(out, " word %u := ", (unsigned)s->local);
+    expr_print(s->expr, out, 0);
+    fputs("\n", out);
+    return;
   case IR_STMT_RETURN:
     fputs("return ", out);
     expr_print(s->expr, out, 0);
@@ -727,13 +743,15 @@ static int closed_same(const Value *a, const Value *b, uint32_t depth) {
 }
 
 /* S10b: the number of the helper for OP on the arguments of V with the open
-   mask MASK, or HELPERS_MAX when the table has no such helper. */
-static uint32_t helper_find(const Helpers *h, Op op, uint32_t def, const Value *v, uint32_t arity, uint32_t mask) {
+   mask MASK, or HELPERS_MAX when the table has no such helper. S10b2 (u2):
+   ARM is the cons constructor of a loop step key, else NO_ARM. */
+static uint32_t helper_find(const Helpers *h, Op op, uint32_t def, uint32_t arm, const Value *v, uint32_t arity,
+                            uint32_t mask) {
   uint32_t k;
   uint32_t i;
   int same;
   for (k = 0u; k < h->count; k++) {
-    same = h->keys[k].op == op && h->keys[k].def == def && h->keys[k].mask == mask;
+    same = h->keys[k].op == op && h->keys[k].def == def && h->keys[k].arm == arm && h->keys[k].mask == mask;
     for (i = 0u; i < arity && same; i++)
       same = open_at(mask, i) != 0u || closed_same(h->keys[k].closed[i], v->args[i], HELPER_SAME_DEPTH);
     if (same)
@@ -782,7 +800,7 @@ static int helper_build(Low *l, uint32_t k, const char *name, const Value *f, co
   /* S10b ruling 11a: a flag helper gives word 0 (the tag) of its Sum Unit
      Unit block, thus no heap address goes out of the helper. */
   ok = got(&c, f) && lower(&c, &body, f, &r) &&
-       emit(&c, &body, stmt_expr(&c, IR_STMT_RETURN, key->flag != 0u ? ex_load(&c, r.w, 0u) : r.w));
+       emit(&c, &body, stmt_expr(&c, IR_STMT_RETURN, key->flag == HELPER_TAG ? ex_load(&c, r.w, 0u) : r.w));
   m->depth = depth;
   m->def = def;
   if (!ok)
@@ -807,23 +825,33 @@ static int helper_build(Low *l, uint32_t k, const char *name, const Value *f, co
    pairCheck is the domain def of the op pairCheckC. */
 static const char *const FLAG_DEFS[] = {"schnorrCheck", "pairCheck"};
 
-/* S10b: adds the row for OP on V with the open mask MASK, then lowers the
-   helper. *K gets the row number. */
-static int helper_new(Low *l, Op op, uint32_t def, const Value *v, uint32_t arity, uint32_t mask, const char *name,
-                      const Value *f, uint32_t *k) {
-  Helpers *h = l->helpers;
+/* S10b2 (u2): adds the row for OP on V with the open mask MASK and the arm
+   ARM, with the flag 0. Gives the row number. The table has a free row. */
+static uint32_t key_add(Helpers *h, Op op, uint32_t def, uint32_t arm, const Value *v, uint32_t arity, uint32_t mask) {
   HelperKey *key = &h->keys[h->count];
   uint32_t i;
   key->op = op;
   key->def = def;
+  key->arm = arm;
   key->mask = mask;
   key->building = 1u;
   for (i = 0u; i < HELPER_ARGS_MAX; i++)
     key->closed[i] = i < arity && open_at(mask, i) == 0u ? v->args[i] : NULL;
   key->flag = 0u;
+  return h->count++;
+}
+
+/* S10b: adds the row for OP on V with the open mask MASK, then lowers the
+   helper. *K gets the row number. */
+static int helper_new(Low *l, Op op, uint32_t def, const Value *v, uint32_t arity, uint32_t mask, const char *name,
+                      const Value *f, uint32_t *k) {
+  Helpers *h = l->helpers;
+  HelperKey *key;
+  uint32_t i;
+  *k = key_add(h, op, def, NO_ARM, v, arity, mask);
+  key = &h->keys[*k];
   for (i = 0u; i < sizeof FLAG_DEFS / sizeof FLAG_DEFS[0]; i++)
-    key->flag = name != NULL && strcmp(name, FLAG_DEFS[i]) == 0 ? 1u : key->flag;
-  *k = h->count++;
+    key->flag = name != NULL && strcmp(name, FLAG_DEFS[i]) == 0 ? HELPER_TAG : key->flag;
   return helper_build(l, *k, name, f, v, arity);
 }
 
@@ -853,7 +881,7 @@ static int helper_call(Low *l, Buf *b, const Value *v, Op op, uint32_t def, cons
   Helpers *h = l->helpers;
   const IrExpr **fields = arena_alloc(l->m->arena, (size_t)arity * sizeof *fields);
   IrStmt *s = stmt_new(l, IR_STMT_CALL);
-  uint32_t k = h == NULL ? HELPERS_MAX : helper_find(h, op, def, v, arity, mask);
+  uint32_t k = h == NULL ? HELPERS_MAX : helper_find(h, op, def, NO_ARM, v, arity, mask);
   uint32_t n = 0u;
   uint32_t i;
   Operand o;
@@ -864,7 +892,7 @@ static int helper_call(Low *l, Buf *b, const Value *v, Op op, uint32_t def, cons
   if (k < HELPERS_MAX && h->keys[k].building != 0u)
     return refuse(l, "a helper that calls itself");
   if (k == HELPERS_MAX && h->count == HELPERS_MAX)
-    return refuse(l, "more than 32 helpers in one module");
+    return refuse(l, "more than 64 helpers in one module");
   if (k == HELPERS_MAX && !helper_new(l, op, def, v, arity, mask, name, f, &k))
     return 0;
   for (i = 0u; i < arity; i++) {
@@ -882,7 +910,7 @@ static int helper_call(Low *l, Buf *b, const Value *v, Op op, uint32_t def, cons
   s->callee_flag = h->keys[k].flag;
   s->mark = s->callee_flag != 0u ? local_new(l) : 0u;
   *out = operand(ex_local(l, s->local));
-  return emit(l, b, s) && (s->callee_flag == 0u || flag_block(l, b, s->local, out));
+  return emit(l, b, s) && (s->callee_flag != HELPER_TAG || flag_block(l, b, s->local, out));
 }
 
 /* A C builtin (S8b2, S8c): feMulC md a b (USER ruling Q-S8b-4 (a)), ptMulC md
@@ -924,8 +952,11 @@ static int builtin_spec(Low *l, Buf *b, const Value *v, Op op, Operand *out) {
 }
 
 /* S10b u3 (B2, ruling 7a): the sealed defs that the lowering makes into a
-   helper when an argument is open. */
-static const char *const HELPER_DEFS[] = {"feInv", "hsMsg", "poseidon2", "schnorrCheck"};
+   helper when an argument is open. S10b2 (USER ruling Q-S10b2-13 (a)): the
+   Fp12 and Miller step arithmetic is in helpers too, thus one function body
+   does not hold many copies of it (the WASM_BODY limit). */
+static const char *const HELPER_DEFS[] = {"feInv",  "hsMsg",  "poseidon2", "schnorrCheck",
+                                          "f12Mul", "f12Inv", "mDblS",     "mAddS"};
 
 /* S10b u3 (ruling 6a): natFe N on an open Nat N. The value is feToMont frMod
    (fe lo hi 0 0 0 0 0 0), with lo and hi the 32-bit limbs of N (a Nat is one
@@ -2198,6 +2229,8 @@ static int shared_fold(Low *l, Buf *b, const Value *h, const Value *const *more,
   return got(l, r) && lower(l, b, r, out);
 }
 
+static int def_more(Low *l, Buf *b, const Value *h, const Value *const *more, uint32_t m, Operand *out);
+
 static int lower_app(Low *l, Buf *b, const Value *v, Operand *out) {
   static const uint32_t OPTION_FIELDS[2] = {0u, 1u};
   const Value **more;
@@ -2222,6 +2255,10 @@ static int lower_app(Low *l, Buf *b, const Value *v, Operand *out) {
     return cases_more(l, b, h->args[2], h->args, OPTION_FIELDS, 2, more, m, out);
   if (h->op == OP_ELIM && h->field != 0u)
     return shared_fold(l, b, h, more, m, out);
+  /* S10b2 (ruling Q-S10b2-11 (a)): a sealed def on an open argument,
+     applied to MORE (a loop def and its acc). */
+  if (h->op == OP_DEF_APP)
+    return def_more(l, b, h, more, m, out);
   if (h->op != OP_ELIM || h->field != 0u || h->inst != 1u)
     return closure(l);
   for (c = h->args[1], i = 0; i < m && c != NULL; i++)
@@ -2314,6 +2351,7 @@ static int heap_stmt(const IrStmt *s, uint64_t *kept, uint64_t *peak) {
     case IR_STMT_SET:
     case IR_STMT_STORE:
     case IR_STMT_RETURN:
+    case IR_STMT_PUT: /* S10b2 (u2): a word of a block that is there before */
       return 1;
     case IR_STMT_ALLOC:
       *kept = heap_add(0, s->field_count);
@@ -2381,32 +2419,56 @@ static int out_store(Low *l, Buf *b, uint32_t word, const IrExpr *e) {
   return emit(l, b, s);
 }
 
+/* S10b2 (u2): word WORD of the block at AT := E (IR_STMT_PUT). The block is
+   there before (the slot of a loop acc). */
+static int put_word(Low *l, Buf *b, const IrExpr *at, uint32_t word, const IrExpr *e) {
+  const IrExpr **fields = arena_alloc(l->m->arena, sizeof *fields);
+  IrStmt *s = at == NULL ? NULL : stmt_expr(l, IR_STMT_PUT, e);
+  if (fields == NULL)
+    return oom(l);
+  if (s != NULL) {
+    fields[0] = at;
+    s->local = word;
+    s->fields = fields;
+    s->field_count = 1u;
+  }
+  return emit(l, b, s);
+}
+
+/* S10b2 (u2): word W of the host form := E. AT NULL = the out word W
+   (out_store). Else the word W of the slot block at AT (put_word). */
+static int word_put(Low *l, Buf *b, const IrExpr *at, uint32_t w, const IrExpr *e) {
+  return at == NULL ? out_store(l, b, w, e) : put_word(l, b, at, w, e);
+}
+
 /* S9a (D5), S10a (u2): the host form. The result node at R goes to the
    out words: host_node puts the tag word and a SWITCH on the tag, and the
    arm of each constructor puts its fields (host_fields) and 0 in each other
    word. A field of a nested family puts its words in the same form
-   (host_slot). Then the entry returns the status 0. */
-static int host_fields(Low *l, Buf *b, const CtorInfo *c, const Value *const *args, const IrExpr *base,
-                       uint32_t depth, uint32_t w, uint32_t end);
+   (host_slot). Then the entry returns the status 0. S10b2 (u2): with AT not
+   NULL, the words go to the slot block at AT (word_put), and the count of
+   the words of a nested field comes from acc_nest_words. */
+static int host_fields(Low *l, Buf *b, const IrExpr *at, const CtorInfo *c, const Value *const *args,
+                       const IrExpr *base, uint32_t depth, uint32_t w, uint32_t end);
 
 /* S10a (u2): the out words W to END of the node at BASE of the family
    FAMILY. A family with one constructor below the depth 0 has no tag
    word. */
-static int host_node(Low *l, Buf *b, uint32_t family, const Value *const *args, const IrExpr *base,
-                     uint32_t depth, uint32_t w, uint32_t end) {
+static int host_node(Low *l, Buf *b, const IrExpr *at, uint32_t family, const Value *const *args,
+                     const IrExpr *base, uint32_t depth, uint32_t w, uint32_t end) {
   const FamilyInfo *fam = &l->m->families[family];
   IrBlock *arms;
   Buf arm;
   uint32_t i;
   if (fam->ctor_count == 1u && depth != 0u)
-    return host_fields(l, b, &l->m->ctors[fam->first_ctor], args, base, depth, w, end);
+    return host_fields(l, b, at, &l->m->ctors[fam->first_ctor], args, base, depth, w, end);
   arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
   if (arms == NULL)
     return oom(l);
   for (i = 0; i < fam->ctor_count; i++) {
     arm = buf_under(b);
-    if (!out_store(l, &arm, w, ex_const(l, i)) ||
-        !host_fields(l, &arm, &l->m->ctors[fam->first_ctor + i], args, base, depth, w + 1u, end))
+    if (!word_put(l, &arm, at, w, ex_const(l, i)) ||
+        !host_fields(l, &arm, at, &l->m->ctors[fam->first_ctor + i], args, base, depth, w + 1u, end))
       return 0;
     arms[i] = block_of(&arm);
   }
@@ -2415,8 +2477,8 @@ static int host_node(Low *l, Buf *b, uint32_t family, const Value *const *args, 
 
 /* S10a (u2): the field K of the node at BASE is the node word 1 + K. A
    base field is a block of one Nat: its out word is that Nat. */
-static int host_fields(Low *l, Buf *b, const CtorInfo *c, const Value *const *args, const IrExpr *base,
-                       uint32_t depth, uint32_t w, uint32_t end) {
+static int host_fields(Low *l, Buf *b, const IrExpr *at, const CtorInfo *c, const Value *const *args,
+                       const IrExpr *base, uint32_t depth, uint32_t w, uint32_t end) {
   const IrExpr *x;
   uint32_t nest = 0;
   uint32_t n;
@@ -2426,17 +2488,17 @@ static int host_fields(Low *l, Buf *b, const CtorInfo *c, const Value *const *ar
     x = ex_load(l, base, k + 1u);
     switch (host_slot(l->m, c, k, args, &nest)) {
     case HOST_WORD:
-      ok = out_store(l, b, w, x);
+      ok = word_put(l, b, at, w, x);
       w += 1u;
       break;
     case HOST_BOX:
-      ok = x != NULL && out_store(l, b, w, ex_load(l, x, 1));
+      ok = x != NULL && word_put(l, b, at, w, ex_load(l, x, 1));
       w += 1u;
       break;
     case HOST_NEST:
-      n = host_nest_words(l->m, nest, depth + 1u);
+      n = at == NULL ? host_nest_words(l->m, nest, depth + 1u) : acc_nest_words(l->m, nest, depth + 1u);
       x = x != NULL ? atom(l, b, x) : NULL;
-      ok = n != 0u && x != NULL && host_node(l, b, nest, NULL, x, depth + 1u, w, w + n);
+      ok = n != 0u && x != NULL && host_node(l, b, at, nest, NULL, x, depth + 1u, w, w + n);
       w += n;
       break;
     case HOST_NONE:
@@ -2445,7 +2507,7 @@ static int host_fields(Low *l, Buf *b, const CtorInfo *c, const Value *const *ar
     }
   }
   for (; ok && w < end; w++)
-    ok = out_store(l, b, w, ex_const(l, 0));
+    ok = word_put(l, b, at, w, ex_const(l, 0));
   return ok;
 }
 
@@ -2453,8 +2515,77 @@ static int host_result(Low *l, Buf *b, const Entry *e, Operand r) {
   const IrExpr *base = atom(l, b, r.w);
   if (base == NULL || e->result_type == NULL)
     return 0;
-  return host_node(l, b, e->result_family, e->result_type->args, base, 0u, 0u, e->out_words) &&
+  return host_node(l, b, NULL, e->result_family, e->result_type->args, base, 0u, 0u, e->out_words) &&
          emit(l, b, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 0)));
+}
+
+/* S10b2 (u2, ruling Q-S10b2-10 (a)): the copy-in of a loop acc, the reverse
+   of host_node with AT. OUT := the block of the constructor CTOR with the
+   tag TAG, from the slot words at W and after. The slot words come only
+   from guest values (word_put), thus a Word field has no mask. */
+static int acc_node(Low *l, Buf *b, const IrExpr *at, uint32_t family, uint32_t depth, uint32_t w, Operand *out);
+
+static int acc_fields(Low *l, Buf *b, const IrExpr *at, uint32_t ctor, uint32_t tag, uint32_t depth, uint32_t w,
+                      Operand *out) {
+  const CtorInfo *c = &l->m->ctors[ctor];
+  Operand *ops = arena_alloc(l->m->arena, ((size_t)c->field_count + 1u) * sizeof *ops);
+  Operand box;
+  uint32_t nest = 0;
+  uint32_t n;
+  uint32_t k;
+  int ok = 1;
+  if (ops == NULL)
+    return oom(l);
+  for (k = 0; ok && k < c->field_count; k++) {
+    switch (host_slot(l->m, c, k, NULL, &nest)) {
+    case HOST_WORD:
+      ops[k] = operand(ex_load(l, at, w));
+      ok = ops[k].w != NULL;
+      w += 1u;
+      break;
+    case HOST_BOX:
+      box = operand(ex_load(l, at, w));
+      ok = box.w != NULL && block_ops(l, b, 0, &box, 1, &ops[k]);
+      w += 1u;
+      break;
+    case HOST_NEST:
+      n = acc_nest_words(l->m, nest, depth + 1u);
+      ok = n != 0u && acc_node(l, b, at, nest, depth + 1u, w, &ops[k]);
+      w += n;
+      break;
+    case HOST_NONE:
+      ok = 0;
+      break;
+    }
+  }
+  return ok && block_ops(l, b, tag, ops, c->field_count, out);
+}
+
+/* S10b2 (u2): OUT := the value of the family FAMILY from the slot words at W
+   and after (the form of host_node). One constructor: no SWITCH, and at the
+   depth 0 the fields start after the tag word. Two or more constructors: a
+   SWITCH on the tag word, and each arm stores its block in one slot. */
+static int acc_node(Low *l, Buf *b, const IrExpr *at, uint32_t family, uint32_t depth, uint32_t w, Operand *out) {
+  const FamilyInfo *fam = &l->m->families[family];
+  IrBlock *arms;
+  Buf arm;
+  Slot dst;
+  Operand o;
+  uint32_t i;
+  if (fam->ctor_count == 1u)
+    return acc_fields(l, b, at, fam->first_ctor, 0u, depth, depth == 0u ? w + 1u : w, out);
+  arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  if (arms == NULL)
+    return oom(l);
+  dst = slot_new(l);
+  for (i = 0; i < fam->ctor_count; i++) {
+    arm = buf_under(b);
+    if (!acc_fields(l, &arm, at, fam->first_ctor + i, i, depth, w + 1u, &o) || !store(l, &arm, dst, o))
+      return 0;
+    arms[i] = block_of(&arm);
+  }
+  *out = slot_get(l, dst);
+  return st_switch(l, b, ex_load(l, at, w), arms, fam->ctor_count);
 }
 
 /* The entry INDEX, applied to a variable for each parameter. */
@@ -2474,6 +2605,390 @@ static uint64_t list_at(const Machine *m, const Entry *e, uint32_t j) {
   for (i = 0; i < j; i++)
     at += list_bytes(m, e, i);
   return at;
+}
+
+/* S10b2 (u2): the open mask of the sealed loop def app V, with no bit for
+   the list (the last argument). */
+static uint32_t loop_mask(const Value *v) {
+  uint32_t mask = 0u;
+  uint32_t nodes;
+  uint32_t i;
+  for (i = 0u; i + 1u < v->argc; i++) {
+    nodes = 0u;
+    mask |= val_closed(v->args[i], &nodes) != 0 ? 0u : 1u << i;
+  }
+  return mask;
+}
+
+/* S10b2 (u2, ruling Q-S10b2-10 (a)): the body of the loop step helper. S is
+   the Low of the helper, and its first locals are the parameters. F is the
+   sealed loop def of V. The body applies F to the closed arguments of V, to
+   one parameter for each open argument (MASK) and to a new variable E for
+   the list (the last argument). The case of the elim on E for the
+   constructor CTOR gets the other fields of CTOR (the next parameters), a
+   new REST for the recursive field, a new IH and the acc. The copy-in
+   (acc_node) makes the acc from the slot block at the last parameter, with
+   WORDS words of the family FAMILY. The case must give `ih X`, and X must
+   not use E, REST or IH. The body puts the words of X in the slot block
+   (host_node) and returns 0. */
+static int step_body(Low *s, Buf *body, const Value *f, const Value *v, uint32_t arity, uint32_t mask,
+                     uint32_t ctor, uint32_t family, uint32_t words) {
+  Machine *m = s->m;
+  const CtorInfo *c = &m->ctors[ctor];
+  const FamilyInfo *fam = &m->families[c->family];
+  const Value *e = fresh(s, operand(ex_const(s, 0u)));
+  const Value *rest = fresh(s, operand(ex_const(s, 0u)));
+  const Value *ih = fresh(s, operand(ex_const(s, 0u)));
+  const Value *x;
+  const Value *y;
+  Operand a;
+  Operand r;
+  uint32_t n = 0u;
+  uint32_t i;
+  uint32_t w = s->watch_count;
+  uint32_t hit;
+  int ok;
+  if (!got(s, e) || !got(s, rest) || !got(s, ih))
+    return 0;
+  for (i = 0u; i + 1u < arity && f != NULL; i++) {
+    x = open_at(mask, i) != 0u ? fresh(s, operand(ex_local(s, n++))) : v->args[i];
+    f = x == NULL ? NULL : apply_value(m, f, x);
+  }
+  f = f == NULL ? NULL : apply_value(m, f, e);
+  f = f != NULL && f->kind == VAL_STUCK && f->op == OP_DEF_APP ? seal_unfold(m, f) : f;
+  if (!got(s, f))
+    return 0;
+  y = f->kind == VAL_STUCK && f->op == OP_ELIM && f->argc >= 2u ? f->args[f->argc - 1u] : NULL;
+  if (y == NULL || y->kind != VAL_VAR || y->nat != e->nat || f->field != c->family + 1u ||
+      1u + (ctor - fam->first_ctor) >= f->argc - 1u)
+    return closure(s);
+  x = f->args[1u + (ctor - fam->first_ctor)];
+  for (i = 0u; i < c->field_count && x != NULL; i++) {
+    x = apply_value(m, x, c->fields[i].recursive ? rest : fresh(s, operand(ex_local(s, n++))));
+    x = c->fields[i].recursive && x != NULL ? apply_value(m, x, ih) : x;
+  }
+  if (!got(s, x) || !acc_node(s, body, ex_local(s, n), family, 0u, 0u, &a))
+    return 0;
+  x = apply_value(m, x, fresh(s, a));
+  if (!got(s, x))
+    return 0;
+  if (x->kind != VAL_APP || x->dom->kind != VAL_VAR || x->dom->nat != ih->nat || w + 3u > LOW_WATCH_MAX)
+    return closure(s);
+  s->watch[w] = (uint32_t)e->nat;
+  s->watch[w + 1u] = (uint32_t)rest->nat;
+  s->watch[w + 2u] = (uint32_t)ih->nat;
+  s->watch_hit &= ~((uint32_t)7 << w);
+  s->watch_count = w + 3u;
+  ok = lower(s, body, x->arg, &r);
+  s->watch_count = w;
+  hit = (s->watch_hit >> w) & 7u;
+  if (!ok)
+    return 0;
+  if (hit != 0u)
+    return closure(s);
+  r.w = atom(s, body, r.w);
+  return r.w != NULL && host_node(s, body, ex_local(s, n), family, NULL, r.w, 0u, 0u, words) &&
+         emit(s, body, stmt_expr(s, IR_STMT_RETURN, ex_const(s, 0u)));
+}
+
+/* S10b2 (u2, ruling Q-S10b2-10 (a)): lowers the loop step helper K one
+   time (the form of helper_build). The parameters are the open arguments of
+   V (no list), the non-recursive fields of CTOR, and the address of the slot
+   block. The flag of the key is HELPER_SLOT: the result is 0, and no heap
+   address goes out of the helper. */
+static int step_build(Low *l, uint32_t k, const char *name, const Value *f, const Value *v, uint32_t arity,
+                      uint32_t ctor, uint32_t family, uint32_t words) {
+  Helpers *h = l->helpers;
+  HelperKey *key = &h->keys[k];
+  IrFunc *fn = &h->fns[k];
+  Machine *m = l->m;
+  const CtorInfo *c = &m->ctors[ctor];
+  Low s;
+  Buf body = buf_under(NULL);
+  IrScalar *params;
+  unsigned depth = m->depth;
+  const char *def = m->def;
+  uint32_t count = 1u;
+  uint32_t i;
+  int ok;
+  for (i = 0u; i + 1u < arity; i++)
+    count += open_at(key->mask, i);
+  for (i = 0u; i < c->field_count; i++)
+    count += c->fields[i].recursive ? 0u : 1u;
+  params = arena_alloc(m->arena, (size_t)count * sizeof *params);
+  if (params == NULL)
+    return oom(l);
+  for (i = 0u; i < count; i++)
+    params[i] = IR_SCALAR_NAT;
+  memset(&s, 0, sizeof s);
+  s.m = m;
+  s.helpers = h;
+  s.local_count = count;
+  m->depth = 0u;
+  m->def = name;
+  ok = step_body(&s, &body, f, v, arity, key->mask, ctor, family, words);
+  m->depth = depth;
+  m->def = def;
+  if (!ok)
+    return 0;
+  fn->name = name;
+  fn->params = params;
+  fn->param_count = count;
+  fn->result = IR_SCALAR_NAT;
+  fn->local_count = s.local_count;
+  fn->body = block_of(&body);
+  fn->heap_words = 0;
+  fn->out_words = 0u;
+  fn->heap_base = 0u;
+  key->building = 0u;
+  if (!heap_block(&fn->body, &fn->heap_words) || fn->heap_words > IR_HEAP_WORDS_MAX)
+    return diag_fail(m->diag, "REFUSE_LOWER", name, "heap use has no static bound");
+  return 1;
+}
+
+/* S10b2 (u2, ruling Q-S10b2-10 (a)): a CALL of the loop step helper for the
+   constructor CTOR of the sealed loop def app V (the list is the last
+   argument of V). OPS has the words of the open arguments of V (lowered one
+   time before the loop, loop_mask order), FIELDS the words of the other
+   fields of CTOR, AT the address of the slot block. The key is a copy of V
+   with no list, thus all lists share one helper for each constructor. */
+static int step_call(Low *l, Buf *b, const Value *v, uint32_t ctor, uint32_t family, uint32_t words,
+                     const IrExpr *const *ops, uint32_t nops, const IrExpr *const *fields, uint32_t nfields,
+                     const IrExpr *at) {
+  Helpers *h = l->helpers;
+  Value *u = arena_alloc(l->m->arena, sizeof *u);
+  const Value **args = arena_alloc(l->m->arena, ((size_t)v->argc + 1u) * sizeof *args);
+  const IrExpr **ws = arena_alloc(l->m->arena, ((size_t)nops + nfields + 1u) * sizeof *ws);
+  IrStmt *s = stmt_new(l, IR_STMT_CALL);
+  uint32_t mask = loop_mask(v);
+  uint32_t k;
+  uint32_t i;
+  if (u == NULL || args == NULL || ws == NULL || s == NULL)
+    return oom(l);
+  if (h == NULL)
+    return internal(l, "a call with no helper table");
+  if (v->argc == 0u || v->argc > HELPER_ARGS_MAX)
+    return closure(l);
+  *u = *v;
+  for (i = 0u; i < v->argc; i++)
+    args[i] = i + 1u < v->argc ? v->args[i] : NULL;
+  u->args = args;
+  k = helper_find(h, OP_ELIM, v->inst, ctor, u, v->argc, mask);
+  if (k < HELPERS_MAX && h->keys[k].building != 0u)
+    return refuse(l, "a helper that calls itself");
+  if (k == HELPERS_MAX && h->count == HELPERS_MAX)
+    return refuse(l, "more than 64 helpers in one module");
+  k = k == HELPERS_MAX ? key_add(h, OP_ELIM, v->inst, ctor, u, v->argc, mask) : k;
+  h->keys[k].flag = HELPER_SLOT;
+  if (h->keys[k].building != 0u &&
+      !step_build(l, k, l->m->defs[v->inst].name, def_value(l->m, v->inst), u, v->argc, ctor, family, words))
+    return 0;
+  for (i = 0u; i < nops; i++)
+    ws[i] = ops[i];
+  for (i = 0u; i < nfields; i++)
+    ws[nops + i] = fields[i];
+  ws[nops + nfields] = at;
+  s->local = local_new(l);
+  s->fields = ws;
+  s->field_count = nops + nfields + 1u;
+  s->callee = k;
+  s->callee_heap = h->fns[k].heap_words;
+  s->callee_flag = HELPER_SLOT;
+  s->mark = local_new(l);
+  return emit(l, b, s);
+}
+
+/* S10b2 (u2, stage D): the sealed loop defs (ruling Q-S10b2-11 (a)) and the
+   name of the family of the acc of each. */
+static const char *const LOOP_DEFS[][2] = {
+    {"f12PowFrom", "Fp12"}, {"millerBits", "MStep"}, {"g2MulBits", "G2P"}, {"pairLoop", "PairAcc"}};
+
+/* S10b2 (u2, stage D): the family with the name NAME, or UINT32_MAX. */
+static uint32_t family_named(const Machine *m, const char *name) {
+  uint32_t found = UINT32_MAX;
+  uint32_t i;
+  for (i = 0u; i < m->family_count; i++)
+    found = found == UINT32_MAX && m->families[i].name != NULL && strcmp(m->families[i].name, name) == 0 ? i
+                                                                                                         : found;
+  return found;
+}
+
+/* S10b2 (u2, stage D): the recursive field of the constructor C, or
+   UINT32_MAX. */
+static uint32_t ctor_rec(const CtorInfo *c) {
+  uint32_t rec = UINT32_MAX;
+  uint32_t k;
+  for (k = 0u; k < c->field_count; k++)
+    rec = c->fields[k].recursive ? k : rec;
+  return rec;
+}
+
+/* S10b2 (u2, stage D): the count of the cons nodes of the closed list V of
+   the family FAM, or UINT32_MAX when V does not end at a nil node. */
+static uint32_t closed_count(const Machine *m, const FamilyInfo *fam, const Value *v) {
+  uint32_t n;
+  uint32_t rec;
+  for (n = 0u; n < UINT32_MAX; n++) {
+    if (v == NULL || !val_is(v, OP_CTOR) || v->inst - fam->first_ctor >= fam->ctor_count)
+      return UINT32_MAX;
+    rec = ctor_rec(&m->ctors[v->inst]);
+    if (rec == UINT32_MAX)
+      return n;
+    v = fam->param_count + rec < v->argc ? v->args[fam->param_count + rec] : NULL;
+  }
+  return UINT32_MAX;
+}
+
+/* S10b2 (u2, stage D): the elim of the sealed loop def app H on the list
+   variable E (the form of step_body), or NULL. */
+static const Value *loop_elim(Low *l, const Value *h, const Value *e) {
+  const Value *f = def_value(l->m, h->inst);
+  const Value *y;
+  uint32_t i;
+  for (i = 0u; i + 1u < h->argc && f != NULL; i++)
+    f = apply_value(l->m, f, h->args[i]);
+  f = f == NULL ? NULL : apply_value(l->m, f, e);
+  f = f != NULL && f->kind == VAL_STUCK && f->op == OP_DEF_APP ? seal_unfold(l->m, f) : f;
+  if (f == NULL || f->kind != VAL_STUCK || f->op != OP_ELIM || f->field == 0u || f->field > l->m->family_count ||
+      f->argc != l->m->families[f->field - 1u].ctor_count + 2u)
+    return NULL;
+  y = f->args[f->argc - 1u];
+  return y->kind == VAL_VAR && y->nat == e->nat ? f : NULL;
+}
+
+/* S10b2 (u2, stage D): the WHILE of the loop on the list family LF. CUR is
+   the local of the node, CONT the local of the condition, FUEL the run
+   limit. The arm of a cons constructor calls its step helper with the open
+   arguments OPS, the words of its other fields and the slot block AT, then
+   moves CUR to the recursive field. The arm of the nil constructor sets
+   CONT to 0. */
+static int loop_walk(Low *l, Buf *b, const Value *h, uint32_t lf, uint32_t cur, uint32_t cont, uint64_t fuel,
+                     const IrExpr *const *ops, uint32_t nops, uint32_t family, uint32_t words, const IrExpr *at) {
+  const FamilyInfo *fam = &l->m->families[lf];
+  IrBlock *arms = arena_alloc(l->m->arena, ((size_t)fam->ctor_count + 1u) * sizeof *arms);
+  const IrExpr **fields;
+  const CtorInfo *c;
+  Buf body = buf_under(b);
+  Buf arm;
+  uint32_t rec;
+  uint32_t n;
+  uint32_t i;
+  uint32_t k;
+  int ok = 1;
+  if (arms == NULL)
+    return oom(l);
+  for (i = 0u; ok && i < fam->ctor_count; i++) {
+    c = &l->m->ctors[fam->first_ctor + i];
+    rec = ctor_rec(c);
+    fields = arena_alloc(l->m->arena, ((size_t)c->field_count + 1u) * sizeof *fields);
+    arm = buf_under(&body);
+    for (k = 0u, n = 0u; fields != NULL && k < c->field_count; k++) {
+      fields[n] = ex_load(l, ex_local(l, cur), 1u + k);
+      n += c->fields[k].recursive ? 0u : 1u;
+    }
+    ok = fields != NULL &&
+         (rec == UINT32_MAX ? set(l, &arm, cont, ex_const(l, 0u))
+                            : step_call(l, &arm, h, fam->first_ctor + i, family, words, ops, nops, fields, n, at) &&
+                                  set(l, &arm, cur, ex_load(l, ex_local(l, cur), 1u + rec)));
+    arms[i] = block_of(&arm);
+  }
+  return ok && st_switch(l, &body, ex_load(l, ex_local(l, cur), 0u), arms, fam->ctor_count) &&
+         st_while(l, b, ex_const(l, fuel), cont, &body);
+}
+
+/* S10b2 (u2, stage D, ruling Q-S10b2-10 (a)): the loop form of the sealed
+   loop def app H applied to the acc ACC of the family FAMILY (WORDS slot
+   words). The open arguments of H are lowered one time. The slot block gets
+   the init acc (host_node). The WHILE walks the list (the last argument of
+   H: a closed list as constructor blocks, or a host list). Then the acc
+   comes back from the slot (acc_node), and the nil case of the elim gets
+   it. The nil case must not use the list. S10b2 (s13): outside a host
+   entry, a list with a closed spine (the last node is the nil node) and
+   run-time fields is also a closed list. */
+static int loop_lower(Low *l, Buf *b, const Value *h, const Value *acc, uint32_t family, uint32_t words,
+                      Operand *out) {
+  Machine *m = l->m;
+  const Value *list = h->args[h->argc - 1u];
+  const Value *e = fresh(l, operand(ex_const(l, 0u)));
+  const Value *f = got(l, e) ? loop_elim(l, h, e) : NULL;
+  const FamilyInfo *fam = f != NULL ? &m->families[f->field - 1u] : NULL;
+  const IrExpr **ops = arena_alloc(m->arena, ((size_t)h->argc + 1u) * sizeof *ops);
+  Operand *zero = arena_alloc(m->arena, (size_t)words * sizeof *zero);
+  const Value *x;
+  const IrExpr *at = NULL;
+  Buf stop = buf_under(b);
+  Buf go = buf_under(b);
+  Operand r;
+  Operand s;
+  uint32_t mask = loop_mask(h);
+  uint32_t nil = UINT32_MAX;
+  uint32_t nils = 0u;
+  uint32_t nops = 0u;
+  uint32_t nodes = 0u;
+  uint32_t closed = val_closed(list, &nodes) != 0 ? 1u : 0u;
+  uint32_t cur = local_new(l);
+  uint32_t cont = local_new(l);
+  uint32_t w = l->watch_count;
+  uint32_t count;
+  uint32_t i;
+  uint64_t fuel;
+  int ok = 1;
+  if (ops == NULL || zero == NULL)
+    return oom(l);
+  if (fam == NULL || w + 1u > LOW_WATCH_MAX)
+    return closure(l);
+  for (i = 0u; i < fam->ctor_count; i++) {
+    nil = ctor_rec(&m->ctors[fam->first_ctor + i]) == UINT32_MAX ? i : nil;
+    nils += ctor_rec(&m->ctors[fam->first_ctor + i]) == UINT32_MAX ? 1u : 0u;
+  }
+  count = closed_count(m, fam, list);
+  closed = closed != 0u || (l->host == 0u && count != UINT32_MAX) ? 1u : 0u;
+  fuel = closed != 0u ? (uint64_t)count + 1u
+                      : (l->host != 0u ? (uint64_t)family_bound(m, f->field - 1u) + 1u : 1u);
+  if (nils != 1u || m->ctors[fam->first_ctor + nil].field_count != 0u || fuel < 2u || fuel > UINT32_MAX)
+    return closure(l);
+  for (i = 0u; ok && i + 1u < h->argc; i++) {
+    ok = open_at(mask, i) == 0u || (lower(l, b, h->args[i], &r) && (ops[nops] = atom(l, b, r.w)) != NULL);
+    nops += open_at(mask, i);
+  }
+  for (i = 0u; i + 1u < words; i++)
+    zero[i] = operand(ex_const(l, 0u));
+  ok = ok && lower(l, b, acc, &r) && (r.w = atom(l, b, r.w)) != NULL && block_ops(l, b, 0u, zero, words - 1u, &s) &&
+       (at = atom(l, b, s.w)) != NULL && host_node(l, b, at, family, NULL, r.w, 0u, 0u, words) &&
+       lower(l, b, list, &r) && set(l, b, cur, r.w) && set(l, b, cont, ex_const(l, 1u)) &&
+       loop_walk(l, b, h, f->field - 1u, cur, cont, fuel, ops, nops, family, words, at) &&
+       (closed != 0u || (emit(l, &stop, stmt_expr(l, IR_STMT_RETURN, ex_const(l, 1u))) &&
+                         st_if(l, b, ex_local(l, cont), &stop, &go))) &&
+       acc_node(l, b, at, family, 0u, 0u, &s);
+  x = ok ? apply_value(m, f->args[1u + nil], fresh(l, s)) : NULL;
+  if (!ok || !got(l, x))
+    return 0;
+  l->watch[w] = (uint32_t)e->nat;
+  l->watch_hit &= ~((uint32_t)1 << w);
+  l->watch_count = w + 1u;
+  ok = lower(l, b, x, out);
+  l->watch_count = w;
+  if (!ok)
+    return 0;
+  return ((l->watch_hit >> w) & 1u) != 0u ? closure(l) : 1;
+}
+
+/* S10b2 (u2, stage D): the sealed def app H applied to MORE. A loop def of
+   LOOP_DEFS with one more argument (the acc) and a slot form of its acc
+   family gets the loop form. Else unfold the def (eval reduces the elim on
+   closed bits, as before the seal), then apply MORE. */
+static int def_more(Low *l, Buf *b, const Value *h, const Value *const *more, uint32_t m, Operand *out) {
+  const char *name = l->m->defs[h->inst].name;
+  const Value *c;
+  uint32_t family = UINT32_MAX;
+  uint32_t i;
+  for (i = 0u; name != NULL && i < sizeof LOOP_DEFS / sizeof LOOP_DEFS[0]; i++)
+    family = strcmp(name, LOOP_DEFS[i][0]) == 0 ? family_named(l->m, LOOP_DEFS[i][1]) : family;
+  if (m == 1u && h->argc >= 2u && family != UINT32_MAX && acc_words(l->m, family) != 0u)
+    return loop_lower(l, b, h, more[0], family, acc_words(l->m, family), out);
+  for (c = seal_unfold(l->m, h), i = 0; i < m && c != NULL; i++)
+    c = apply_value(l->m, c, more[i]);
+  return got(l, c) && lower(l, b, c, out);
 }
 
 /* S9a (D39): a count above the bound BOUND in the local K gives the status
@@ -2683,7 +3198,10 @@ int lower_program(Machine *m, IrProgram *prog) {
   memset(h, 0, sizeof *h);
   for (i = 0; i < m->def_count; i++) {
     m->fuel = EVAL_FUEL_STEPS;
-    entry = m->defs[i].origin == ORIGIN_PROGRAM && entry_of(m, m->defs[i].type, &e) && !e.result_option;
+    entry = m->defs[i].origin == ORIGIN_PROGRAM ? entry_of(m, m->defs[i].type, &e) : 0;
+    if (entry < 0)
+      return diag_fail(m->diag, "ENTRY_PARAMS", m->defs[i].name, "the entry has more than %u parameters", ENTRY_PARAMS_MAX);
+    entry = entry && !e.result_option;
     if (entry && !lower_entry(m, i, &e, &funcs[n], h))
       return 0;
     n += entry ? 1u : 0u;

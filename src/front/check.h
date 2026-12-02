@@ -18,6 +18,11 @@
    host list. An element of Sigs is 40 words (Key 16, Sig 24). A list family
    with wider elements is no host list. */
 #define ENTRY_LIST_WORDS_MAX 40u
+/* S10b2 (u2, ruling Q-S10b2-9 (a)): the limits of the slot of a loop acc
+   only (acc_words, acc_nest_words). The entry limits above do not change.
+   The acc MStep is 145 words, with a Fe field at the depth 4. */
+#define ACC_SLOT_WORDS_MAX 256u
+#define ACC_NEST_DEPTH_MAX 6u
 typedef struct {
   uint32_t param_count;
   int param_flag[ENTRY_PARAMS_MAX];
@@ -66,7 +71,8 @@ int check_program(Arena *arena, const DeclList *decls, Machine *m, Diag *diag, C
    laws_total adds the failing program decl when its kernel code is
    REFUSE_LAW. */
 int check_program_progress(Arena *arena, const DeclList *decls, Machine *m, Diag *diag, CheckMode mode, CheckProgress *progress);
-/* Returns 1 when TYPE is the type of an entry. */
+/* Returns 1 when TYPE is the type of an entry, 0 when it is not, or -1 when
+   the parameter count is above ENTRY_PARAMS_MAX (ruling Q-S10b2-7 (a)). */
 int entry_of(Machine *m, const Value *type, Entry *out);
 
 /* S9a (D4): the bound of the list family FAMILY, or 0 (no bound). */
@@ -87,6 +93,16 @@ HostSlot host_slot(const Machine *m, const CtorInfo *c, uint32_t k, const Value 
 /* S10a (u2): the count of the out words of a field of the family FAMILY at
    the depth DEPTH, or 0 (no out form). */
 uint32_t host_nest_words(const Machine *m, uint32_t family, uint32_t depth);
+
+/* S10b2 (u2, ruling Q-S10b2-9 (a)): the walk of host_nest_words with the
+   slot limits: the words of a field of the family FAMILY at the depth DEPTH
+   in the slot of a loop acc, or 0 (no slot form). */
+uint32_t acc_nest_words(const Machine *m, uint32_t family, uint32_t depth);
+
+/* S10b2 (u2, ruling Q-S10b2-9 (a)): the words of the slot of a loop acc of
+   the family FAMILY (the host form: the tag word, then the words of the
+   widest constructor), or 0 (no slot form). */
+uint32_t acc_words(const Machine *m, uint32_t family);
 /* Evaluates the definition NAME on ARGS and prints the result. Returns 0, 1
    after a diagnostic, or 2 after an EVAL_ARGS diagnostic. */
 int eval_command(Machine *m, const char *name, char *const *args, int arg_count, FILE *out, FILE *err);

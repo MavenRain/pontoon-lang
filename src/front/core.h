@@ -340,8 +340,9 @@ typedef struct {
   int law_only;
 } DefInfo;
 
-/* Q-S8b2-2 (a): the maximum count of sealed defs (eval.c SEALED_DEFS). */
-#define SEAL_MAX 8u
+/* Q-S8b2-2 (a): the maximum count of sealed defs (eval.c SEALED_DEFS).
+   S10b2 (USER ruling Q-S10b2-11 (a)): 8 -> 16 for the 4 loop defs. */
+#define SEAL_MAX 16u
 
 /* Q-S8b2-2 (a): the maximum count of rows in the seal memo. */
 #define SEAL_MEMO_MAX 256u

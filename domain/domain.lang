@@ -517,6 +517,16 @@ family Fp12 := fp12 (f12a : Fp6) (f12b : Fp6)
 family Pt2 := pt2 (p2X : Fp2) (p2Y : Fp2)
 family G2P := g2p (g2X : Fp2) (g2Y : Fp2) (g2Z : Fp2)
 family PairList := plEnd | plPair (plP : Pt1) (plQ : Pt2) (plNext : PairList)
+-- S10b2 (u3, ruling Q-S10b2-5 (a)): G1s and G2s are the host lists of
+-- pairCheckT1 (domain/t1.lang). Each has the bound 16 (check.c LIST_BOUNDS).
+-- A G2s node holds X and Y of a Pt2 as two Fp2 fields (ruling Q-S10b2-15 (a)).
+-- host_sum (check.c) refuses a nested node above ENTRY_OUT_WORDS_MAX 24 words.
+-- A Pt2 is 32 words; an Fp2 is 16 words.
+family G1s := g1Nil | g1Cons (g1Head : Pt1) (g1Tail : G1s)
+family G2s := g2Nil | g2Cons (g2HeadX : Fp2) (g2HeadY : Fp2) (g2Tail : G2s)
+-- PairAcc is the acc of pairLoop: paFail after an invalid point, else paRun
+-- with the product of the Miller loop values (ruling Q-S10b2-12 (a)).
+family PairAcc := paFail | paRun (paF : Fp12)
 def jacZero : Jac := jac feZero feZero feZero
 -- p1Eq p q is inr unit when the coordinates of p and q are equal. For
 -- canonical points, this is the point equality.
@@ -1043,15 +1053,19 @@ def g2ValidB : FeMod -> FeBits -> Pt2 -> Sum Unit Unit :=
 def g2Valid : FeMod -> Pt2 -> Sum Unit Unit := fun (md : FeMod) (q : Pt2) => g2ValidB md bnRBits q
 -- pairCheck md l is inr unit when each point of l is valid and the product of
 -- the pairings e(P_i, Q_i) is 1. A pair with a point at infinity gives 1.
--- One Miller loop for each pair, then one final exponentiation.
-def pairLoop : FeMod -> FeBits -> FeBits -> FeBits -> PairList -> Fp12 -> Sum Unit Unit :=
-  fun (md : FeMod) (ab : FeBits) (xb : FeBits) (rb : FeBits) (l : PairList) => elim (fun (k : PairList) => Fp12 -> Sum Unit Unit)
-    (fun (acc : Fp12) => f12IsOne md (finalExpB md xb acc))
-    (fun (p : Pt1) (q : Pt2) (k : PairList) (ih : Fp12 -> Sum Unit Unit) => fun (acc : Fp12) =>
-      either (fun (u : Unit) => feNo)
-        (fun (u : Unit) => either (fun (v : Unit) => ih (f12Mul md acc (millerB md ab p q))) (fun (v : Unit) => ih acc) (sOr (p1IsInf p) (p2IsInf q)))
-        (sAnd (g1Valid md p) (g2ValidB md rb q))) l
-def pairCheck : FeMod -> PairList -> Sum Unit Unit := fun (md : FeMod) (l : PairList) => pairLoop md bnAteBits bnXBits bnRBits l (f12One md)
+-- One Miller loop for each pair, then one final exponentiation. The cons arm
+-- of pairLoop is ih X, the loop form (ruling Q-S10b2-12 (a)): X is paFail
+-- after an invalid point, and paFail stays paFail to the end of the list.
+def pairLoop : FeMod -> FeBits -> FeBits -> FeBits -> PairList -> PairAcc -> Sum Unit Unit :=
+  fun (md : FeMod) (ab : FeBits) (xb : FeBits) (rb : FeBits) (l : PairList) => elim (fun (k : PairList) => PairAcc -> Sum Unit Unit)
+    (fun (acc : PairAcc) => elim (fun (a : PairAcc) => Sum Unit Unit) feNo (fun (f : Fp12) => f12IsOne md (finalExpB md xb f)) acc)
+    (fun (p : Pt1) (q : Pt2) (k : PairList) (ih : PairAcc -> Sum Unit Unit) => fun (acc : PairAcc) =>
+      ih (elim (fun (a : PairAcc) => PairAcc) paFail
+        (fun (f : Fp12) => either (fun (u : Unit) => paFail)
+          (fun (u : Unit) => either (fun (v : Unit) => paRun (f12Mul md f (millerB md ab p q))) (fun (v : Unit) => paRun f) (sOr (p1IsInf p) (p2IsInf q)))
+          (sAnd (g1Valid md p) (g2ValidB md rb q)))
+        acc)) l
+def pairCheck : FeMod -> PairList -> Sum Unit Unit := fun (md : FeMod) (l : PairList) => pairLoop md bnAteBits bnXBits bnRBits l (paRun (f12One md))
 def scOnCurve : Pt1 -> Sum Unit Unit :=
   fun (p : Pt1) => (fun (q : Pt1) => feEq (feMulC fpMod (p1Y q) (p1Y q)) (feAdd fpMod (feMulC fpMod (feMulC fpMod (p1X q) (p1X q)) (p1X q)) (feToMont fpMod (fe 3w 0w 0w 0w 0w 0w 0w 0w)))) (ptToMont fpMod p)
 def scValid : Pt1 -> Sum Unit Unit :=
@@ -1895,6 +1909,51 @@ def dgShare : Fe -> Nat -> Fe -> Fe :=
       (hsMsg (natFe 13) hid (natFe idx))
       (feToMont frMod cm) feZero
 def htInc : Height -> Height := fun (h : Height) => option h (fun (x : Height) => x) (htAdd h (heightOf 1))
+-- S10b2 (u3, form (2r)): pairCheckG is pairCheck over the host lists G1s and
+-- G2s. The coordinates at the boundary are canonical; pairStep checks that
+-- each raw coordinate is below the modulus before feToMont, and binds q and
+-- the Montgomery words with elim so the lowering runs g2At and each feToMont
+-- one time for each step. The Miller product is commutative, thus the order
+-- of the pairs is free. pairFold is a right fold over G1s: the node p with
+-- the tail k pairs with the node of G2s whose tail has the same length
+-- (g2At). If the counts are equal, the two nodes have the same index. A count
+-- mismatch gives no and does not run the fold (ruling Q-S10b2-6 (a)). Two
+-- empty lists give yes (EIP-197). g2At gives the point at infinity only on a
+-- count mismatch. These defs come after htInc because they use Height.
+def g1Len : G1s -> Height := fun (a : G1s) => elim (fun (t : G1s) => Height) (heightOf 0) (fun (p : Pt1) (k : G1s) (ih : Height) => htInc ih) a
+def g2Len : G2s -> Height := fun (b : G2s) => elim (fun (t : G2s) => Height) (heightOf 0) (fun (x : Fp2) (y : Fp2) (r : G2s) (ih : Height) => htInc ih) b
+def g2At : G2s -> Height -> Pt2 :=
+  fun (b : G2s) (c : Height) => elim (fun (t : G2s) => Pt2) (pt2 f2Zero f2Zero)
+    (fun (x : Fp2) (y : Fp2) (r : G2s) (ih : Pt2) => either (fun (u : Unit) => ih) (fun (u : Unit) => pt2 x y) (htEq (g2Len r) c)) b
+def pairFe : Fe -> (Fe -> PairAcc) -> PairAcc :=
+  fun (x : Fe) (k : Fe -> PairAcc) => elim (fun (z : Fe) => PairAcc) (fun (w0 w1 w2 w3 w4 w5 w6 w7 : Word) => k (fe w0 w1 w2 w3 w4 w5 w6 w7)) x
+def pairStep : FeMod -> FeBits -> FeBits -> Pt1 -> Pt2 -> PairAcc -> PairAcc :=
+  fun (md : FeMod) (ab : FeBits) (rb : FeBits) (p : Pt1) (q : Pt2) (acc : PairAcc) => elim (fun (a : PairAcc) => PairAcc) paFail
+    (fun (f : Fp12) => elim (fun (t : Pt2) => PairAcc)
+      (fun (qx qy : Fp2) => either (fun (u : Unit) => paFail)
+        (fun (u : Unit) =>
+          pairFe (feToMont md (p1X p)) (fun (px : Fe) =>
+          pairFe (feToMont md (p1Y p)) (fun (py : Fe) =>
+          pairFe (feToMont md (f2a qx)) (fun (qxa : Fe) =>
+          pairFe (feToMont md (f2b qx)) (fun (qxb : Fe) =>
+          pairFe (feToMont md (f2a qy)) (fun (qya : Fe) =>
+          pairFe (feToMont md (f2b qy)) (fun (qyb : Fe) =>
+            either (fun (v : Unit) => paFail)
+              (fun (v : Unit) => either (fun (w : Unit) => paRun (f12Mul md f (millerB md ab (pt1 px py) (pt2 (fp2 qxa qxb) (fp2 qya qyb)))))
+                (fun (w : Unit) => paRun f)
+                (sOr (p1IsInf (pt1 px py)) (p2IsInf (pt2 (fp2 qxa qxb) (fp2 qya qyb)))))
+              (sAnd (g1Valid md (pt1 px py)) (g2ValidB md rb (pt2 (fp2 qxa qxb) (fp2 qya qyb)))))))))))
+        (sAnd (sAnd (feBelowMod md (p1X p)) (feBelowMod md (p1Y p))) (p2Below md (pt2 qx qy))))
+      q)
+    acc
+def pairFold : FeMod -> FeBits -> FeBits -> G2s -> G1s -> PairAcc :=
+  fun (md : FeMod) (ab : FeBits) (rb : FeBits) (b : G2s) (a : G1s) => elim (fun (t : G1s) => PairAcc) (paRun (f12One md))
+    (fun (p : Pt1) (k : G1s) (ih : PairAcc) => pairStep md ab rb p (g2At b (g1Len k)) ih) a
+def pairCheckG : FeMod -> G1s -> G2s -> Sum Unit Unit :=
+  fun (md : FeMod) (a : G1s) (b : G2s) => either (fun (u : Unit) => sNo)
+    (fun (u : Unit) => elim (fun (x : PairAcc) => Sum Unit Unit) feNo (fun (f : Fp12) => f12IsOne md (finalExpB md bnXBits f))
+      (pairFold md bnAteBits bnRBits b a))
+    (htEq (g1Len a) (g2Len b))
 def shAddD : Shares -> Shares -> Shares := fun (a b : Shares) => option a (fun (n : Shares) => n) (shAdd a b)
 -- The certificate (Q-S8-1 (a)). sgOk is the Schnorr check of the signature
 -- on the message e (S8b2). ctCount m e c counts each member of m once when

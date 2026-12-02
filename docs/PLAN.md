@@ -20,7 +20,7 @@ request, the route, the slices and the open questions. "design sec N" is
 section N of `design/DESIGN.md`. A reading that is not ruled stays a
 recommendation.
 
-Status: S10b1 DONE (2026-11-30): `langc build` lowers the T1 entries `attestT1`, `quoteT1`, `mpcCertT1` and `govAmendT1` of `domain/t1.lang` to the T1 module (Q-S10b-4 (a)). A domain def on run-time arguments lowers to a helper function of the module, and the IR calls it (Q-S10b-1 (a)). The host form has 24 out words, and the lists start at byte 192 (Q-S10b-3 (a), Q-S10b-11 (a)). A list element has at most 40 words, and `Members` and `Sigs` have the bound 16 (Q-S10b-9 (a), Q-S10b-10 (a)). `govAmendT1` gives the verdict tag and the `Reason` (Q-S10b-2 (a)). `langc build` refuses a function with more than 50000 Wasm locals or a body above 7654321 bytes (Q-S10b-16 (a)). A refused build prints 1 stderr line and leaves no output file (Q-S10b-17 (a)). The gate compares 621 rows with the C oracle `build/cryptotool`, and it has 40 t1 rows and 24 hostlist rows. S10b2 is next (Q-S10b-4 (a)). S10a DONE (2026-11-25): `langc build` lowers the T1 entries `swapT1`, `releaseT1` and `refundT1` of `domain/t1.lang` to one Wasm module in the host form (Q-S10-1 (a)). The module exports its memory. The host writes each list argument in the host region: a count word, then at most 1024 element words. An entry returns the status 1 for a count above 1024, and it writes the result to the out words. Each loop has a static count or a bounded walk, thus the module has no fuel (Q-S10-2 (a)). S10b and S10c are next (Q-S10-3 (a)). S9 DONE (2026-11-22): `langc` gives the refusal codes of section 7. The kernel maps its codes at each site, and the text line ends with ` (kernel K)` when the kernel code K is not the code (Q-S9-1 (a)). A guest program that names `Seed`, `seed8`, `sd0` to `sd7` or `sdExpand` gets `REFUSE_WORD` (Q-S9-2 (a)). `langc check --json` prints one JSON line with the diagnostic, its fix hint and the progress counts (Q-S9-3 (a)), and `langc fmt [--check]` prints the canonical text of a program (Q-S9-4 (a)). S8d DONE (2026-11-14): the domain prelude has ChaCha20 on `Word` (a port of the gavel-lang block, Q-S8d-1 (a)), the type `Seed` with the expander `sdExpand` (Q-S8d-2 (a)), and the MPC output check `mpcCert`, a t-of-n certificate on the message `mpcMsg` (Q-S8d-3 (b)). The gate compares 597 rows with the C oracle `build/cryptotool`, and `test/eval/expect.txt` has 314 rows. S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S10 (the T1 lowering to one Wasm module).
+Status: S10b2a DONE (2026-12-02): `langc build` lowers `pairCheckT1` of `domain/t1.lang` to the T1 module (Q-S10b2-3 (a)). A fold over a closed bit list or a host list with a first-order accumulator lowers to an IR loop with def-keyed step helpers (`f12PowFrom`, `millerBits`, `g2MulBits`, `pairLoop`; Q-S10b2-1 (a), Q-S10b2-10 (a), Q-S10b2-11 (a)), a caller-allocated accumulator slot written by `IR_STMT_PUT` with heap mark reset (Q-S10b2-8 (a), Q-S10b2-9 (a): `ACC_SLOT_WORDS_MAX` 256, `ACC_NEST_DEPTH_MAX` 6), `PairAcc` in `pairLoop` (Q-S10b2-12 (a)), pairing arithmetic helpers (`f12Mul`, `f12Inv`, `mDblS`, `mAddS`; Q-S10b2-13 (a)), `SEAL_MAX` 16 and `HELPERS_MAX` 64 (Q-S10b2-14 (a)). The host lists `G1s` and `G2s` have the bound 16 (Q-S10b2-2 (a), Q-S10b2-5 (a)), with `G2s` split into two `Fp2` fields `g2HeadX` and `g2HeadY` (Q-S10b2-15 (a)). `pairCheckT1` takes canonical coordinates, gives `Amount` 0 on a count mismatch and `Amount` 1 on empty lists (Q-S10b2-6 (a)). An entry with more than 64 parameters gets `ENTRY_PARAMS` (Q-S10b2-7 (a)). The gate has 8 ir refusals, 51 diff and 8 golden t1 rows, 34 hostlist rows and 621 C oracle rows; 12 of 12 mutants are KILLED. S10b2b (`g16VerifyT1`) is next (Q-S10b2-3 (a)). S10b1 DONE (2026-11-30): `langc build` lowers the T1 entries `attestT1`, `quoteT1`, `mpcCertT1` and `govAmendT1` of `domain/t1.lang` to the T1 module (Q-S10b-4 (a)). A domain def on run-time arguments lowers to a helper function of the module, and the IR calls it (Q-S10b-1 (a)). The host form has 24 out words, and the lists start at byte 192 (Q-S10b-3 (a), Q-S10b-11 (a)). A list element has at most 40 words, and `Members` and `Sigs` have the bound 16 (Q-S10b-9 (a), Q-S10b-10 (a)). `govAmendT1` gives the verdict tag and the `Reason` (Q-S10b-2 (a)). `langc build` refuses a function with more than 50000 Wasm locals or a body above 7654321 bytes (Q-S10b-16 (a)). A refused build prints 1 stderr line and leaves no output file (Q-S10b-17 (a)). The gate compares 621 rows with the C oracle `build/cryptotool`, and it has 40 t1 rows and 24 hostlist rows. S10b2 is next (Q-S10b-4 (a)). S10a DONE (2026-11-25): `langc build` lowers the T1 entries `swapT1`, `releaseT1` and `refundT1` of `domain/t1.lang` to one Wasm module in the host form (Q-S10-1 (a)). The module exports its memory. The host writes each list argument in the host region: a count word, then at most 1024 element words. An entry returns the status 1 for a count above 1024, and it writes the result to the out words. Each loop has a static count or a bounded walk, thus the module has no fuel (Q-S10-2 (a)). S10b and S10c are next (Q-S10-3 (a)). S9 DONE (2026-11-22): `langc` gives the refusal codes of section 7. The kernel maps its codes at each site, and the text line ends with ` (kernel K)` when the kernel code K is not the code (Q-S9-1 (a)). A guest program that names `Seed`, `seed8`, `sd0` to `sd7` or `sdExpand` gets `REFUSE_WORD` (Q-S9-2 (a)). `langc check --json` prints one JSON line with the diagnostic, its fix hint and the progress counts (Q-S9-3 (a)), and `langc fmt [--check]` prints the canonical text of a program (Q-S9-4 (a)). S8d DONE (2026-11-14): the domain prelude has ChaCha20 on `Word` (a port of the gavel-lang block, Q-S8d-1 (a)), the type `Seed` with the expander `sdExpand` (Q-S8d-2 (a)), and the MPC output check `mpcCert`, a t-of-n certificate on the message `mpcMsg` (Q-S8d-3 (b)). The gate compares 597 rows with the C oracle `build/cryptotool`, and `test/eval/expect.txt` has 314 rows. S8c2b DONE (2026-11-12): the 6 pontoon Noir circuits (Q-S8c2-3 (c)) have golden proofs in `test/noir/t2/`. Each circuit has one public input, the `hsMsg` digest of its checker inputs (Q-S8c2-4). The gate checks the 6 proofs and compares 559 rows with the C oracle `build/cryptotool`. S8c2a DONE (2026-11-11): the C oracle `build/cryptotool` has the `noir` mode, the C Groth16 check of a Noir proof (a port of the gavel-lang code, Q-S8c2-1 (b)). The gate checks the 4 gavel-lang golden proofs in `test/noir/` and compares the 14 `elig` defs of the `noir` mode with `test/crypto/g16.lang`. S8c DONE (2026-11-11): the domain prelude has the BN254 pairing (G2, the tower to `Fp12`, the Miller loop and the final exponentiation) and the Groth16 verifier `g16Verify` (Q-S8c-1 (a)). The kernel has the native `pairCheckC` with the point checks of Q-S8c-4 (a), and each declaration starts with the full fuel of 40000000 steps (Q-S8c-4 (a)). The gate compares 506 rows with the C oracle `build/cryptotool` (section 4). Next: S10 (the T1 lowering to one Wasm module).
 
 ## 1. Rulings and questions
 
@@ -167,6 +167,21 @@ Status: S10b1 DONE (2026-11-30): `langc build` lowers the T1 entries `attestT1`,
 | 2026-11-29 | Q-S10b-16 (a) "(a) wasm.c slot reuse (Recommended)" and "Yes, refuse at build (Recommended)": the Wasm writer gives each IR local a Wasm local by its live interval. `langc build` refuses a function with more than 50000 Wasm locals (`WASM_LOCALS`) or a body above 7654321 bytes (`WASM_BODY`). These are engine limits of V8, not caps of the language. Edits: `docs/host/README.md`. | USER, S10b |
 | 2026-11-29 | Q-S10b-17 (a) "(a) Fix in main.c": a refused build prints only the line of its refusal and removes the output file. Edits: `docs/host/README.md`. | USER, S10b |
 | 2026-11-30 | Q-S10b-19 (b): a refused build does not remove an output path that starts with `/dev/`. Edits: `docs/host/README.md`. | USER, S10b |
+| 2026-11-30 | Q-S10b2-1 (a) "Loop helpers (Recommended)": a fold over a closed bit list or a host list with a first-order accumulator lowers to an IR loop whose step is a helper call with a heap mark reset. Edits: section 12, `docs/host/README.md`. | USER, S10b2 |
+| 2026-11-30 | Q-S10b2-2 (a) "Split host lists (Recommended)": new host-list families `G1s` (16 words) and `G2s` (32 words); `pairCheckT1` takes `G1s` and `G2s` and returns `Amount` (1 yes, 0 no); `g16VerifyT1` takes proof and pubs as host lists with a closed vk. Edits: section 12, `docs/host/README.md`. | USER, S10b2 |
+| 2026-11-30 | Q-S10b2-3 (a) "S10b2a pair, b g16 (Recommended)": cut S10b2 into S10b2a (the loop form, the pairing helpers, `G1s` and `G2s`, `pairCheckT1` and rows) and S10b2b (`g16VerifyT1` and rows), each with its own gate and commit. Edits: section 12. | USER, S10b2 |
+| 2026-11-30 | Q-S10b2-4 (a) "Check in u1, then ask (Recommended)": u1 reads `entry_of` read-only for the silent drop above `ENTRY_PARAMS_MAX` 64; the fix gets its own question (`Q-S10b2-7`). | USER, S10b2 |
+| 2026-12-01 | Q-S10b2-5 (a) "16 (Recommended)": `LIST_BOUNDS` gets `G1s` 16 and `G2s` 16 (same as `Members` and `Sigs`). Edits: `docs/host/README.md`. | USER, S10b2 |
+| 2026-12-01 | Q-S10b2-6 (a) "Differ = no, empty = yes (Recommended)": a count mismatch in `pairCheckT1` gives `Amount` 0 in the guest language (no new host status path), and two empty lists give `Amount` 1 (EIP-197). Edits: `docs/host/README.md`. | USER, S10b2 |
+| 2026-12-01 | Q-S10b2-7 (a) "Refuse above the cap (Recommended)": refuse with `ENTRY_PARAMS` (`src/front/codes.c`) when the `entry_of` loop stops at `ENTRY_PARAMS_MAX` 64 with a `VAL_PI` left and all 64 params of entry types; add an ir refusal row. Cap stays 64; no 0-entry refusal. Edits: `docs/host/README.md`. | USER, S10b2 |
+| 2026-12-01 | Q-S10b2-8 (a) "Out slot param (Recommended)": the caller allocates the loop accumulator slot once before the loop and passes its address; the step helper copies the acc in, computes and writes the slot back (`IR_STMT_PUT`); the mark reset stays at the call node (kept per step 0). | USER, S10b2 |
+| 2026-12-01 | Q-S10b2-9 (a) "New slot limits (Recommended)": loop accumulator slots use `ACC_SLOT_WORDS_MAX` 256 and `ACC_NEST_DEPTH_MAX` 6 (`acc_words`, `acc_nest_words`); the entry caps (`ENTRY_OUT_WORDS_MAX` 24, depth 3) do not change. | USER, S10b2 |
+| 2026-12-01 | Q-S10b2-10 (a) "Def-keyed step": each loop step helper is keyed on the domain def (`f12PowFrom`, `millerBits`, `g2MulBits`, `pairLoop`) through the `helper_call` mask form; closed args stay in the key and open args become params before the slot address. | USER, S10b2 |
+| 2026-12-01 | Q-S10b2-11 (a) "Seal the 4 loop defs (Recommended)": add `f12PowFrom`, `millerBits`, `g2MulBits` and `pairLoop` to `SEALED_DEFS` (`src/front/eval.c`) and raise `SEAL_MAX` from 8 to 16 (`src/front/core.h`). | USER, S10b2 |
+| 2026-12-01 | Q-S10b2-12 (a) "Rewrite pairLoop with PairAcc": add `PairAcc := paFail | paRun (paF : Fp12)` in `domain/domain.lang` so the cons arm of `pairLoop` is `ih X` (the loop form). | USER, S10b2 |
+| 2026-12-01 | Q-S10b2-13 (a) "Pairing arithmetic in helpers": add `f12Mul`, `f12Inv`, `mDblS` and `mAddS` to `SEALED_DEFS` and `HELPER_DEFS` so loop bodies stay below `WASM_BODY_BYTES_MAX` with no cap change. | USER, S10b2 |
+| 2026-12-01 | Q-S10b2-14 (a) "Raise to 64 (Recommended)": raise `HELPERS_MAX` from 32 to 64 (`src/front/lower.c`). | USER, S10b2 |
+| 2026-12-02 | Q-S10b2-15 (a) "Split the G2s element": `family G2s := g2Nil | g2Cons (g2HeadX : Fp2) (g2HeadY : Fp2) (g2Tail : G2s)` so each nested node is 16 words (within `ENTRY_OUT_WORDS_MAX` 24; element 32 words within `ENTRY_LIST_WORDS_MAX` 40; same wire layout X then Y). The ruling names `g2X` and `g2Y` clash with `G2P` under rule R4 (`REFUSE_NAME`), and USER confirmed `g2HeadX` and `g2HeadY` on 2026-12-02. Edits: `docs/host/README.md`. | USER, S10b2 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -689,6 +704,47 @@ Q-S10b-16, and 14a is Q-S10b-17.
 - Q-S10b-21 The proof of the heap refusal of a helper in
   `src/front/lower.c`. RULED (a): a read of the code is the proof; no
   gate row.
+- Q-S10b2-1 The loop form for pairing folds. (a) Lower a fold over a
+  closed bit list or host list with a first-order acc to an IR loop with
+  step helpers and heap mark reset. RULED (a).
+- Q-S10b2-2 The entry form of `pairCheckT1` and `g16VerifyT1`. (a) Split
+  host lists `G1s` and `G2s` for `pairCheckT1` (`Amount` result), proof
+  and pubs host lists with a closed vk for `g16VerifyT1`. RULED (a).
+- Q-S10b2-3 The S10b2 cut. (a) S10b2a = loop form, pairing helpers, `G1s`
+  and `G2s`, `pairCheckT1` and rows; S10b2b = `g16VerifyT1` and rows.
+  RULED (a).
+- Q-S10b2-4 The silent drop above `ENTRY_PARAMS_MAX` 64 (probe B3). (a)
+  Check `entry_of` read-only in u1, then ask. RULED (a).
+- Q-S10b2-5 The bound of `G1s` and `G2s`. (a) 16 (`LIST_BOUNDS`, same as
+  `Members` and `Sigs`). RULED (a).
+- Q-S10b2-6 The count rule of `pairCheckT1`. (a) Differ gives `Amount` 0
+  in the guest language; two empty lists give `Amount` 1 (EIP-197). RULED
+  (a).
+- Q-S10b2-7 The B3 fix in `entry_of`. (a) Refuse with `ENTRY_PARAMS`
+  above 64 entry-typed parameters; cap stays 64; no 0-entry refusal.
+  RULED (a).
+- Q-S10b2-8 The accumulator form of a loop step helper. (a) Out-slot
+  address parameter (`IR_STMT_PUT`), copy-in, write-back and mark reset
+  at the call node. RULED (a).
+- Q-S10b2-9 The limits of the loop accumulator slot. (a) Separate slot
+  limits `ACC_SLOT_WORDS_MAX` 256 and `ACC_NEST_DEPTH_MAX` 6; entry caps
+  do not change. RULED (a).
+- Q-S10b2-10 The key of a loop step helper. (a) Def-keyed step through
+  the `helper_call` mask form. RULED (a).
+- Q-S10b2-11 Keeping the 4 loop defs as `OP_DEF_APP` at lowering. (a)
+  Seal `f12PowFrom`, `millerBits`, `g2MulBits` and `pairLoop` and raise
+  `SEAL_MAX` from 8 to 16. RULED (a).
+- Q-S10b2-12 The `pairLoop` cons arm. (a) Rewrite `pairLoop` with
+  `PairAcc` so the cons arm is `ih X`. RULED (a).
+- Q-S10b2-13 The loop body size against `WASM_BODY_BYTES_MAX`. (a) Put
+  `f12Mul`, `f12Inv`, `mDblS` and `mAddS` in `SEALED_DEFS` and
+  `HELPER_DEFS`; no cap change. RULED (a).
+- Q-S10b2-14 The helper count cap. (a) Raise `HELPERS_MAX` from 32 to 64.
+  RULED (a).
+- Q-S10b2-15 `Pt2` (32 words) above `ENTRY_OUT_WORDS_MAX` 24 in
+  `host_sum`. (a) Split the `G2s` element into two `Fp2` fields (16 words
+  each, same wire X then Y); names `g2HeadX` and `g2HeadY` confirmed by
+  USER because `g2X` and `g2Y` clash with `G2P` (rule R4). RULED (a).
 
 ## 2. The reading of R0: no runtime error
 
@@ -1350,7 +1406,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S9 | Refusal codes (the kernel code map, Q-S4-1 (a), Q-S9-1 (a)), the 11 seed names (Q-S9-2 (a)), `check --json` (Q-S9-3 (a)), `langc fmt` (Q-S9-4 (a)); the plan is below this table | DONE |
 | S10a | T1 lowering, part 1 (Q-S10-1 (a) to Q-S10-4 (a)): the run-time `elim` of a family value, the bounded walk, the lists of the host form with the bound 1024 and the status 1, the out words, the memory export, the T1 entries `swapT1`, `releaseT1` and `refundT1` of `domain/t1.lang`, the t1 and hostlist rows | DONE |
 | S10b1 | T1 lowering, part 2, first commit (Q-S10b-1 to Q-S10b-21): the IR call and the helper functions (Q-S10b-1 (a)), the prelude of `mpcCert` and `govAmend` in Wasm, 24 out words and the host region at byte 192 (Q-S10b-3 (a)), the host lists with elements of k words and their bounds (Q-S10b-9 (a) to Q-S10b-11 (a)), the T1 entries `attestT1`, `quoteT1`, `mpcCertT1` and `govAmendT1` (Q-S10b-2 (a), Q-S10b-4 (a)), the slot reuse and the engine limits (Q-S10b-16 (a)), the refused build with no output file (Q-S10b-17 (a), Q-S10b-19 (b)), the t1 and hostlist rows | DONE |
-| S10b2 | T1 lowering, part 2, second commit (Q-S10b-4 (a)): `pairCheck` and `g16Verify` in Wasm | NEXT |
+| S10b2a | T1 lowering, part 2, second commit (Q-S10b2-1 to Q-S10b2-15): the loop form with out-slot step helpers (`IR_STMT_PUT`, `ACC_SLOT_WORDS_MAX` 256, `ACC_NEST_DEPTH_MAX` 6, `SEAL_MAX` 16, `HELPERS_MAX` 64), `PairAcc` in `pairLoop`, the pairing arithmetic helpers (`f12Mul`, `f12Inv`, `mDblS`, `mAddS`), the c9 closed-spine fix, `G1s` and `G2s` (bound 16, split `Fp2` fields `g2HeadX` and `g2HeadY`), `pairCheckG` (form (2r) after `htInc`, canonical check before `feToMont`) and `pairCheckT1`, the `ENTRY_PARAMS` refusal above 64 parameters, the t1/hostlist/ir refusal rows | DONE |
+| S10b2b | T1 lowering, part 2, third commit (Q-S10b2-3 (a)): `g16VerifyT1` in Wasm (`vk_x` through `ptMulC`, proof and pubs host lists, closed vk, rows) | NEXT |
 | S10c | T1 lowering, part 3 (Q-S10-3 (a)): `govReplay` on a `Log` of run-time size as a T1 entry | |
 | S11 | `pontoond`: interpreter, log replay (Q-S0-27 (a)). No crypto code (Q-S0-25 (b)) | |
 | S12 | T5 JSON report | |
@@ -1477,6 +1534,43 @@ The S9 plan (Q-S9-1 (a) to Q-S9-4 (a)), DONE 2026-11-22:
   application. M20 was LIVE, because the row `fmt_dump` compares two
   dumps from the same function. S9 adds the row `dump_differs` to
   `test/fronttool.c`, and this row kills M20.
+
+The S10b2a summary (Q-S10b2-1 to Q-S10b2-15), DONE 2026-12-02:
+
+- u2 (loop form): `loop_lower` in `src/front/lower.c` lowers a fold over a
+  closed bit list or a host list with a first-order accumulator in a
+  caller-allocated slot (`IR_STMT_PUT` in `src/ir.h` and `src/wasm.c`;
+  Q-S10b2-8 (a), Q-S10b2-9 (a)). The c9 fix lets `closed_count` count a
+  list whose spine is closed even when its element fields are run-time
+  values outside a host entry. `SEALED_DEFS` gains `f12PowFrom`,
+  `millerBits`, `g2MulBits`, `pairLoop`, `f12Mul`, `f12Inv`, `mDblS` and
+  `mAddS` (`SEAL_MAX` 16; Q-S10b2-11 (a), Q-S10b2-13 (a)), `HELPER_DEFS`
+  gains the 4 arithmetic defs, and `HELPERS_MAX` is 64 (Q-S10b2-14 (a)).
+  `PairAcc` rewrites `pairLoop` to the `ih X` form (Q-S10b2-12 (a)).
+- u3 (host lists, `pairCheckT1`, B3 refusal): `domain/domain.lang` adds
+  `G1s` and `G2s` (`g2HeadX` and `g2HeadY`, Q-S10b2-15 (a); `LIST_BOUNDS`
+  16 each, Q-S10b2-5 (a)) and places `g1Len`, `g2Len`, `g2At`, `pairFe`,
+  `pairStep`, `pairFold` and `pairCheckG` after `htInc` because they use
+  `Height` (form (2r): a right fold over `G1s` with `elim_walk` only, no
+  new IR node). `pairStep` checks canonical bounds (`feBelowMod` and
+  `p2Below`) before `feToMont` and binds `q` and each converted `Fe` with
+  `elim` so `g2At` and each `feToMont` run once per step. `pairCheckT1`
+  in `domain/t1.lang` returns `Amount` 1 (yes) or 0 (no) with count
+  mismatch 0 and empty 1 (Q-S10b2-6 (a)). `entry_of` returns -1 above
+  `ENTRY_PARAMS_MAX` 64, and `lower_program` and `eval_command` refuse
+  with `ENTRY_PARAMS` (`src/front/codes.c`, Q-S10b2-7 (a)).
+- u4 and u5 (rows and mutants): `test/ir/entryparams.lang` adds the 8th
+  ir refusal row (`ENTRY_PARAMS`); `test/ir/hostlist.lang` and
+  `test/ir/hostlist-rows.txt` add `g1In` and `g2In` (10 D rows, 34 diff
+  total); `test/ir/t1-rows.txt` adds 19 `pairCheckT1` rows (11 D and 8 G,
+  51 diff and 8 golden total). 12 of 12 mutants are KILLED (`make -B`
+  each): M1 and M2 (`G1s` and `G2s` bounds in `check.c`), M3 and M4
+  (`ENTRY_PARAMS` in `check.c` and `lower.c`), M5 (`ACC_NEST_DEPTH_MAX`),
+  M6 (`HELPERS_MAX`), M7 (`IR_STMT_PUT` offset in `wasm.c`), and M8 to
+  M12 (`pairCheckG` count check, `pairStep` canonical range check,
+  `g1Valid`/`g2ValidB`, infinity skip, and `g2At` in `domain.lang`). The
+  T1 module with `pairCheckT1` is 34344300 bytes (OI-15 data; OI-15 stays
+  open).
 
 ## 13. Open items
 

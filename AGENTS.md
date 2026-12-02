@@ -1,9 +1,10 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S10b1 (`docs/PLAN.md` section 12). `langc` checks and
+pontoon-lang is at S10b2a (`docs/PLAN.md` section 12). `langc` checks and
 evaluates the domain types and the operations of `design/DESIGN.md`. It
 lowers the T1 entries of `domain/t1.lang` to one Wasm module, with the
-crypto prelude of `mpcCert` and `govAmend` as helper functions.
+crypto prelude of `mpcCert`, `govAmend` and `pairCheckT1` as helper
+functions and loop helpers.
 
 ## When to use it
 

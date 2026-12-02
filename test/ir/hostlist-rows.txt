@@ -22,3 +22,13 @@ D|mbIn 1w 2w 3w 4w 5w 6w 7w 8w 9w 10w 11w 12w 13w 14w 15w 16w at:192:1,1w,2w,3w,
 D|mbIn 1w 2w 3w 4w 5w 6w 7w 8w 9w 10w 11w 12w 13w 14w 15w 17w at:192:1,1w,2w,3w,4w,5w,6w,7w,8w,9w,10w,11w,12w,13w,14w,15w,16w out:2|
 D|mbIn 4294967295w 4294967294w 100w 200w 300w 400w 500w 600w 7w 8w 9w 10w 11w 12w 13w 14w at:192:2,1w,2w,3w,4w,5w,6w,7w,8w,9w,10w,11w,12w,13w,14w,15w,16w,4294967295w,4294967294w,100w,200w,300w,400w,500w,600w,7w,8w,9w,10w,11w,12w,13w,14w out:2|
 D|mbIn 1w 2w 3w 4w 5w 6w 7w 8w 9w 10w 11w 12w 13w 14w 15w 16w at:192:17 out:2|
+D|g1In 1w 2w 3w 4w 5w 6w 7w 8w 9w 10w 11w 12w 13w 14w 15w 16w at:192:0 out:2|
+D|g1In 1w 2w 3w 4w 5w 6w 7w 8w 9w 10w 11w 12w 13w 14w 15w 16w at:192:1,1w,2w,3w,4w,5w,6w,7w,8w,9w,10w,11w,12w,13w,14w,15w,16w out:2|
+D|g1In 1w 2w 3w 4w 5w 6w 7w 8w 9w 10w 11w 12w 13w 14w 15w 17w at:192:1,1w,2w,3w,4w,5w,6w,7w,8w,9w,10w,11w,12w,13w,14w,15w,16w out:2|
+D|g1In 4294967295w 4294967294w 100w 200w 300w 400w 500w 600w 7w 8w 9w 10w 11w 12w 13w 14w at:192:2,1w,2w,3w,4w,5w,6w,7w,8w,9w,10w,11w,12w,13w,14w,15w,16w,4294967295w,4294967294w,100w,200w,300w,400w,500w,600w,7w,8w,9w,10w,11w,12w,13w,14w out:2|
+D|g1In 1w 2w 3w 4w 5w 6w 7w 8w 9w 10w 11w 12w 13w 14w 15w 16w at:192:17 out:2|
+D|g2In 11w 22w 33w 44w at:192:0 out:2|
+D|g2In 11w 22w 33w 44w at:192:1,11w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,22w,33w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,44w out:2|
+D|g2In 11w 22w 33w 45w at:192:1,11w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,22w,33w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,44w out:2|
+D|g2In 4294967295w 55w 66w 4294967294w at:192:2,11w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,22w,33w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,0w,44w,4294967295w,1w,2w,3w,4w,5w,6w,7w,8w,9w,10w,11w,12w,13w,14w,55w,66w,15w,16w,17w,18w,19w,20w,21w,22w,23w,24w,25w,26w,27w,28w,4294967294w out:2|
+D|g2In 11w 22w 33w 44w at:192:17 out:2|

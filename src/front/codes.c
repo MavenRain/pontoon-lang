@@ -13,6 +13,7 @@ static const struct {
   {"BLOCK_ORDER", "Name only the earlier sorts of the block in the header of a sort."},
   {"CHECK_DEPTH", "Make the term less deep. Use a def for each part."},
   {"DOMAIN_FAMILY", "Use a family that domain/domain.lang declares."},
+  {"ENTRY_PARAMS", "Give at most 64 parameters to an entry, or use a host list."},
   {"EVAL_ARGS", "Give one argument for each parameter of the definition."},
   {"EVAL_DEPTH", "Make the evaluation less deep, or give smaller arguments."},
   {"EVAL_ENTRY", "Give the name of a definition in the program."},

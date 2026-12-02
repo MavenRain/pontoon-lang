@@ -520,8 +520,15 @@ static const Value *env_lookup(Machine *m, const Env *env, uint32_t index) {
    convertible values. The crypto defs on open arguments can take more
    steps than the fuel (S8b2 s12: hsMsg took more than 20M steps, the fuel
    at that time; USER ruling Q-S8c-4 (a) makes it 40M), thus a type that
-   holds them must not unfold them. */
-static const char *const SEALED_DEFS[] = {"hsMsg", "schnorrCheck", "g16Verify", "feInv", "poseidon2", "natFe"};
+   holds them must not unfold them. S10b2 (USER ruling Q-S10b2-11 (a)): the
+   4 loop defs are sealed too. On an open argument the def stays OP_DEF_APP,
+   thus lower_app sees the def and makes the loop form. S10b2 (USER ruling
+   Q-S10b2-13 (a)): f12Mul, f12Inv, mDblS and mAddS are sealed too. On an
+   open argument each one stays OP_DEF_APP, thus the lowering makes one CALL
+   of a helper (lower.c HELPER_DEFS) and not a copy of the body. */
+static const char *const SEALED_DEFS[] = {"hsMsg",      "schnorrCheck", "g16Verify",  "feInv",     "poseidon2",
+                                          "natFe",      "f12PowFrom",   "millerBits", "g2MulBits", "pairLoop",
+                                          "f12Mul",     "f12Inv",       "mDblS",      "mAddS"};
 
 #define CLOSED_NODES 65536u
 

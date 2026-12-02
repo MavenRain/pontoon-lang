@@ -5176,6 +5176,75 @@ uint32_t host_nest_words(const Machine *m, uint32_t family, uint32_t depth) {
   return widest + 1u <= ENTRY_OUT_WORDS_MAX ? widest + 1u : 0u;
 }
 
+/* S10b2 (u2, ruling Q-S10b2-9 (a)): the walk of host_sum for the slot of a
+   loop acc. The limit is ACC_SLOT_WORDS_MAX, not ENTRY_OUT_WORDS_MAX. */
+static int acc_sum(const Machine *m, const CtorInfo *c, uint32_t depth, uint32_t *sum) {
+  uint32_t nest = 0;
+  uint32_t n = 0;
+  uint32_t k;
+  *sum = 0;
+  if (c->interval_count != 0u)
+    return 0;
+  for (k = 0; k < c->field_count; k++) {
+    switch (host_slot(m, c, k, NULL, &nest)) {
+    case HOST_WORD:
+    case HOST_BOX:
+      n = 1u;
+      break;
+    case HOST_NEST:
+      n = acc_nest_words(m, nest, depth + 1u);
+      break;
+    case HOST_NONE:
+      n = 0u;
+      break;
+    }
+    if (n == 0u || *sum + n > ACC_SLOT_WORDS_MAX)
+      return 0;
+    *sum += n;
+  }
+  return 1;
+}
+
+/* S10b2 (u2, ruling Q-S10b2-9 (a)): the walk of host_nest_words with the
+   limits ACC_NEST_DEPTH_MAX and ACC_SLOT_WORDS_MAX. A family of the program
+   has no slot form, as in host_nest_words. */
+uint32_t acc_nest_words(const Machine *m, uint32_t family, uint32_t depth) {
+  const FamilyInfo *fam = &m->families[family];
+  uint32_t widest = 0;
+  uint32_t sum = 0;
+  uint32_t i;
+  if (depth > ACC_NEST_DEPTH_MAX || fam->origin == ORIGIN_PROGRAM || fam->param_count != 0u ||
+      fam->index_count != 0u || fam->block_count > 1u || fam->ctor_count == 0u)
+    return 0;
+  for (i = 0; i < fam->ctor_count; i++) {
+    if (!acc_sum(m, &m->ctors[fam->first_ctor + i], depth, &sum))
+      return 0;
+    widest = sum > widest ? sum : widest;
+  }
+  if (fam->ctor_count == 1u)
+    return widest == 0u ? 1u : widest;
+  return widest + 1u <= ACC_SLOT_WORDS_MAX ? widest + 1u : 0u;
+}
+
+/* S10b2 (u2, ruling Q-S10b2-9 (a)): the walk of host_words for the slot of
+   a loop acc, with no test of the result name (HOST_RESULTS). The slot has
+   the tag word at the depth 0 for each count of constructors. */
+uint32_t acc_words(const Machine *m, uint32_t family) {
+  const FamilyInfo *fam = &m->families[family];
+  uint32_t words = 1;
+  uint32_t sum = 0;
+  uint32_t i;
+  if (fam->origin == ORIGIN_PROGRAM || fam->param_count != 0u || fam->index_count != 0u ||
+      fam->block_count > 1u || fam->ctor_count == 0u)
+    return 0;
+  for (i = 0; i < fam->ctor_count; i++) {
+    if (!acc_sum(m, &m->ctors[fam->first_ctor + i], 0u, &sum))
+      return 0;
+    words = sum + 1u > words ? sum + 1u : words;
+  }
+  return words <= ACC_SLOT_WORDS_MAX ? words : 0u;
+}
+
 /* S10a (u3 fix A): the result families of a host-form entry. A family that
    is not in this table is no such result, thus an example definition with
    a base parameter and a one-constructor family result stays no entry. S10a
@@ -5218,7 +5287,8 @@ static uint32_t host_words(const Machine *m, const Value *t) {
    a host list (lower.c list_build). S10b (u4b, ruling 9a): Members and Sigs
    have the bound 16, each other row 1024. PoolSet is no host list (a
    PoolRule has a path field). Its row is the bound of a fold over it in a
-   host entry (lower.c elim_walk). */
+   host entry (lower.c elim_walk). S10b2 (u3, ruling Q-S10b2-5 (a)): G1s
+   and G2s (pairCheckT1) have the bound 16. */
 static const struct {
   const char *family;
   uint32_t bound;
@@ -5227,6 +5297,8 @@ static const struct {
   {"NfSet", 1024u},
   {"Members", 16u},
   {"Sigs", 16u},
+  {"G1s", 16u},
+  {"G2s", 16u},
   {"Depths", 1024u},
   {"Closes", 1024u},
   {"PoolWire", 1024u},
@@ -5337,6 +5409,10 @@ int entry_of(Machine *m, const Value *type, Entry *out) {
     t = closure_apply(m, t, val_var(m, out->param_count));
     out->param_count++;
   }
+  /* S10b2 (u3b, ruling Q-S10b2-7 (a)): refuse a definition with more than
+     ENTRY_PARAMS_MAX entry-typed parameters instead of dropping it. */
+  if (t != NULL && t->kind == VAL_PI)
+    return -1;
   /* An Option result prints its payload or none (S3). */
   out->result_option = val_is(t, OP_OPTION);
   t = out->result_option ? t->args[0] : t;
@@ -5670,6 +5746,7 @@ int eval_command(Machine *m, const char *name, char *const *args, int arg_count,
   const Value *v;
   char *buf;
   uint32_t i;
+  int is_entry;
   m->def = name;
   if (d == NO_DEF) {
     diag_fail(m->diag, "EVAL_ENTRY", name, "no definition has this name");
@@ -5678,11 +5755,16 @@ int eval_command(Machine *m, const char *name, char *const *args, int arg_count,
   v = def_value(m, d);
   if (v == NULL)
     return 1;
-  if (!entry_of(m, m->defs[d].type, &entry) && arg_count != 0) {
+  is_entry = entry_of(m, m->defs[d].type, &entry);
+  if (is_entry < 0) {
+    diag_fail(m->diag, "ENTRY_PARAMS", name, "the entry has more than %u parameters", ENTRY_PARAMS_MAX);
+    return 1;
+  }
+  if (!is_entry && arg_count != 0) {
     diag_fail(m->diag, "EVAL_ARGS", name, "the definition is not an entry, so it takes no arguments");
     return 2;
   }
-  if (!entry_of(m, m->defs[d].type, &entry)) {
+  if (!is_entry) {
     buf = arena_alloc(m->arena, PRINT_MAX);
     if (buf == NULL)
       return diag_fail(m->diag, "OOM", name, "out of memory") + 1;

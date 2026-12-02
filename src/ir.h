@@ -87,7 +87,8 @@ typedef enum {
                      counter decreasing by 1 at each run; body sets local */
   IR_STMT_RETURN, /* return expr */
   IR_STMT_STORE,  /* S9a: out word local := expr (the host form) */
-  IR_STMT_CALL    /* S10b: local := call helper callee (fields[0] to fields[field_count - 1]) */
+  IR_STMT_CALL,   /* S10b: local := call helper callee (fields[0] to fields[field_count - 1]) */
+  IR_STMT_PUT     /* S10b2 (u2): word local of the block at address fields[0] := expr */
 } IrStmtKind;
 
 struct IrStmt {
@@ -103,8 +104,9 @@ struct IrStmt {
   size_t arm_count;
   uint32_t callee;      /* S10b (CALL): the helper number */
   uint64_t callee_heap; /* S10b (CALL): the heap bound of the helper */
-  uint32_t callee_flag; /* S10b ruling 11a (CALL): 1 when the helper gives the tag of a Sum Unit Unit */
-  uint32_t mark;        /* S10b ruling 11a (CALL with callee_flag 1): the local that keeps global 0 over the call */
+  uint32_t callee_flag; /* S10b ruling 11a (CALL): 1 when the helper gives the tag of a Sum Unit Unit;
+                           S10b2 (u2): 2 when a loop step helper puts its result in a slot block */
+  uint32_t mark;        /* S10b ruling 11a (CALL with callee_flag not 0): the local that keeps global 0 over the call */
 };
 
 /* The largest heap bound: 1 GiB of 8-byte words, the arena limit of langc

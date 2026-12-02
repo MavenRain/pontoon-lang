@@ -376,6 +376,7 @@ ir_refused spine.lang "REFUSE_LOWER: trapHead: heap use has no static bound"
 ir_refused lazy.lang "REFUSE_LOWER: lazy: heap use has no static bound"
 ir_refused hop.lang "REFUSE_LOWER: hopDepth: a recursive fold over a block of families"
 ir_refused memhost.lang "REFUSE_LOWER: memory: the name memory clashes with the memory export of the host form"
+ir_refused entryparams.lang "ENTRY_PARAMS: tooMany: the entry has more than 64 parameters"
 echo "ir refusals: $irrefusals checked"
 
 # The IR lowerings (S3): `langc

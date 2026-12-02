@@ -338,6 +338,9 @@ static int emit_stmt(Sink *s, const IrStmt *st, uint32_t t, unsigned depth) {
              (st->callee_flag == 0u || (op2(s, OP_LOCAL_GET, s->slot[st->mark]) && op2(s, OP_GLOBAL_SET, 0)));
     case IR_STMT_RETURN:
       return emit_expr(s, st->expr, t, depth + 1u) && put_byte(s, OP_RETURN);
+    case IR_STMT_PUT: /* S10b2 (u2): the address, the word, then a store at the offset 8K */
+      return st->field_count == 1u && emit_expr(s, st->fields[0], t, depth + 1u) && put_byte(s, OP_I32_WRAP_I64) &&
+             emit_expr(s, st->expr, t, depth + 1u) && memarg(s, OP_I64_STORE, st->local);
   }
   return 0;
 }
@@ -510,6 +513,10 @@ static void live_head(Live *v, const IrStmt *st, unsigned depth) {
       if (st->callee_flag != 0u) live_touch(v, st->mark);
       for (k = 0; k < st->field_count; k++) live_expr(v, st->fields[k], depth + 1u);
       return;
+    case IR_STMT_PUT: /* local is the number of a word of the block, not a local */
+      for (k = 0; k < st->field_count; k++) live_expr(v, st->fields[k], depth + 1u);
+      live_expr(v, st->expr, depth + 1u);
+      return;
   }
 }
 
@@ -531,6 +538,7 @@ static void live_stmt(Live *v, const IrStmt *st, unsigned depth) {
     case IR_STMT_RETURN:
     case IR_STMT_STORE:
     case IR_STMT_CALL:
+    case IR_STMT_PUT:
       return;
     case IR_STMT_IF:
       live_block(v, &st->otherwise, depth + 1u);
