@@ -5283,28 +5283,40 @@ static uint32_t host_words(const Machine *m, const Value *t) {
 }
 
 /* S9a (D4): the bound of the list family FAMILY, or 0 (no bound). This
-   language has no bound walk at check time: a row is the run-time bound of
-   a host list (lower.c list_build). S10b (u4b, ruling 9a): Members and Sigs
-   have the bound 16, each other row 1024. PoolSet is no host list (a
-   PoolRule has a path field). Its row is the bound of a fold over it in a
-   host entry (lower.c elim_walk). S10b2 (u3, ruling Q-S10b2-5 (a)): G1s
-   and G2s (pairCheckT1) have the bound 16. S10b2b (ruling Q-S10b2b-1 (a)):
-   G16Pubs (g16VerifyT1) has the bound 16. */
+   language has no bound walk at check time: a row with host = 1 is the
+   run-time bound of a host list (lower.c list_build). S10b (u4b, ruling 9a):
+   Members and Sigs have the bound 16, each other row 1024. PoolSet is no
+   host list (a PoolRule has a path field). Its row is the bound of a fold
+   over it in a host entry (lower.c elim_walk). S10b2 (u3, ruling Q-S10b2-5
+   (a)): G1s and G2s (pairCheckT1) have the bound 16. S10b2b (ruling
+   Q-S10b2b-1 (a)): G16Pubs (g16VerifyT1) has the bound 16. S10c (rulings
+   Q-S10c-1 (a) to Q-S10c-4 (a)): Pools, HoldingWire and LogWire are host
+   lists at bound 16; Holdings (bound 32, 16 genesis + 16 enAdd), Moves,
+   Payouts and Releases (bound 16 each) are non-host fold bounds (host = 0)
+   for elim_walk in govReplayT1. */
 static const struct {
   const char *family;
   uint32_t bound;
+  int host;
 } LIST_BOUNDS[] = {
-  {"Prices", 1024u},
-  {"NfSet", 1024u},
-  {"Members", 16u},
-  {"Sigs", 16u},
-  {"G1s", 16u},
-  {"G2s", 16u},
-  {"G16Pubs", 16u},
-  {"Depths", 1024u},
-  {"Closes", 1024u},
-  {"PoolWire", 1024u},
-  {"PoolSet", 1024u},
+  {"Prices", 1024u, 1},
+  {"NfSet", 1024u, 1},
+  {"Members", 16u, 1},
+  {"Sigs", 16u, 1},
+  {"G1s", 16u, 1},
+  {"G2s", 16u, 1},
+  {"G16Pubs", 16u, 1},
+  {"Depths", 1024u, 1},
+  {"Closes", 1024u, 1},
+  {"PoolWire", 1024u, 1},
+  {"PoolSet", 1024u, 0},
+  {"Pools", 16u, 1},
+  {"HoldingWire", 16u, 1},
+  {"Holdings", 32u, 0},
+  {"Moves", 16u, 0},
+  {"Payouts", 16u, 0},
+  {"Releases", 16u, 0},
+  {"LogWire", 16u, 1},
 };
 
 uint32_t family_bound(const Machine *m, uint32_t family) {
@@ -5312,6 +5324,14 @@ uint32_t family_bound(const Machine *m, uint32_t family) {
   for (i = 0; i < sizeof LIST_BOUNDS / sizeof LIST_BOUNDS[0]; i++)
     if (strcmp(m->families[family].name, LIST_BOUNDS[i].family) == 0)
       return LIST_BOUNDS[i].bound;
+  return 0;
+}
+
+static int family_host(const Machine *m, uint32_t family) {
+  size_t i;
+  for (i = 0; i < sizeof LIST_BOUNDS / sizeof LIST_BOUNDS[0]; i++)
+    if (strcmp(m->families[family].name, LIST_BOUNDS[i].family) == 0)
+      return LIST_BOUNDS[i].host;
   return 0;
 }
 
@@ -5370,7 +5390,7 @@ uint32_t list_elem_words(const Machine *m, uint32_t family) {
   uint32_t sum = 0;
   uint32_t n = 0;
   uint32_t k;
-  if (family_bound(m, family) == 0u || fam->param_count != 0u || fam->index_count != 0u || fam->ctor_count != 2u)
+  if (family_host(m, family) == 0 || family_bound(m, family) == 0u || fam->param_count != 0u || fam->index_count != 0u || fam->ctor_count != 2u)
     return 0u;
   nil = &m->ctors[fam->first_ctor];
   cons = &m->ctors[fam->first_ctor + 1u];

@@ -258,8 +258,12 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   byte 192 + 8200 J. The heap base is after the last list.
 - A host-form entry returns the status 0. It returns the status 1 when a
   list count is above the bound of its family: 16 for `Members`, `Sigs`,
-  `G1s`, `G2s` and `G16Pubs`, 1024 for the other lists (PLAN Q-S10b-10 (a),
-  Q-S10b2-5 (a), Q-S10b2b-1 (a)). A family result
+  `G1s`, `G2s`, `G16Pubs`, `Pools`, `HoldingWire` and `LogWire`, 1024 for
+  the other host lists (PLAN Q-S10b-10 (a), Q-S10b2-5 (a), Q-S10b2b-1 (a),
+  Q-S10c-4 (a)). Non-host fold bounds in `LIST_BOUNDS` (`host = 0`, not
+  host lists) are 1024 for `PoolSet`, 32 for `Holdings` and 16 for `Moves`,
+  `Payouts` and `Releases`.
+  A family result
   starts with its constructor tag, followed by the field words. For
   example, an `Amount` result uses two words: tag 0 and the amount. A
   nested family includes a tag word when it has two or more
@@ -277,6 +281,20 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   `test/crypto/t2.lang`. A wrong list count, a coordinate at or above `p`
   or a public input at or above `r` gives `Amount` 0 with status 0; a valid
   proof gives `Amount` 1.
+- For `govReplayT1` (`domain/t1.lang`, PLAN Q-S10c-1 (a) to Q-S10c-4 (a)),
+  the host passes 18 `Genesis` `Params` scalars (`ot`, `od`, 16 key words)
+  and 7 host lists: `Members` (byte 192), `PoolWire` (byte 2248), `Depths`
+  (byte 35024), `Prices` (byte 51416), `Pools` (5 words, bound 16, byte
+  59616), `HoldingWire` (19 words, bound 16, byte 60264) and `LogWire` (29
+  words, bound 16, byte 62704). `LogWire` encodes the 6 non-amend `Entry`
+  kinds (`0` attest, `1` quote, `2` release, `3` refund, `4` add, `5`
+  remove); `enAmend` stays in `govAmendT1`, and a tag of 6 or more or a
+  bad `Side` rejects with `badWitness`. First-order `lwRev` and `elim_walk`
+  preserve forward replay order. The result is `Verdict ReplaySummary` (15
+  out words: verdict tag, `ssAt`, the 6 list counts and 7 totals for pool
+  asset/credit/shares, holding shares, payout asset/credit and release
+  amount; a u64 overflow in any summary total rejects with `overCap`; on
+  reject, tag 1 and the `Reason`).
 - A module with a host-form entry exports memory 0 as `memory`. An entry
   named `memory` gets `REFUSE_LOWER` (`the name memory clashes with the
   memory export of the host form`).
@@ -338,15 +356,15 @@ how to replace the sample domain.
 | `spine evals: 10 checked` | `langc --kit eval` gives each eval of `test/ir/spine.lang` at 4 |
 | `wasm: 43 modules valid` | all examples, `test/ir/natops.lang`, `test/ir/block.lang`, `test/ir/proof-trap.lang`, `test/ir/wide.lang`, `test/ir/base.lang` and `test/ir/femul.lang` pass validation and `build/notraptool` |
 | `differential: 4010 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails |
-| `t1 rows: 63 diff, 18 golden, 0 mismatches` | `langc --kit build domain/t1.lang` writes the T1 module. For each D row of `test/ir/t1-rows.txt`, node (`test/run-wasm.mjs`, the `at:B:W,...` list form and the `out:N` word count) and `langc eval` give the same status and out words. A G row compares node with the value of the row |
-| `hostlist rows: 39 diff, 0 golden, 0 mismatches` | the same rows check for `test/ir/hostlist.lang` and `test/ir/hostlist-rows.txt`: `plIn` with list counts from 0 to 1025 (the status 1 above 1024, the heap after the list), `amOut`, `amIn`, `dpIn`, `dpPl`, `mbIn`, `g1In`, `g2In` and `pbIn` |
+| `t1 rows: 98 diff, 45 golden, 0 mismatches` | `langc --kit build domain/t1.lang` writes the T1 module. For each D row of `test/ir/t1-rows.txt`, node (`test/run-wasm.mjs`, the `at:B:W,...` list form and the `out:N` word count) and `langc eval` give the same status and out words. A G row compares node with the value of the row |
+| `hostlist rows: 55 diff, 0 golden, 0 mismatches` | the same rows check for `test/ir/hostlist.lang` and `test/ir/hostlist-rows.txt`: `plIn` with list counts from 0 to 1025 (the status 1 above 1024, the heap after the list), `amOut`, `amIn`, `dpIn`, `dpPl`, `mbIn`, `g1In`, `g2In`, `pbIn`, `pzIn`, `hwIn` and `lwIn` |
 | `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
 
-The gate also checks the usage and IO exit codes, five `eval` refusals and
+The gate also checks the usage and IO exit codes, seven `eval` refusals and
 the absence of em-dashes and en-dashes outside `design/DESIGN.md`. It
 checks memory 0 of the modules of `test/ir/natops.lang` and
 `examples/functions.lang` (0 heap words): 1 page, minimum = maximum.
@@ -378,12 +396,13 @@ module's IR; node and `langc eval` must agree on every result.
 - A host-form entry has at most 24 out words (PLAN Q-S10b-3 (a)).
   `quoteT1` (`Verdict Legs`) uses 23.
 - A host list has at most B elements, the bound of its family: 16 for
-  `Members`, `Sigs`, `G1s`, `G2s` and `G16Pubs`, 1024 for the other lists. For a
+  `Members`, `Sigs`, `G1s`, `G2s`, `G16Pubs`, `Pools`, `HoldingWire` and
+  `LogWire`, 1024 for the other host lists. For a
   larger count the entry returns the status 1. An element has at most 40
   words.
 - `langc build` refuses a function above 50000 Wasm locals or with a body
   above 7654321 bytes (engine limits of V8, PLAN Q-S10b-16 (a)).
-- `langc eval` stops after 20000000 steps (`EVAL_FUEL`). The Wasm module
+- `langc eval` stops after 40000000 steps (`EVAL_FUEL`). The Wasm module
   has no step limit, so a large loop count can run on Wasm and stop in
   `eval`. The grid of `test/grid.awk` uses large values only for
   entries with no loop.

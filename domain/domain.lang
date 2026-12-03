@@ -2093,6 +2093,10 @@ family GovState := govState (ssCur : Params) (ssNext : Params) (ssAt : Height) (
 family Genesis := genesisOf (gnParams : Params) (gnPools : Pools) (gnHold : Holdings)
 family Entry := enAttest (eaAtt : Attestation) (eaTip : Height) (eaAt : Height) | enQuote (eqNf : Nullifier) (eqQuote : Quote) (eqAt : Height) | enRelease (erNf : Nullifier) (erAt : Height) | enRefund (efNf : Nullifier) (efAt : Height) | enAdd (edKey : Key) (edDomain : Domain) (edToken : Token) (edLiq : Liquidity) (edAt : Height) | enRemove (ewKey : Key) (ewDomain : Domain) (ewToken : Token) (ewLiq : Liquidity) (ewAt : Height) | enAmend (emAmend : Amendment) (emCert : Certificate) (emAt : Height)
 family Log := logNil | logCons (logHead : Entry) (logTail : Log)
+-- S10c (Q-S10c-1 (a) to Q-S10c-3 (a)): host wire lists and summary for govReplayT1. HoldingWire flattens Holding so Key stays within HOST_NEST_DEPTH 3 (19 words). LogWire holds 6 non-amend Entry kinds (29 words; enAmend stays out of govReplayT1). ReplaySummary holds 14 fields (Verdict ReplaySummary = 15 out words <= 24).
+family HoldingWire := hwNil | hwCons (hwDomain : Domain) (hwToken : Token) (hwKey : Key) (hwShares : Shares) (hwRest : HoldingWire)
+family LogWire := lwNil | lwCons (lwTag : Nat) (lwAt : Height) (lw0 : Nat) (lw1 : Nat) (lw2 : Nat) (lw3 : Nat) (lw4 : Nat) (lw5 : Nat) (lw6 : Nat) (lw7 : Nat) (lw8 : Nat) (lw9 : Nat) (lw10 : Nat) (lwKey : Key) (lwRest : LogWire)
+family ReplaySummary := replaySummaryOf (rsAt : Height) (rsPools : Nat) (rsMoves : Nat) (rsNf : Nat) (rsHold : Nat) (rsPay : Nat) (rsRel : Nat) (rsPoolAsset : Amount) (rsPoolCredit : Amount) (rsPoolShares : Shares) (rsHoldShares : Shares) (rsPayAsset : Amount) (rsPayCredit : Amount) (rsRelAmount : Amount)
 def logApp : Log -> Log -> Log :=
   fun (a b : Log) => elim (fun (u : Log) => Log) b (fun (e : Entry) (r : Log) (ih : Log) => logCons e ih) a
 -- The lookups. A missing pool, rule or move gives badState; a domain with

@@ -62,4 +62,15 @@ esac
 # The sample domain is gone (S2, R21): its names are free for a program.
 printf 'def red : Nat := 1\ndef Color : Nat := 2\ndef lineTotal : Option Nat := natAdd red Color\n' >"$tmp/free.lang"
 test "$(build/langc --kit eval "$tmp/free.lang" lineTotal)" = 3
+# A fold-only LIST_BOUNDS family (host = 0, such as Releases) is not a host list.
+printf 'def rlIn : (rs : Releases) -> Amount := fun (rs : Releases) => amountOf 0\n' >"$tmp/rel.lang"
+test -z "$(build/langc --kit ir "$tmp/rel.lang")"
+status=0
+build/langc --kit eval "$tmp/rel.lang" rlIn 0 >"$tmp/got" 2>"$tmp/err" || status=$?
+test "$status" = 2
+test ! -s "$tmp/got"
+case "$(cat "$tmp/err")" in
+  'langc: EVAL_ARGS:'*) ;;
+  *) exit 1 ;;
+esac
 echo 'review regressions: passed'
