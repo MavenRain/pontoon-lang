@@ -12,10 +12,12 @@ These files make the language and its Wasm target:
 - the front end: `src/front/`, `src/ir.h`, `src/target.h` and
   `src/main.c`
 - the target files: `src/wasm.c` and its opcode list `src/wasmop.h`
+- the host runner: `src/pontoond/` (`wasm_interp.h`, `wasm_interp.c`,
+  `replay.h`, `replay.c`, `main.c`)
 - the domain and its embed tool: `domain/` and `gen/`
 - the examples: `examples/`
 - the tests: `test/parse/`, `test/check/`, `test/eval/`, `test/ir/`,
-  `test/notrap/`, `test/review.sh`, `test/fronttool.c`,
+  `test/notrap/`, `test/pontoond/`, `test/review.sh`, `test/fronttool.c`,
   `test/pathtool.c` and `test/notraptool.c`
 - the differential files: `test/grid.awk` and `test/run-wasm.mjs`. They
   run in the S3 gate (see "Gate").
@@ -34,13 +36,16 @@ make check-clang
 ```
 
 `build` runs `tcc -run gen/embed.c` to copy `domain/domain.lang` into
-`build/domain.c`. Then it builds `build/langc` with
-`tcc -std=c99 -Wall -Werror`. The domain is part of the executable.
+`build/domain.c`. Then it builds `build/langc`, the test tools
+(including `build/pontoond-test`) and `build/pontoond` with
+`tcc -std=c99 -Wall -Werror`. The domain is part of
+`build/langc`. `build/pontoond` links no crypto files.
 `check-clang` compiles the same sources with
 `cc -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only`.
-`check` does both steps, then runs `test/gate.sh`.
-The gate needs `node`, `wasm-validate`, `wasm-objdump` and `wat2wasm` on
-the `PATH`.
+`check` does both steps, then runs `build/pontoond-test`, `test/gate.sh`,
+`test/review.sh`, `build/fronttool` and `build/pathtool`.
+The gate needs `node`, `wasm-validate`, `wasm-objdump`, `wat2wasm` and
+`wasmtime` on the `PATH`.
 `PIN` records the tool versions of the last GREEN gate.
 The build and the gate need no network access.
 
@@ -153,6 +158,41 @@ The canonical text of a canonical text is the same text.
 - A program that does not lex or parse gets its usual code (exit status
   1). `FMT_SIZE` (exit status 1) refuses a program whose canonical text
   is larger than the size limit of a program file.
+
+### pontoond CLI
+
+`build/pontoond` runs compiled Wasm modules and replays ASCII genesis and
+log files on its own C99 Wasm interpreter (PLAN Q-S0-27 (a), Q-S11-1 (a) to
+Q-S11-3 (a)). It contains zero crypto code and refuses any module that
+declares an import section (Q-S0-25 (b), Q-S1-1 (a)).
+
+```sh
+build/pontoond call [--limit N] [--stats] MODULE.wasm ENTRY [ARGS...] [at:B:W,...] [out:N]
+build/pontoond call [--limit N] [--stats] MODULE.wasm -
+build/pontoond replay [--limit N] [--stats] [--step] MODULE.wasm LOG.txt
+build/pontoond check MODULE.wasm
+```
+
+- `call` runs one entry or batch lines from stdin in the `test/run-wasm.mjs`
+  format, printing the status and optional out words or `trap` (exit 0;
+  exit 2 on usage, IO, load or arity error).
+- `replay` parses a line-oriented ASCII genesis and log file (`params`,
+  `member`, `poolrule`, `depth`, `price`, `pool`, `holding`, then `attest`,
+  `quote`, `release`, `refund`, `add`, `remove` and `amend ... end_amend`).
+  Non-amend logs with at most 16 entries, pools and holdings call
+  `govReplayT1` directly; logs with `amend`, more than 16 items or `--step`
+  replay step-by-step through the compiled T1 entries and `govAmendT1` under
+  law G2 (`at <= ssAt` uses `cur`, `at > ssAt` uses `next`). Exit 0 prints
+  `accept ...`, exit 1 prints `reject REASON` and exit 2 reports an IO,
+  parse or load error on stderr. An external caller supplies quote witnesses
+  (Q-S11-3 (a)).
+- `check` decodes and validates all function bodies of `MODULE.wasm` against
+  the 37-opcode subset of `src/wasmop.h`, fixed `min == max` memory and no
+  imports (exit 0 with `ok ...`, exit 1 on a refused module, exit 2 on
+  usage or IO error).
+- Runtime limits (Q-S11-2 (a)): default step limit `50000000000` (`--limit 0`
+  disables it), call depth 256, value stack 65536 slots, locals stack 262144
+  words, control depth 4096 and memory 16384 pages (1 GiB).
 
 ## Entries
 
@@ -329,11 +369,12 @@ how to replace the sample domain.
 
 ## Gate
 
-`make check` prints these lines when it is GREEN (`test/gate.sh`, then
-`test/review.sh`, `build/fronttool` and `build/pathtool`):
+`make check` prints these lines when it is GREEN (`build/pontoond-test`,
+`test/gate.sh`, `test/review.sh`, `build/fronttool` and `build/pathtool`):
 
 | Line | What the gate does |
 |---|---|
+| `pontoond host regressions: passed` | `build/pontoond-test` (`test/pontoond/host.c`) checks Wasm section-count bounds, whole-module validation, type checks after a branch, i32 argument width, the operand stack limit, name/text parsing, void replay export refusal and >1024 nullifier chunking |
 | `examples: 37 checked, 0 failed` | `langc check` accepts each `examples/*.lang` file |
 | `parse refusals: 19 checked` | each `test/parse` file fails with the code in `test/parse/expect.txt`; one file has 1100 nested parentheses |
 | `check refusals: 193 checked` | each `test/check` file fails with the code in `test/check/expect.txt` (a file in `test/check/kit.txt` is checked with `--kit`, for example the two `REFUSE_FLOOR` rows); the `PATH_END` message shows both normal forms |
@@ -356,11 +397,17 @@ how to replace the sample domain.
 | `spine evals: 10 checked` | `langc --kit eval` gives each eval of `test/ir/spine.lang` at 4 |
 | `wasm: 43 modules valid` | all examples, `test/ir/natops.lang`, `test/ir/block.lang`, `test/ir/proof-trap.lang`, `test/ir/wide.lang`, `test/ir/base.lang` and `test/ir/femul.lang` pass validation and `build/notraptool` |
 | `differential: 4010 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails |
+| `pontoond differential: 4010 cases, 0 mismatches` | `build/pontoond call` agrees with `langc eval` and node on every grid case and on the `pick` and `weq` ABI checks |
+| `wasmtime oracle: 23 cases, 0 mismatches` | `wasmtime` agrees with `build/pontoond` and node on 23 small scalar cases including a high-bit u64 result (`entries`, `crypto`, `natops`, `block`, `wide`; not `t1.wasm`) |
 | `t1 rows: 98 diff, 45 golden, 0 mismatches` | `langc --kit build domain/t1.lang` writes the T1 module. For each D row of `test/ir/t1-rows.txt`, node (`test/run-wasm.mjs`, the `at:B:W,...` list form and the `out:N` word count) and `langc eval` give the same status and out words. A G row compares node with the value of the row |
+| `pontoond t1: 143 rows, 0 mismatches` | `build/pontoond call` agrees with `langc eval` and golden values on all 143 rows of `test/ir/t1-rows.txt` |
 | `hostlist rows: 55 diff, 0 golden, 0 mismatches` | the same rows check for `test/ir/hostlist.lang` and `test/ir/hostlist-rows.txt`: `plIn` with list counts from 0 to 1025 (the status 1 above 1024, the heap after the list), `amOut`, `amIn`, `dpIn`, `dpPl`, `mbIn`, `g1In`, `g2In`, `pbIn`, `pzIn`, `hwIn` and `lwIn` |
+| `pontoond hostlist: 55 rows, 0 mismatches` | `build/pontoond call` agrees with `langc eval` on all 55 rows of `test/ir/hostlist-rows.txt` |
+| `pontoond checks: 2 valid, 6 bad` | `build/pontoond check` accepts `t1.wasm` and `hostlist.wasm`, refuses `test/pontoond/bad/{import,badop,memlimit}.wat`, and `call` traps on `div0`, `oob` and `loop` (`--limit 1000`) and rejects OOB `out:` reads |
+| `pontoond replay: 12 logs, 17 runs` | `build/pontoond replay` passes all 12 logs of `test/pontoond/expect.txt` (including direct vs `--step` parity on 5 logs, real-cert law G2 amendments, pool closes and a 17-entry hybrid log), plus 3 parse-error and 3 usage/IO exit-2 checks |
 | `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
-| `review regressions: passed` | `test/review.sh` passes |
+| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto source, `Makefile`, `nm` symbol and no-`default:` switch checks on `pontoond`) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
 

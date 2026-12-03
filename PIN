@@ -3,5 +3,7 @@ tcc path: /Users/oobi/.local/bin/tcc
 node --version: v23.10.0
 wasm-validate --version: 1.0.39
 wasm-objdump --version: 1.0.39
-The gate uses node, wasm-validate and wasm-objdump from /opt/homebrew/bin.
-Validation: make -C hosts/tcc-wasm check GREEN on 2026-10-08.
+wat2wasm --version: 1.0.39
+wasmtime --version: wasmtime 48.0.1 (7bac2c277 2026-08-24)
+The gate uses node, wasm-validate, wasm-objdump, wat2wasm and wasmtime from /opt/homebrew/bin.
+Validation: make check GREEN on 2026-12-03.

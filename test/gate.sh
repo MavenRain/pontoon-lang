@@ -531,6 +531,7 @@ echo "spine evals: $spineevals checked"
 wasms=0
 cases=0
 mismatches=0
+pmismatches=0
 difkit() {
   case "$1" in
     test/ir/*) echo --kit ;;
@@ -562,28 +563,91 @@ for f in examples/*.lang test/ir/natops.lang test/ir/block.lang test/ir/proof-tr
     fail=$((fail + 1))
     continue
   fi
+  if ! build/pontoond call "$w" - <"$tmp/cases.txt" >"$tmp/pgot.txt" 2>"$tmp/w.err"; then
+    echo "FAIL pontoond $f: $(head -n 1 "$tmp/w.err")"
+    fail=$((fail + 1))
+    continue
+  fi
   cases=$((cases + $(rg -c '.' "$tmp/cases.txt" || echo 0)))
   paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/got.txt" | awk -F '|' '$2 != $3' >"$tmp/bad.txt"
   bad=$(rg -c '.' "$tmp/bad.txt" || echo 0)
   mismatches=$((mismatches + bad))
   [ "$bad" -eq 0 ] || { echo "FAIL differential $f: $bad mismatches, first $(head -n 1 "$tmp/bad.txt")"; fail=$((fail + 1)); }
-  traps=$(cat "$tmp/want.txt" "$tmp/got.txt" | rg -c -x -F trap || echo 0)
+  paste -d '|' "$tmp/cases.txt" "$tmp/want.txt" "$tmp/pgot.txt" | awk -F '|' '$2 != $3' >"$tmp/pbad.txt"
+  pbad=$(rg -c '.' "$tmp/pbad.txt" || echo 0)
+  pmismatches=$((pmismatches + pbad))
+  [ "$pbad" -eq 0 ] || { echo "FAIL pontoond differential $f: $pbad mismatches, first $(head -n 1 "$tmp/pbad.txt")"; fail=$((fail + 1)); }
+  traps=$(cat "$tmp/want.txt" "$tmp/got.txt" "$tmp/pgot.txt" | rg -c -x -F trap || echo 0)
   [ "$traps" -eq 0 ] || { echo "FAIL trap $f: $traps trap lines (R0)"; fail=$((fail + 1)); }
 done
 echo "wasm: $wasms modules valid"
 echo "differential: $cases cases, $mismatches mismatches"
+echo "pontoond differential: $cases cases, $pmismatches mismatches"
 # A Flag argument larger than 1 (langc eval refuses it with EVAL_ARGS). The
 # ported no-trap writer (Q-S2-1): the entry sets a Flag argument of 2
 # or more to 1 (flag_norm in src/wasm.c), so the module gives 4 and does
 # not trap.
 got=$(node test/run-wasm.mjs "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
 [ "$got" = "4" ] || { echo "FAIL wasm pick 2 4 9: want 4, got $got"; fail=$((fail + 1)); }
+got=$(build/pontoond call "$tmp/entries.wasm" pick 2 4 9 2>&1) || true
+[ "$got" = "4" ] || { echo "FAIL pontoond pick 2 4 9: want 4, got $got"; fail=$((fail + 1)); }
 # A Word argument of 2^32 or more (S8b). The entry keeps the low 32 bits of a
 # Word argument (flag_norm in src/wasm.c), so weq 4294967297 1 gives 1.
 # Without the mask, the module compares 2^32 + 1 with 1 and gives 0.
 build/langc $(kit examples/kit.txt crypto.lang) build examples/crypto.lang -o "$tmp/crypto.wasm" 2>/dev/null || true
 got=$(node test/run-wasm.mjs "$tmp/crypto.wasm" weq 4294967297 1 2>&1) || true
 [ "$got" = "1" ] || { echo "FAIL wasm weq 4294967297 1: want 1, got $got"; fail=$((fail + 1)); }
+got=$(build/pontoond call "$tmp/crypto.wasm" weq 4294967297 1 2>&1) || true
+[ "$got" = "1" ] || { echo "FAIL pontoond weq 4294967297 1: want 1, got $got"; fail=$((fail + 1)); }
+# S11 (Q-S0-27 (a), Q-S11-4 (a)): wasmtime oracle on small scalar modules only
+# (never on t1.wasm, where Cranelift spikes past 3 GiB RSS).
+wtcases=0
+wtbad=0
+wt_check() {
+  wtmod=$1
+  wtfn=$2
+  shift 2
+  wtargs=""
+  for wta in "$@"; do
+    wtargs="$wtargs ${wta%w}"
+  done
+  wtcases=$((wtcases + 1))
+  pg=$(build/pontoond call "$tmp/$wtmod.wasm" "$wtfn" "$@" 2>/dev/null) || pg="err"
+  ng=$(node test/run-wasm.mjs "$tmp/$wtmod.wasm" "$wtfn" "$@" 2>/dev/null) || ng="err"
+  wtrc=0
+  wasmtime --invoke "$wtfn" "$tmp/$wtmod.wasm" $wtargs >"$tmp/wt.out" 2>/dev/null || wtrc=$?
+  wtraw=$(tail -n 1 "$tmp/wt.out" | tr -d ' \r')
+  if [ "$wtrc" -ne 0 ] || [ -z "$wtraw" ]; then
+    echo "FAIL wasmtime $wtmod $wtfn $*: exit $wtrc"
+    wtbad=$((wtbad + 1))
+    fail=$((fail + 1))
+    return
+  fi
+  wg=$(perl -Mbigint -e 'my $x = $ARGV[0]; if ($x < 0) { $x += (1 << 64); } print "$x\n";' -- "$wtraw")
+  if [ "$pg" != "$wg" ] || [ "$ng" != "$wg" ]; then
+    echo "FAIL wasmtime $wtmod $wtfn $*: pontoond=$pg node=$ng wasmtime=$wg"
+    wtbad=$((wtbad + 1))
+    fail=$((fail + 1))
+  fi
+}
+if ! command -v wasmtime >/dev/null 2>&1; then
+  echo "FAIL wasmtime: wasmtime is not on PATH"
+  fail=$((fail + 1))
+else
+  wt_check entries pick 2 4 9
+  wt_check crypto weq 4294967297 1
+  wt_check natops addOr 9223372036854775807 1
+  for wtpair in entries:examples/entries.lang crypto:examples/crypto.lang natops:test/ir/natops.lang block:test/ir/block.lang wide:test/ir/wide.lang; do
+    wtm=${wtpair%%:*}
+    wtf=${wtpair#*:}
+    build/langc $(difkit "$wtf") ir "$wtf" | awk -f test/grid.awk | head -n 4 >"$tmp/wt.cases"
+    while read -r wtline; do
+      set -- $wtline
+      wt_check "$wtm" "$@"
+    done <"$tmp/wt.cases"
+  done
+fi
+echo "wasmtime oracle: $wtcases cases, $wtbad mismatches"
 
 # The host rows (S10a u5, the port of the S9a t1 rows): a rows file has lines
 # KIND|CALL|WANT for the entries of SRC (built with --kit). A D row compares
@@ -597,6 +661,7 @@ hostrows() {
   hd=0
   hg=0
   hbad=0
+  hpbad=0
   if ! build/langc --kit build "$hsrc" -o "$tmp/${hname}r.wasm" 2>"$tmp/w.err"; then
     echo "FAIL $hname build: $(head -n 1 "$tmp/w.err")"
     fail=$((fail + 1))
@@ -628,8 +693,19 @@ hostrows() {
       htraps=$(cat "$tmp/hwant.txt" "$tmp/hgot.txt" | rg -c -x -F trap || echo 0)
       [ "$htraps" -eq 0 ] || { echo "FAIL $hname trap: $htraps trap lines (R0)"; fail=$((fail + 1)); }
     fi
+    if ! build/pontoond call "$tmp/${hname}r.wasm" - <"$tmp/hcalls.txt" >"$tmp/hpgot.txt" 2>"$tmp/w.err"; then
+      echo "FAIL $hname pontoond: $(head -n 1 "$tmp/w.err")"
+      fail=$((fail + 1))
+    else
+      paste -d '|' "$tmp/hcalls.txt" "$tmp/hwant.txt" "$tmp/hpgot.txt" | awk -F '|' '$2 != $3' >"$tmp/hpbad.txt"
+      hpbad=$(rg -c '.' "$tmp/hpbad.txt" || echo 0)
+      [ "$hpbad" -eq 0 ] || { echo "FAIL $hname pontoond rows: $hpbad mismatches, first $(head -n 1 "$tmp/hpbad.txt" | cut -c 1-160)"; fail=$((fail + 1)); }
+      hptraps=$(rg -c -x -F trap "$tmp/hpgot.txt" || echo 0)
+      [ "$hptraps" -eq 0 ] || { echo "FAIL $hname pontoond trap: $hptraps trap lines (R0)"; fail=$((fail + 1)); }
+    fi
   fi
   echo "$hname rows: $hd diff, $hg golden, $hbad mismatches"
+  echo "pontoond $hname: $((hd + hg)) rows, $hpbad mismatches"
 }
 hostrows t1 domain/t1.lang test/ir/t1-rows.txt
 hostrows hostlist test/ir/hostlist.lang test/ir/hostlist-rows.txt
@@ -639,6 +715,90 @@ hout=$(build/notraptool "$tmp/t1r.wasm" 2>&1) || hst=$?
 [ "$hst" -eq 0 ] && [ -z "$hout" ] || { echo "FAIL t1 notrap: exit $hst: $(echo "$hout" | head -n 1 | cut -c 1-160)"; fail=$((fail + 1)); }
 build/langc --kit build domain/t1.lang -o "$tmp/t1s.wasm" 2>/dev/null || true
 cmp -s "$tmp/t1r.wasm" "$tmp/t1s.wasm" || { echo "FAIL t1 same bytes: a second build of domain/t1.lang differs"; fail=$((fail + 1)); }
+# S11 (Q-S11-1 (a), Q-S11-2 (a)): pontoond check, negative/trap controls,
+# replay fixtures (direct + --step parity, law G2 amend, closes, >16 hybrid)
+# and parse/usage exit codes.
+pdvalid=0
+for pdmod in t1r hostlistr; do
+  hst=0
+  hout=$(build/pontoond check "$tmp/${pdmod}.wasm" 2>&1) || hst=$?
+  case "$hst:$hout" in
+    "0:ok "*) pdvalid=$((pdvalid + 1)) ;;
+    *) echo "FAIL pontoond check $pdmod: exit $hst: $hout"; fail=$((fail + 1)) ;;
+  esac
+done
+pdbad=0
+for pdpair in "import:import section" "badop:opcode 0x6A" "memlimit:memory max"; do
+  pdw=${pdpair%%:*}
+  pdmsg=${pdpair#*:}
+  pdbad=$((pdbad + 1))
+  hst=0
+  hout=$(wat2wasm "test/pontoond/bad/$pdw.wat" -o "$tmp/pd-$pdw.wasm" 2>&1 && build/pontoond check "$tmp/pd-$pdw.wasm" 2>&1) || hst=$?
+  case "$hst:$hout" in
+    1:*"$pdmsg"*) ;;
+    *) echo "FAIL pontoond bad $pdw: want exit 1 and $pdmsg, got $hst: $hout"; fail=$((fail + 1)) ;;
+  esac
+done
+wat2wasm test/pontoond/bad/div0.wat -o "$tmp/pd-div0.wasm" 2>/dev/null
+hst=0; hout=$(build/pontoond call "$tmp/pd-div0.wasm" f 10 0 2>/dev/null) || hst=$?
+[ "$hst:$hout" = "0:trap" ] || { echo "FAIL pontoond trap div0: want 0:trap, got $hst:$hout"; fail=$((fail + 1)); }
+hst=0; hout=$(build/pontoond call "$tmp/pd-div0.wasm" f 10 2 2>/dev/null) || hst=$?
+[ "$hst:$hout" = "0:5" ] || { echo "FAIL pontoond ctrl div0: want 0:5, got $hst:$hout"; fail=$((fail + 1)); }
+hst=0; hout=$(build/pontoond call "$tmp/pd-div0.wasm" f 0 2 out:1 2>"$tmp/pd.err") || hst=$?
+[ "$hst" -eq 2 ] && [ -z "$hout" ] && [ -s "$tmp/pd.err" ] || { echo "FAIL pontoond out: oob: want exit 2, got $hst:$hout"; fail=$((fail + 1)); }
+pdbad=$((pdbad + 1))
+wat2wasm test/pontoond/bad/oob.wat -o "$tmp/pd-oob.wasm" 2>/dev/null
+hst=0; hout=$(build/pontoond call "$tmp/pd-oob.wasm" f 65532 2>/dev/null) || hst=$?
+[ "$hst:$hout" = "0:trap" ] || { echo "FAIL pontoond trap oob: want 0:trap, got $hst:$hout"; fail=$((fail + 1)); }
+hst=0; hout=$(build/pontoond call "$tmp/pd-oob.wasm" f 65528 2>/dev/null) || hst=$?
+[ "$hst:$hout" = "0:0" ] || { echo "FAIL pontoond ctrl oob: want 0:0, got $hst:$hout"; fail=$((fail + 1)); }
+pdbad=$((pdbad + 1))
+wat2wasm test/pontoond/bad/loop.wat -o "$tmp/pd-loop.wasm" 2>/dev/null
+hst=0; hout=$(build/pontoond call --limit 1000 "$tmp/pd-loop.wasm" f 2>/dev/null) || hst=$?
+[ "$hst:$hout" = "0:trap" ] || { echo "FAIL pontoond trap loop: want 0:trap, got $hst:$hout"; fail=$((fail + 1)); }
+pdbad=$((pdbad + 1))
+echo "pontoond checks: $pdvalid valid, $pdbad bad"
+pdlogs=0
+pdruns=0
+while IFS='|' read -r pdf pdmode pdrc pdwant; do
+  pdlogs=$((pdlogs + 1))
+  pdruns=$((pdruns + 1))
+  hst=0
+  hout=$(build/pontoond replay "$tmp/t1r.wasm" "test/pontoond/$pdf" 2>"$tmp/pd.err") || hst=$?
+  if [ "$hst" -ne "$pdrc" ] || [ "$hout" != "$pdwant" ]; then
+    echo "FAIL pontoond replay $pdf: want $pdrc:$pdwant, got $hst:$hout ($(head -n 1 "$tmp/pd.err"))"
+    fail=$((fail + 1))
+  fi
+  if [ "$pdmode" = "both" ]; then
+    pdruns=$((pdruns + 1))
+    hst2=0
+    hout2=$(build/pontoond replay --step "$tmp/t1r.wasm" "test/pontoond/$pdf" 2>"$tmp/pd.err") || hst2=$?
+    if [ "$hst2" -ne "$pdrc" ] || [ "$hout2" != "$pdwant" ]; then
+      echo "FAIL pontoond replay --step $pdf: want $pdrc:$pdwant, got $hst2:$hout2 ($(head -n 1 "$tmp/pd.err"))"
+      fail=$((fail + 1))
+    fi
+  fi
+done <test/pontoond/expect.txt
+printf 'price 5\n' >"$tmp/pd-err1.log"
+printf 'params 2 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\namend 5 3 20 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 9 9 5\n' >"$tmp/pd-err2.log"
+printf 'params 2 10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nbogus 1\n' >"$tmp/pd-err3.log"
+for pde in pd-err1.log pd-err2.log pd-err3.log; do
+  hst=0
+  build/pontoond replay "$tmp/t1r.wasm" "$tmp/$pde" >"$tmp/pd.out" 2>"$tmp/pd.err" || hst=$?
+  [ "$hst" -eq 2 ] && [ ! -s "$tmp/pd.out" ] && [ -s "$tmp/pd.err" ] || { echo "FAIL pontoond badlog $pde: want exit 2, got $hst"; fail=$((fail + 1)); }
+done
+for pdu in "" "bogus"; do
+  hst=0
+  build/pontoond $pdu >/dev/null 2>&1 || hst=$?
+  [ "$hst" -eq 2 ] || { echo "FAIL pontoond usage '$pdu': want exit 2, got $hst"; fail=$((fail + 1)); }
+done
+hst=0
+hout=$(build/pontoond check "$tmp/missing.wasm" 2>&1) || hst=$?
+case "$hst:$hout" in
+  "2:pontoond: cannot read "*) ;;
+  *) echo "FAIL pontoond missing file: want exit 2 cannot read, got $hst: $hout"; fail=$((fail + 1)) ;;
+esac
+echo "pontoond replay: $pdlogs logs, $pdruns runs"
 
 status=0
 build/langc 2>/dev/null || status=$?

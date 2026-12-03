@@ -1,0 +1,16 @@
+# base genesis matching t1-rows.txt lines 82-85
+params 2 10 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w
+poolrule 1 1 9970 1000000
+poolrule 2 1 9970 1000000
+depth 1 5
+depth 2 5
+price 5
+pool 1 1 1000 1000 1000
+pool 2 1 1000 1000 1000
+holding 1 1 1w 0w 0w 0w 0w 0w 0w 0w 2w 0w 0w 0w 0w 0w 0w 0w 1000
+
+add 10 1 1 100 100 100 1w 0w 0w 0w 0w 0w 0w 0w 2w 0w 0w 0w 0w 0w 0w 0w
+attest 10 1 1 3 100 77 42 2 1 1 10
+quote 12 42 0 100 99 90 1010 1 90 89 81 919
+release 15 42
+remove 16 1 1 100 90 100 1w 0w 0w 0w 0w 0w 0w 0w 2w 0w 0w 0w 0w 0w 0w 0w
