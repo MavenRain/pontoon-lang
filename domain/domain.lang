@@ -1954,6 +1954,62 @@ def pairCheckG : FeMod -> G1s -> G2s -> Sum Unit Unit :=
     (fun (u : Unit) => elim (fun (x : PairAcc) => Sum Unit Unit) feNo (fun (f : Fp12) => f12IsOne md (finalExpB md bnXBits f))
       (pairFold md bnAteBits bnRBits b a))
     (htEq (g1Len a) (g2Len b))
+-- S10b2b (ruling Q-S10b2b-1 (a)): first-order vk_x fold over G16Pubs with
+-- VkAcc (LOOP_DEFS), and g16VerifyG over host lists G1s ([A, C]), G2s ([B])
+-- and G16Pubs (publics). The coordinates and publics are canonical at the
+-- boundary. The length guard runs before the elims so strict eval does not
+-- evaluate discarded tails. The 4-pair list uses pairLoop.
+family VkAcc := vkFail | vkRun (vkJ : Jac) (vkN : Height)
+def icLen : G16Ics -> Height :=
+  fun (ics : G16Ics) => elim (fun (t : G16Ics) => Height) (heightOf 0) (fun (p : Pt1) (k : G16Ics) (ih : Height) => htInc ih) ics
+def icAt : FeMod -> G16Ics -> Height -> Height -> Pt1 :=
+  fun (md : FeMod) (ics : G16Ics) => elim (fun (t : G16Ics) => Height -> Height -> Pt1)
+    (fun (i : Height) (want : Height) => pt1 feZero feZero)
+    (fun (p : Pt1) (k : G16Ics) (ih : Height -> Height -> Pt1) => fun (i : Height) (want : Height) =>
+      either (fun (u : Unit) => ih (htInc i) want) (fun (u : Unit) => ptToMont md p) (htEq i want)) ics
+def vkFold : FeMod -> G16Ics -> G16Pubs -> VkAcc -> Sum Unit Jac :=
+  fun (md : FeMod) (ics : G16Ics) (ps : G16Pubs) => elim (fun (k : G16Pubs) => VkAcc -> Sum Unit Jac)
+    (fun (acc : VkAcc) => elim (fun (a : VkAcc) => Sum Unit Jac) (inl unit)
+      (fun (j : Jac) (n : Height) => either (fun (u : Unit) => inl unit) (fun (u : Unit) => inr j) (htEq n (icLen ics))) acc)
+    (fun (x : Fe) (k : G16Pubs) (ih : VkAcc -> Sum Unit Jac) => fun (acc : VkAcc) =>
+      ih (elim (fun (a : VkAcc) => VkAcc) vkFail
+        (fun (j : Jac) (n : Height) => either (fun (u : Unit) => vkFail)
+          (fun (u : Unit) => vkRun (ptMadd md j (ptMulC md x (icAt md ics (heightOf 0) n))) (htInc n))
+          (sAnd (htLe (htInc n) (icLen ics)) (feLt x (modM frMod))))
+        acc)) ps
+def g16VerifyG : G16Vk -> G1s -> G2s -> G16Pubs -> Sum Unit Unit :=
+  fun (vk : G16Vk) (p1 : G1s) (p2 : G2s) (ps : G16Pubs) =>
+    either (fun (u : Unit) => sNo)
+      (fun (u : Unit) =>
+        elim (fun (t : G2s) => Sum Unit Unit) sNo
+          (fun (bx : Fp2) (by : Fp2) (t2 : G2s) (ih2 : Sum Unit Unit) =>
+            elim (fun (u2 : G2s) => Sum Unit Unit)
+              (elim (fun (t : G1s) => Sum Unit Unit) sNo
+                (fun (a : Pt1) (t1 : G1s) (ih1 : Sum Unit Unit) =>
+                  elim (fun (u1 : G1s) => Sum Unit Unit) sNo
+                    (fun (c : Pt1) (t1b : G1s) (ih1b : Sum Unit Unit) =>
+                      elim (fun (v1 : G1s) => Sum Unit Unit)
+                        (either (fun (w : Unit) => sNo)
+                          (fun (w : Unit) =>
+                            either (fun (v : Unit) => sNo)
+                              (fun (x : Jac) =>
+                                pairLoop fpMod bnAteBits bnXBits bnRBits
+                                  (plPair (pt1 (feToMont fpMod (p1X a)) (feToMont fpMod (feSub fpMod feZero (p1Y a))))
+                                          (p2ToMont fpMod (pt2 bx by))
+                                  (plPair (ptToMont fpMod (vkAlpha vk)) (p2ToMont fpMod (vkBeta vk))
+                                  (plPair (ptToAffine fpMod x) (p2ToMont fpMod (vkGamma vk))
+                                  (plPair (ptToMont fpMod c) (p2ToMont fpMod (vkDelta vk)) plEnd))))
+                                  (paRun (f12One fpMod)))
+                              (vkFold fpMod (vkIcs vk) ps (vkRun (ptMadd fpMod jacZero (ptToMont fpMod (vkIc0 vk))) (heightOf 0))))
+                          (sAnd (p1Canon a) (sAnd (p2Canon (pt2 bx by)) (p1Canon c))))
+                        (fun (d : Pt1) (t1c : G1s) (ih1c : Sum Unit Unit) => sNo)
+                        t1b)
+                    t1)
+                p1)
+              (fun (bx2 : Fp2) (by2 : Fp2) (t2b : G2s) (ih2b : Sum Unit Unit) => sNo)
+              t2)
+          p2)
+      (sAnd (htEq (g1Len p1) (heightOf 2)) (htEq (g2Len p2) (heightOf 1)))
 def shAddD : Shares -> Shares -> Shares := fun (a b : Shares) => option a (fun (n : Shares) => n) (shAdd a b)
 -- The certificate (Q-S8-1 (a)). sgOk is the Schnorr check of the signature
 -- on the message e (S8b2). ctCount m e c counts each member of m once when

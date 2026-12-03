@@ -5288,7 +5288,8 @@ static uint32_t host_words(const Machine *m, const Value *t) {
    have the bound 16, each other row 1024. PoolSet is no host list (a
    PoolRule has a path field). Its row is the bound of a fold over it in a
    host entry (lower.c elim_walk). S10b2 (u3, ruling Q-S10b2-5 (a)): G1s
-   and G2s (pairCheckT1) have the bound 16. */
+   and G2s (pairCheckT1) have the bound 16. S10b2b (ruling Q-S10b2b-1 (a)):
+   G16Pubs (g16VerifyT1) has the bound 16. */
 static const struct {
   const char *family;
   uint32_t bound;
@@ -5299,6 +5300,7 @@ static const struct {
   {"Sigs", 16u},
   {"G1s", 16u},
   {"G2s", 16u},
+  {"G16Pubs", 16u},
   {"Depths", 1024u},
   {"Closes", 1024u},
   {"PoolWire", 1024u},

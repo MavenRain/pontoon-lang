@@ -944,6 +944,10 @@ static int builtin_spec(Low *l, Buf *b, const Value *v, Op op, Operand *out) {
     nodes = 0u;
     mask |= val_closed(v->args[i], &nodes) != 0 ? 0u : 1u << i;
   }
+  /* S10b2b (ruling Q-S10b2b-2 (a)): keep the closed modulus in the key and
+     pass both data arguments as parameters so one helper serves all calls. */
+  if (mask != 0u && arity == 3u && (mask & 1u) == 0u)
+    mask = 6u;
   if (f != NULL && mask != 0u)
     return helper_call(l, b, v, op, NO_DEF, spec, f, arity, mask, out);
   for (i = 0u; i < arity && f != NULL; i++)
@@ -954,9 +958,12 @@ static int builtin_spec(Low *l, Buf *b, const Value *v, Op op, Operand *out) {
 /* S10b u3 (B2, ruling 7a): the sealed defs that the lowering makes into a
    helper when an argument is open. S10b2 (USER ruling Q-S10b2-13 (a)): the
    Fp12 and Miller step arithmetic is in helpers too, thus one function body
-   does not hold many copies of it (the WASM_BODY limit). */
+   does not hold many copies of it (the WASM_BODY limit). S10b2b (ruling
+   Q-S10b2b-2 (a)): pairStep is a helper too, so pairCheckT1 keeps a small
+   Wasm local count. */
 static const char *const HELPER_DEFS[] = {"feInv",  "hsMsg",  "poseidon2", "schnorrCheck",
-                                          "f12Mul", "f12Inv", "mDblS",     "mAddS"};
+                                          "f12Mul", "f12Inv", "mDblS",     "mAddS",
+                                          "pairStep"};
 
 /* S10b u3 (ruling 6a): natFe N on an open Nat N. The value is feToMont frMod
    (fe lo hi 0 0 0 0 0 0), with lo and hi the 32-bit limbs of N (a Nat is one
@@ -1008,6 +1015,10 @@ static int sealed_spec(Low *l, Buf *b, const Value *v, Operand *out) {
   }
   if (strcmp(name, "natFe") == 0 && v->argc == 1u && mask != 0u)
     return nat_fe(l, b, v, out);
+  /* S10b2b (ruling Q-S10b2b-2 (a)): keep the closed modulus, MDS and round
+     constants in the key and pass both data inputs as parameters. */
+  if (strcmp(name, "poseidon2") == 0 && v->argc == 5u && mask != 0u && (mask & 7u) == 0u)
+    mask |= 24u;
   if (f != NULL && mask != 0u && v->argc <= HELPER_ARGS_MAX)
     return helper_call(l, b, v, OP_DEF_APP, v->inst, name, f, v->argc, mask, out);
   f = seal_unfold(l->m, v);
@@ -2799,9 +2810,10 @@ static int step_call(Low *l, Buf *b, const Value *v, uint32_t ctor, uint32_t fam
 }
 
 /* S10b2 (u2, stage D): the sealed loop defs (ruling Q-S10b2-11 (a)) and the
-   name of the family of the acc of each. */
+   name of the family of the acc of each. S10b2b (ruling Q-S10b2b-1 (a)):
+   vkFold walks G16Pubs with VkAcc. */
 static const char *const LOOP_DEFS[][2] = {
-    {"f12PowFrom", "Fp12"}, {"millerBits", "MStep"}, {"g2MulBits", "G2P"}, {"pairLoop", "PairAcc"}};
+    {"f12PowFrom", "Fp12"}, {"millerBits", "MStep"}, {"g2MulBits", "G2P"}, {"pairLoop", "PairAcc"}, {"vkFold", "VkAcc"}};
 
 /* S10b2 (u2, stage D): the family with the name NAME, or UINT32_MAX. */
 static uint32_t family_named(const Machine *m, const char *name) {
@@ -2902,9 +2914,9 @@ static int loop_walk(Low *l, Buf *b, const Value *h, uint32_t lf, uint32_t cur, 
    the init acc (host_node). The WHILE walks the list (the last argument of
    H: a closed list as constructor blocks, or a host list). Then the acc
    comes back from the slot (acc_node), and the nil case of the elim gets
-   it. The nil case must not use the list. S10b2 (s13): outside a host
-   entry, a list with a closed spine (the last node is the nil node) and
-   run-time fields is also a closed list. */
+   it. The nil case must not use the list. S10b2 (s13) and S10b2b (ruling
+   Q-S10b2b-1 (a)): a list with a closed spine (the last node is the nil
+   node) and run-time fields is also a closed list. */
 static int loop_lower(Low *l, Buf *b, const Value *h, const Value *acc, uint32_t family, uint32_t words,
                       Operand *out) {
   Machine *m = l->m;
@@ -2942,7 +2954,7 @@ static int loop_lower(Low *l, Buf *b, const Value *h, const Value *acc, uint32_t
     nils += ctor_rec(&m->ctors[fam->first_ctor + i]) == UINT32_MAX ? 1u : 0u;
   }
   count = closed_count(m, fam, list);
-  closed = closed != 0u || (l->host == 0u && count != UINT32_MAX) ? 1u : 0u;
+  closed = closed != 0u || count != UINT32_MAX ? 1u : 0u;
   fuel = closed != 0u ? (uint64_t)count + 1u
                       : (l->host != 0u ? (uint64_t)family_bound(m, f->field - 1u) + 1u : 1u);
   if (nils != 1u || m->ctors[fam->first_ctor + nil].field_count != 0u || fuel < 2u || fuel > UINT32_MAX)

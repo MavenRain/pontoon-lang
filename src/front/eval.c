@@ -525,10 +525,13 @@ static const Value *env_lookup(Machine *m, const Env *env, uint32_t index) {
    thus lower_app sees the def and makes the loop form. S10b2 (USER ruling
    Q-S10b2-13 (a)): f12Mul, f12Inv, mDblS and mAddS are sealed too. On an
    open argument each one stays OP_DEF_APP, thus the lowering makes one CALL
-   of a helper (lower.c HELPER_DEFS) and not a copy of the body. */
+   of a helper (lower.c HELPER_DEFS) and not a copy of the body. S10b2b
+   (ruling Q-S10b2b-1 (a), Q-S10b2b-2 (a)): vkFold is sealed for the Groth16
+   msm loop, and pairStep is sealed so pairCheckT1 calls it as a helper. */
 static const char *const SEALED_DEFS[] = {"hsMsg",      "schnorrCheck", "g16Verify",  "feInv",     "poseidon2",
                                           "natFe",      "f12PowFrom",   "millerBits", "g2MulBits", "pairLoop",
-                                          "f12Mul",     "f12Inv",       "mDblS",      "mAddS"};
+                                          "f12Mul",     "f12Inv",       "mDblS",      "mAddS",     "vkFold",
+                                          "pairStep"};
 
 #define CLOSED_NODES 65536u
 

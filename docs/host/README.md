@@ -234,7 +234,12 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   (up to 256 words and depth 6, `ACC_SLOT_WORDS_MAX` and
   `ACC_NEST_DEPTH_MAX`), writes the new accumulator with `IR_STMT_PUT`,
   and resets the heap pointer at the call node; a module has at most 64
-  helpers (`HELPERS_MAX`).
+  helpers (`HELPERS_MAX`). S10b2b (PLAN Q-S10b2b-1 (a), Q-S10b2b-2 (a)):
+  `vkFold` uses the loop form with `VkAcc`, `loop_lower` accepts a
+  closed-spine list in a host entry (used by the 4-pair `pairLoop`),
+  3-arg `builtin_spec` and `poseidon2` keep closed modulus/table keys with
+  open data parameters so one helper serves all calls, and `pairStep` is a
+  sealed helper (`HELPER_DEFS`, `SEALED_DEFS` 16 of 16).
 - The writer gives each IR local a Wasm local by its live interval (PLAN
   Q-S10b-16 (a)).
 - A `Flag` argument is true when it is not 0. The entry sets it to 1.
@@ -253,8 +258,8 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   byte 192 + 8200 J. The heap base is after the last list.
 - A host-form entry returns the status 0. It returns the status 1 when a
   list count is above the bound of its family: 16 for `Members`, `Sigs`,
-  `G1s` and `G2s`, 1024 for the other lists (PLAN Q-S10b-10 (a),
-  Q-S10b2-5 (a)). A family result
+  `G1s`, `G2s` and `G16Pubs`, 1024 for the other lists (PLAN Q-S10b-10 (a),
+  Q-S10b2-5 (a), Q-S10b2b-1 (a)). A family result
   starts with its constructor tag, followed by the field words. For
   example, an `Amount` result uses two words: tag 0 and the amount. A
   nested family includes a tag word when it has two or more
@@ -265,6 +270,13 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   Y, PLAN Q-S10b2-15 (a)). A count mismatch between `G1s` and `G2s` gives
   `Amount` 0 with status 0 in the guest language, and two empty lists
   give `Amount` 1 (yes, EIP-197, PLAN Q-S10b2-6 (a)).
+- For `g16VerifyT1` (`domain/t1.lang`, PLAN Q-S10b2b-1 (a)), the host
+  passes proof points `[A, C]` in `G1s` (byte 192), proof point `[B]` in
+  `G2s` (byte 2248) and public inputs in `G16Pubs` (8 words for each `Fe`,
+  bound 16, byte 6352) against the closed swap verification key from
+  `test/crypto/t2.lang`. A wrong list count, a coordinate at or above `p`
+  or a public input at or above `r` gives `Amount` 0 with status 0; a valid
+  proof gives `Amount` 1.
 - A module with a host-form entry exports memory 0 as `memory`. An entry
   named `memory` gets `REFUSE_LOWER` (`the name memory clashes with the
   memory export of the host form`).
@@ -326,8 +338,8 @@ how to replace the sample domain.
 | `spine evals: 10 checked` | `langc --kit eval` gives each eval of `test/ir/spine.lang` at 4 |
 | `wasm: 43 modules valid` | all examples, `test/ir/natops.lang`, `test/ir/block.lang`, `test/ir/proof-trap.lang`, `test/ir/wide.lang`, `test/ir/base.lang` and `test/ir/femul.lang` pass validation and `build/notraptool` |
 | `differential: 4010 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails |
-| `t1 rows: 51 diff, 8 golden, 0 mismatches` | `langc --kit build domain/t1.lang` writes the T1 module. For each D row of `test/ir/t1-rows.txt`, node (`test/run-wasm.mjs`, the `at:B:W,...` list form and the `out:N` word count) and `langc eval` give the same status and out words. A G row compares node with the value of the row |
-| `hostlist rows: 34 diff, 0 golden, 0 mismatches` | the same rows check for `test/ir/hostlist.lang` and `test/ir/hostlist-rows.txt`: `plIn` with list counts from 0 to 1025 (the status 1 above 1024, the heap after the list), `amOut`, `amIn`, `dpIn`, `dpPl`, `mbIn`, `g1In` and `g2In` |
+| `t1 rows: 63 diff, 18 golden, 0 mismatches` | `langc --kit build domain/t1.lang` writes the T1 module. For each D row of `test/ir/t1-rows.txt`, node (`test/run-wasm.mjs`, the `at:B:W,...` list form and the `out:N` word count) and `langc eval` give the same status and out words. A G row compares node with the value of the row |
+| `hostlist rows: 39 diff, 0 golden, 0 mismatches` | the same rows check for `test/ir/hostlist.lang` and `test/ir/hostlist-rows.txt`: `plIn` with list counts from 0 to 1025 (the status 1 above 1024, the heap after the list), `amOut`, `amIn`, `dpIn`, `dpPl`, `mbIn`, `g1In`, `g2In` and `pbIn` |
 | `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes |
@@ -366,7 +378,7 @@ module's IR; node and `langc eval` must agree on every result.
 - A host-form entry has at most 24 out words (PLAN Q-S10b-3 (a)).
   `quoteT1` (`Verdict Legs`) uses 23.
 - A host list has at most B elements, the bound of its family: 16 for
-  `Members`, `Sigs`, `G1s` and `G2s`, 1024 for the other lists. For a
+  `Members`, `Sigs`, `G1s`, `G2s` and `G16Pubs`, 1024 for the other lists. For a
   larger count the entry returns the status 1. An element has at most 40
   words.
 - `langc build` refuses a function above 50000 Wasm locals or with a body
