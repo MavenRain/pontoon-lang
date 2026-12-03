@@ -1,0 +1,5 @@
+params 1 10 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w
+poolrule 1 1 9970 1000000
+depth 1 5
+price 5
+pool 1 1 1000 1000 1000

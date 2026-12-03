@@ -136,6 +136,41 @@ for args in "check --json" "check --json $tmp/missing.lang"; do
 done
 echo "json lines: $json_lines checked"
 
+# S12 (T5 static JSON report, Q-S12-1 (a), Q-S12-2 (a), Q-S12-4 (a)).
+report_lines=0
+while read -r rpath rmode want_status want; do
+  kflag=""
+  [ "$rmode" = "kit" ] && kflag="--kit"
+  status=0
+  build/langc $kflag report "$rpath" >"$tmp/json" 2>"$tmp/err" || status=$?
+  report_lines=$((report_lines + 1))
+  if [ "$status" -ne "$want_status" ] || [ -s "$tmp/err" ] || ! cmp -s "$tmp/json" "test/json/$want"; then
+    echo "FAIL report $rpath: want exit $want_status and test/json/$want, got exit $status: $(head -c 200 "$tmp/json")"
+    fail=$((fail + 1))
+  fi
+done <test/json/report-expect.txt
+for args in "report" "report $tmp/missing.lang" "report examples/base.lang extra"; do
+  status=0
+  build/langc $args >"$tmp/json" 2>"$tmp/err" || status=$?
+  report_lines=$((report_lines + 1))
+  if [ "$status" -ne 2 ] || [ -s "$tmp/json" ] || [ ! -s "$tmp/err" ]; then
+    echo "FAIL report $args: want exit 2, no JSON and stderr, got exit $status"
+    fail=$((fail + 1))
+  fi
+done
+echo "report lines: $report_lines checked"
+report_examples=0
+for prog in examples/*.lang; do
+  status=0
+  build/langc $(kit examples/kit.txt "${prog#examples/}") report "$prog" >"$tmp/json" 2>"$tmp/err" || status=$?
+  report_examples=$((report_examples + 1))
+  if [ "$status" -ne 0 ] || [ -s "$tmp/err" ] || ! rg -q -F '"schema":"pontoon-t5-static-v1",' "$tmp/json" || ! rg -q -F '"ok":true,' "$tmp/json"; then
+    echo "FAIL report example $prog: got exit $status: $(head -c 200 "$tmp/json")"
+    fail=$((fail + 1))
+  fi
+done
+echo "report examples: $report_examples checked"
+
 # fmt (S9, Q-S9-4 (a)). For the domain, each example and each test/crypto
 # program F, the fmt text A of F is canonical: fmt A is A, and fmt A --check
 # exits 0 with no output. S9 does not rewrite F. For each test/fmt/X.canon,
@@ -799,6 +834,32 @@ case "$hst:$hout" in
   *) echo "FAIL pontoond missing file: want exit 2 cannot read, got $hst: $hout"; fail=$((fail + 1)) ;;
 esac
 echo "pontoond replay: $pdlogs logs, $pdruns runs"
+pdrep_gold=0
+pdrep_err=0
+while IFS='|' read -r pdf pdmode pdrc pdwant; do
+  sflag=""
+  [ "$pdmode" = "step" ] && sflag="--step"
+  pdrep_gold=$((pdrep_gold + 1))
+  hst=0
+  build/pontoond replay --json $sflag "$tmp/t1r.wasm" "test/pontoond/$pdf" >"$tmp/pd.out" 2>"$tmp/pd.err" || hst=$?
+  if [ "$hst" -ne "$pdrc" ] || [ -s "$tmp/pd.err" ] || ! cmp -s "$tmp/pd.out" "test/pontoond/json/$pdwant"; then
+    echo "FAIL pontoond report $pdf ($pdmode): want $pdrc:test/pontoond/json/$pdwant, got $hst: $(head -c 200 "$tmp/pd.out") ($(head -n 1 "$tmp/pd.err"))"
+    fail=$((fail + 1))
+  fi
+done <test/pontoond/json/expect.txt
+for pde in pd-err1.log pd-err2.log pd-err3.log; do
+  pdrep_err=$((pdrep_err + 1))
+  hst=0
+  build/pontoond replay --json "$tmp/t1r.wasm" "$tmp/$pde" >"$tmp/pd.out" 2>"$tmp/pd.err" || hst=$?
+  [ "$hst" -eq 2 ] && [ ! -s "$tmp/pd.out" ] && [ -s "$tmp/pd.err" ] || { echo "FAIL pontoond report badlog $pde: want exit 2, got $hst"; fail=$((fail + 1)); }
+done
+for pda in "--json --bogus $tmp/t1r.wasm test/pontoond/lifecycle.log" "--json $tmp/t1r.wasm $tmp/missing.log"; do
+  pdrep_err=$((pdrep_err + 1))
+  hst=0
+  build/pontoond replay $pda >"$tmp/pd.out" 2>"$tmp/pd.err" || hst=$?
+  [ "$hst" -eq 2 ] && [ ! -s "$tmp/pd.out" ] && [ -s "$tmp/pd.err" ] || { echo "FAIL pontoond report err '$pda': want exit 2, got $hst"; fail=$((fail + 1)); }
+done
+echo "pontoond report: $pdrep_gold golden, $pdrep_err error"
 
 status=0
 build/langc 2>/dev/null || status=$?

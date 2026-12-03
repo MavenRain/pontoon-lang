@@ -1,0 +1,14 @@
+lifecycle.log|default|0|lifecycle.json
+lifecycle.log|step|0|lifecycle-step.json
+refund.log|default|0|refund.json
+samepool.log|default|0|samepool.json
+reused.log|default|1|reused.json
+sum-overflow.log|default|1|sum-overflow.json
+genesis-reject.log|default|1|genesis-reject.json
+amend-g2.log|default|0|amend-g2.json
+amend-g2-old.log|default|1|amend-g2-old.json
+amend-close.log|default|0|amend-close.json
+amend-close-drop.log|default|1|amend-close-drop.json
+amend-badclose.log|default|1|amend-badclose.json
+amend-badcert.log|default|1|amend-badcert.json
+long17.log|default|0|long17.json

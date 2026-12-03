@@ -20,6 +20,7 @@ typedef enum {
   CMD_ABI,
   CMD_BUILD,
   CMD_FMT,
+  CMD_REPORT,
 } Command;
 
 typedef struct {
@@ -45,6 +46,7 @@ static const struct {
   {"abi", CMD_ABI},
   {"build", CMD_BUILD},
   {"fmt", CMD_FMT},
+  {"report", CMD_REPORT},
 };
 
 static int usage(FILE *err) {
@@ -54,6 +56,7 @@ static int usage(FILE *err) {
         "       langc [--kit] abi PROG [--text]\n"
         "       langc [--kit] build PROG -o OUT [--runtime]\n"
         "       langc fmt [--check] PROG\n"
+        "       langc [--kit] report PROG\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
 }
@@ -94,6 +97,7 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       opt->prog_path = argv[2 + opt->json];
       return argc == 3 + opt->json ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_IR:
+    case CMD_REPORT:
       return argc == 3 ? 1 : diag_fail(diag, "USAGE", NULL, "too many arguments");
     case CMD_ABI:
       /* The JSON ABI is the default; --text gives the C-K4-16 lines (C-c7-1). */
@@ -153,6 +157,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_EVAL:
     case CMD_BUILD:
     case CMD_FMT:
+    case CMD_REPORT:
       break;
   }
   out = fopen(opt->out_path, "wb");
@@ -186,6 +191,30 @@ static int check_json(const Options *opt, Arena *arena, Diag *diag) {
   if (!json_check(stdout, opt->prog_path, diag, &progress)) {
     diag_init(diag);
     return diag_fail(diag, "IO", NULL, "cannot write the JSON diagnostic") + 2;
+  }
+  return ok ? 0 : 1;
+}
+
+/* langc [--kit] report PROG (S12, Q-S12-1 (a), Q-S12-2 (a)): T5 static JSON
+   report. Same exit and stream contract as check --json: exit 0 or 1 with one
+   JSON line on stdout and empty stderr; exit 2 with no JSON on input IO, OOM
+   or usage error (output IO also exits 2). */
+static int report_json(const Options *opt, Arena *arena, Diag *diag) {
+  char *text = NULL;
+  size_t len = 0;
+  DeclList decls;
+  Machine machine;
+  CheckProgress progress;
+  int ok;
+  memset(&machine, 0, sizeof machine);
+  memset(&progress, 0, sizeof progress);
+  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  ok = front_load(arena, opt->prog_path, text, len, &decls, diag)
+    && check_program_progress(arena, &decls, &machine, diag, opt->mode, &progress);
+  if (!ok && diag->set && (strncmp(diag->code, "IO", 2) == 0 || strcmp(diag->code, "OOM") == 0)) return 2;
+  if (!json_report(stdout, opt->prog_path, opt->mode, ok, diag, &progress, &machine)) {
+    diag_init(diag);
+    return diag_fail(diag, "IO", NULL, "cannot write the JSON report") + 2;
   }
   return ok ? 0 : 1;
 }
@@ -230,6 +259,7 @@ static int run_fmt(const Options *opt, Arena *arena, Diag *diag) {
 
 static int run(const Options *opt, Arena *arena, Diag *diag) {
   if (opt->command == CMD_CHECK && opt->json) return check_json(opt, arena, diag);
+  if (opt->command == CMD_REPORT) return report_json(opt, arena, diag);
   char *text = NULL;
   size_t len = 0;
   if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
@@ -247,6 +277,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_ABI:
     case CMD_BUILD:
     case CMD_FMT:
+    case CMD_REPORT:
       break;
   }
   return run_target(opt, &machine, diag);
@@ -270,7 +301,7 @@ int main(int argc, char **argv) {
      --check prints its own `PROG:LINE: not canonical` line, with no diag
      (Q-S9-4 (a)). The Wasm writer prints the line of its refusal, with no
      diag (S10b ruling 14a). A diag that is not set has no line. */
-  int in_json = status == 1 && opt.command == CMD_CHECK && opt.json;
+  int in_json = status == 1 && ((opt.command == CMD_CHECK && opt.json) || opt.command == CMD_REPORT);
   if (status != 0 && !in_json && diag.set) diag_print(&diag, stderr);
   return status;
 }

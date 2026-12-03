@@ -81,6 +81,7 @@ build/langc ir PROG
 build/langc abi PROG
 build/langc build PROG -o OUT [--runtime]
 build/langc fmt [--check] PROG
+build/langc [--kit] report PROG
 ```
 
 - `check` prints `ok`, or refuses the program.
@@ -94,6 +95,8 @@ build/langc fmt [--check] PROG
   gives the same bytes.
 - `fmt` prints the canonical text of `PROG` on stdout (see "Canonical
   text"). It does not write to `PROG`.
+- `report` prints one T5 static JSON report line on stdout and nothing on
+  stderr (see "JSON output").
 
 The exit status is 0 for success, 1 for a refused program and 2 for a
 usage or IO error. A diagnostic on stderr has the form
@@ -142,6 +145,27 @@ A code that is its own kernel code has no such end.
   A failed output write also exits with 2; stdout may contain an
   incomplete line.
 
+`langc [--kit] report PROG` (S12, T5 static JSON report, Q-S12-1 (a),
+Q-S12-2 (a)) prints one JSON line on stdout with fixed top-level keys
+`schema` (`"pontoon-t5-static-v1"`), `mode` (`"guest"` or `"kit"`), `ok`,
+`diagnostics`, `progress`, `laws`, `pool`, `governance` and `entries`.
+
+- `diagnostics` and `progress` follow `check --json`.
+- `laws` holds the 4 Q-S0-40 bucket counts (`discharged` 16, `assumed` 5,
+  `at_target` 2, `external` 3, `total` 26), live `domain_law_defs` (68
+  when the domain checked, 0 on a parse error) and `buckets` (the law ID
+  lists for each bucket).
+- `pool` holds live `bps` (10000), host `list_bounds` (`pools`, `holdings`,
+  `log_entries`) and `program_defs` (checked program defs touching pool or
+  bridge families).
+- `governance` holds live `t_min` (2), host `list_bounds` (`members`,
+  `sigs`, `pool_rules`, `depths`, `prices`, `closes`) and `program_defs`
+  (checked program defs touching governance families).
+- `entries` lists each exported entry (`name`, `params`, `lists`,
+  `out_words`) when `ok` is true, else `[]`.
+- Exit status and stderr follow `check --json` (0 accept, 1 refuse with
+  empty stderr, 2 usage/IO/OOM with no JSON).
+
 ### Canonical text
 
 `langc fmt PROG` lexes and parses the program, then prints its canonical
@@ -169,7 +193,7 @@ declares an import section (Q-S0-25 (b), Q-S1-1 (a)).
 ```sh
 build/pontoond call [--limit N] [--stats] MODULE.wasm ENTRY [ARGS...] [at:B:W,...] [out:N]
 build/pontoond call [--limit N] [--stats] MODULE.wasm -
-build/pontoond replay [--limit N] [--stats] [--step] MODULE.wasm LOG.txt
+build/pontoond replay [--json] [--limit N] [--stats] [--step] MODULE.wasm LOG.txt
 build/pontoond check MODULE.wasm
 ```
 
@@ -179,13 +203,29 @@ build/pontoond check MODULE.wasm
 - `replay` parses a line-oriented ASCII genesis and log file (`params`,
   `member`, `poolrule`, `depth`, `price`, `pool`, `holding`, then `attest`,
   `quote`, `release`, `refund`, `add`, `remove` and `amend ... end_amend`).
-  Non-amend logs with at most 16 entries, pools and holdings call
-  `govReplayT1` directly; logs with `amend`, more than 16 items or `--step`
-  replay step-by-step through the compiled T1 entries and `govAmendT1` under
-  law G2 (`at <= ssAt` uses `cur`, `at > ssAt` uses `next`). Exit 0 prints
-  `accept ...`, exit 1 prints `reject REASON` and exit 2 reports an IO,
-  parse or load error on stderr. An external caller supplies quote witnesses
-  (Q-S11-3 (a)).
+  In text mode, non-amend logs with at most 16 entries, pools and holdings
+  call `govReplayT1` directly; logs with `amend`, more than 16 items or
+  `--step` replay step-by-step through the compiled T1 entries and
+  `govAmendT1` under law G2 (`at <= ssAt` uses `cur`, `at > ssAt` uses
+  `next`). Exit 0 prints `accept ...`, exit 1 prints `reject REASON` and
+  exit 2 reports an IO, parse or load error on stderr. An external caller
+  supplies quote witnesses (Q-S11-3 (a)).
+- `replay --json` (S12, T5 runtime JSON report, Q-S12-1 (a) to Q-S12-3 (a))
+  always runs step-by-step and verifies direct `govReplayT1` parity on
+  non-amend logs of at most 16 entries, pools and holdings unless `--step`
+  is set (a parity mismatch exits with 2). It prints one JSON line on
+  stdout with fixed top-level keys `schema` (`"pontoon-t5-replay-v1"`),
+  `verdict` (`"accept"` or `"reject"`), `reason`, `rejected_stage` (`null`,
+  `"genesis"`, `"entry"` or `"summary"`), `rejected_index`,
+  `rejected_height`, `mode` (`"step"`), `parity` (`true` or `null`),
+  `pools` (`genesis`, canonically sorted `final` and `totals`),
+  `governance` (`ss_at`, `amendments`, `cur`, `next` and `counts`), `laws`
+  (the 4 Q-S0-40 bucket counts: 16, 5, 2, 3, total 26), `entries_total`,
+  `entries_processed` and `verdicts` (per-entry objects with `index`,
+  `height`, `kind`, `epoch`, `verdict` and `reason`). A failed `amend`
+  close rolls back atomically. Exit 0 on accept and exit 1 on reject print
+  JSON on stdout and nothing on stderr (unless `--stats` is passed); exit 2
+  prints no JSON.
 - `check` decodes and validates all function bodies of `MODULE.wasm` against
   the 37-opcode subset of `src/wasmop.h`, fixed `min == max` memory and no
   imports (exit 0 with `ok ...`, exit 1 on a refused module, exit 2 on
@@ -374,7 +414,7 @@ how to replace the sample domain.
 
 | Line | What the gate does |
 |---|---|
-| `pontoond host regressions: passed` | `build/pontoond-test` (`test/pontoond/host.c`) checks Wasm section-count bounds, whole-module validation, type checks after a branch, i32 argument width, the operand stack limit, name/text parsing, void replay export refusal and >1024 nullifier chunking |
+| `pontoond host regressions: passed` | `build/pontoond-test` (`test/pontoond/host.c`) checks Wasm section-count bounds, whole-module validation, type checks after a branch, i32 argument width, the operand stack limit, name/text parsing, void replay export refusal, >1024 nullifier chunking and T5 report regressions (parity mismatch, genesis reject, canonical pool sorting and atomic multi-close/duplicate-close rollback) |
 | `examples: 37 checked, 0 failed` | `langc check` accepts each `examples/*.lang` file |
 | `parse refusals: 19 checked` | each `test/parse` file fails with the code in `test/parse/expect.txt`; one file has 1100 nested parentheses |
 | `check refusals: 193 checked` | each `test/check` file fails with the code in `test/check/expect.txt` (a file in `test/check/kit.txt` is checked with `--kit`, for example the two `REFUSE_FLOOR` rows); the `PATH_END` message shows both normal forms |
@@ -383,6 +423,8 @@ how to replace the sample domain.
 | `kernel suffix: 2 checked` | the diagnostic line of a mapped code ends with `(kernel K)` (`test/check/guest-list.lang`); the line of a code that is its own kernel code has no such end (`test/check/law-guest.lang`) |
 | `json refusals: 212 checked` | `langc check --json` exits with 1 for each row of `test/parse/expect.txt` and `test/check/expect.txt`: stdout has the code and a hint, and stderr is empty |
 | `json lines: 8 checked` | for each row of `test/json/expect.txt`, the stdout of `langc check --json` is the file of the row in `test/json/`; 2 more rows (no program path, a file that does not exist) exit with 2 and give no JSON |
+| `report lines: 13 checked` | for each row of `test/json/report-expect.txt`, `langc [--kit] report` matches its golden file in `test/json/` with empty stderr; 3 more rows (usage and missing file) exit with 2 and give no JSON |
+| `report examples: 37 checked` | `langc report` accepts every `examples/*.lang` file with `pontoon-t5-static-v1`, `"ok":true` and empty stderr |
 | `fmt idempotent: 43 checked` | for `domain/domain.lang`, each `examples/*.lang` file and each `test/crypto/*.lang` file, the `langc fmt` text is canonical: `langc fmt` gives the same text for it, and `langc fmt --check` accepts it |
 | `fmt texts: 2 checked` | for each `test/fmt/X.canon`, the `langc fmt` text of `test/fmt/X.lang` is `X.canon`, and `langc fmt --check` accepts `X.canon` |
 | `fmt not canonical: 1 checked` | `langc fmt --check test/fmt/check.lang` exits with 1 and prints `test/fmt/check.lang:3: not canonical` |
@@ -404,7 +446,8 @@ how to replace the sample domain.
 | `hostlist rows: 55 diff, 0 golden, 0 mismatches` | the same rows check for `test/ir/hostlist.lang` and `test/ir/hostlist-rows.txt`: `plIn` with list counts from 0 to 1025 (the status 1 above 1024, the heap after the list), `amOut`, `amIn`, `dpIn`, `dpPl`, `mbIn`, `g1In`, `g2In`, `pbIn`, `pzIn`, `hwIn` and `lwIn` |
 | `pontoond hostlist: 55 rows, 0 mismatches` | `build/pontoond call` agrees with `langc eval` on all 55 rows of `test/ir/hostlist-rows.txt` |
 | `pontoond checks: 2 valid, 6 bad` | `build/pontoond check` accepts `t1.wasm` and `hostlist.wasm`, refuses `test/pontoond/bad/{import,badop,memlimit}.wat`, and `call` traps on `div0`, `oob` and `loop` (`--limit 1000`) and rejects OOB `out:` reads |
-| `pontoond replay: 12 logs, 17 runs` | `build/pontoond replay` passes all 12 logs of `test/pontoond/expect.txt` (including direct vs `--step` parity on 5 logs, real-cert law G2 amendments, pool closes and a 17-entry hybrid log), plus 3 parse-error and 3 usage/IO exit-2 checks |
+| `pontoond replay: 13 logs, 19 runs` | `build/pontoond replay` passes all 13 logs of `test/pontoond/expect.txt` (including direct vs `--step` parity on 6 logs, genesis reject, real-cert law G2 amendments, pool closes and a 17-entry hybrid log), plus 3 parse-error and 3 usage/IO exit-2 checks |
+| `pontoond report: 14 golden, 5 error` | `build/pontoond replay --json` matches all 14 golden JSON files of `test/pontoond/json/expect.txt` (all 13 logs plus `--step` parity-null check) with empty stderr, plus 3 bad-log and 2 usage/missing-file exit-2 checks |
 | `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes (including the zero-crypto source, `Makefile`, `nm` symbol and no-`default:` switch checks on `pontoond`) |

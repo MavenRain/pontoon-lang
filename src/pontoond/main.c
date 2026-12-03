@@ -2,7 +2,7 @@
  * Subcommands:
  *   pontoond call [--limit N] [--stats] MODULE.wasm ENTRY [ARGS...] [at:B:W,...] [out:N]
  *   pontoond call [--limit N] [--stats] MODULE.wasm -
- *   pontoond replay [--limit N] [--stats] [--step] MODULE.wasm LOG.txt
+ *   pontoond replay [--json] [--limit N] [--stats] [--step] MODULE.wasm LOG.txt
  *   pontoond check MODULE.wasm */
 #include "replay.h"
 #include "wasm_interp.h"
@@ -162,12 +162,14 @@ static int run_stdin_batch(WasmModule *m, WasmInstance *inst, uint64_t step_limi
   return 0;
 }
 
-static int parse_opts(int argc, char **argv, int allow_step, ReplayOpts *opts, int *idx) {
+static int parse_opts(int argc, char **argv, int allow_replay, ReplayOpts *opts, int *json_out, int *idx) {
   int i = 2;
   opts->force_step = 0; opts->show_stats = 0; opts->step_limit = WASM_STEP_LIMIT_DEFAULT;
+  if (json_out != NULL) *json_out = 0;
   while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
     if (strcmp(argv[i], "--stats") == 0) { opts->show_stats = 1; i++; }
-    else if (allow_step && strcmp(argv[i], "--step") == 0) { opts->force_step = 1; i++; }
+    else if (allow_replay && strcmp(argv[i], "--step") == 0) { opts->force_step = 1; i++; }
+    else if (allow_replay && json_out != NULL && strcmp(argv[i], "--json") == 0) { *json_out = 1; i++; }
     else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc) {
       if (!replay_parse_u64(argv[i + 1], &opts->step_limit)) {
         fputs("pontoond: bad --limit value\n", stderr); return 0;
@@ -211,7 +213,7 @@ static int cmd_call(int argc, char **argv) {
   int i = 2, ok; ReplayOpts opts;
   uint64_t t0, load_us, tot_us = 0u, tot_st = 0u, calls = 0u;
   WasmModule *mod = NULL; WasmInstance *inst = NULL; char eb[128]; WasmErr err;
-  if (!parse_opts(argc, argv, 0, &opts, &i)) return 2;
+  if (!parse_opts(argc, argv, 0, &opts, NULL, &i)) return 2;
   if (i + 1 >= argc) {
     fputs("usage: pontoond call [--limit N] [--stats] MODULE.wasm ENTRY [ARGS...] | MODULE.wasm -\n", stderr);
     return 2;
@@ -248,11 +250,11 @@ static int cmd_call(int argc, char **argv) {
 }
 
 static int cmd_replay(int argc, char **argv) {
-  int i = 2; ReplayOpts opts; ReplaySummary s; uint64_t why = 0u;
+  int i = 2, want_json = 0; ReplayOpts opts; ReplaySummary s; uint64_t why = 0u;
   WasmModule *mod = NULL; WasmInstance *inst = NULL; char eb[256]; WasmErr err; ReplayStatus st;
-  if (!parse_opts(argc, argv, 1, &opts, &i)) return 2;
+  if (!parse_opts(argc, argv, 1, &opts, &want_json, &i)) return 2;
   if (i + 2 != argc) {
-    fputs("usage: pontoond replay [--limit N] [--stats] [--step] MODULE.wasm LOG.txt\n", stderr);
+    fputs("usage: pontoond replay [--json] [--limit N] [--stats] [--step] MODULE.wasm LOG.txt\n", stderr);
     return 2;
   }
   if (load_mod(argv[i], &mod, 2, eb, sizeof eb) != 0) return 2;
@@ -265,7 +267,21 @@ static int cmd_replay(int argc, char **argv) {
     fprintf(stderr, "pontoond: instance failed: %s\n", wasm_err_str(err));
     wasm_module_free(mod); return 2;
   }
-  memset(&s, 0, sizeof s); eb[0] = '\0';
+  eb[0] = '\0';
+  if (want_json) {
+    ReplayReport rep;
+    st = replay_run_report(mod, inst, argv[i + 1], &opts, &rep, eb, sizeof eb);
+    wasm_instance_free(inst); wasm_module_free(mod);
+    if (st == REPLAY_ERROR) { fprintf(stderr, "pontoond: %s\n", eb); return 2; }
+    if (!replay_write_json(stdout, &rep)) {
+      replay_report_free(&rep);
+      fputs("pontoond: cannot write JSON report\n", stderr);
+      return 2;
+    }
+    replay_report_free(&rep);
+    return st == REPLAY_ACCEPT ? 0 : 1;
+  }
+  memset(&s, 0, sizeof s);
   st = replay_run_file(mod, inst, argv[i + 1], &opts, &s, &why, eb, sizeof eb);
   wasm_instance_free(inst); wasm_module_free(mod);
   switch (st) {

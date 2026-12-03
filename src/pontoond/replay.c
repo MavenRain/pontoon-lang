@@ -19,7 +19,14 @@ enum {
 typedef struct { uint64_t *d; size_t n, cap; } WList;
 typedef struct { uint64_t t, delay, key[16]; WList members, rules, depths, prices; } ParamsRec;
 typedef struct { ParamsRec next; uint64_t new_root, stmt_root, stmt_height; WList closes, sigs; } AmendRec;
-typedef enum { ENT_ATTEST = 0, ENT_QUOTE, ENT_RELEASE, ENT_REFUND, ENT_ADD, ENT_REMOVE, ENT_AMEND } EntryKind;
+typedef ReplayEntryKind EntryKind;
+#define ENT_ATTEST REPLAY_KIND_ATTEST
+#define ENT_QUOTE REPLAY_KIND_QUOTE
+#define ENT_RELEASE REPLAY_KIND_RELEASE
+#define ENT_REFUND REPLAY_KIND_REFUND
+#define ENT_ADD REPLAY_KIND_ADD
+#define ENT_REMOVE REPLAY_KIND_REMOVE
+#define ENT_AMEND REPLAY_KIND_AMEND
 typedef struct { EntryKind kind; uint64_t lw[29]; AmendRec *amend; } EntryRec;
 typedef struct { int has_params, has_amend; ParamsRec params; WList pools, holds; EntryRec *ents; size_t n_ents, cap_ents; } LogFile;
 typedef struct { ParamsRec cur, next; uint64_t ss_at; WList pools, moves, nfs, holds, pays, rels; } GovState;
@@ -327,44 +334,128 @@ static int sum_col(const WList *l, size_t k, size_t col, uint64_t *acc) {
   return 1;
 }
 
+static int copy_pools(const WList *src, int sort_key, ReplayPool **out, size_t *n_out) {
+  ReplayPool *arr; size_t i, j;
+  *out = NULL; *n_out = 0u;
+  if (src->n == 0u) return 1;
+  if (src->n > SIZE_MAX / sizeof *arr) return 0;
+  if ((arr = malloc(src->n * sizeof *arr)) == NULL) return 0;
+  for (i = 0u; i < src->n; i++) {
+    const uint64_t *p = src->d + 5u * i;
+    arr[i].domain = p[0]; arr[i].token = p[1]; arr[i].asset = p[2]; arr[i].credit = p[3]; arr[i].shares = p[4];
+  }
+  if (sort_key) {
+    for (i = 1u; i < src->n; i++) {
+      ReplayPool cur = arr[i];
+      j = i;
+      while (j > 0u && (arr[j - 1u].domain > cur.domain ||
+                        (arr[j - 1u].domain == cur.domain && arr[j - 1u].token > cur.token))) {
+        arr[j] = arr[j - 1u]; j--;
+      }
+      arr[j] = cur;
+    }
+  }
+  *out = arr; *n_out = src->n;
+  return 1;
+}
+
+static int copy_params(const ParamsRec *src, ReplayParams *dst) {
+  size_t i;
+  memset(dst, 0, sizeof *dst);
+  dst->threshold = src->t; dst->delay = src->delay; dst->members = src->members.n;
+  if (src->rules.n > 0u) {
+    if (src->rules.n > SIZE_MAX / sizeof *dst->rules) return 0;
+    if ((dst->rules = malloc(src->rules.n * sizeof *dst->rules)) == NULL) return 0;
+    for (i = 0u; i < src->rules.n; i++) {
+      const uint64_t *r = src->rules.d + 4u * i;
+      dst->rules[i].domain = r[0]; dst->rules[i].token = r[1]; dst->rules[i].fee_bps = r[2]; dst->rules[i].cap = r[3];
+    }
+    dst->n_rules = src->rules.n;
+  }
+  if (src->depths.n > 0u) {
+    if (src->depths.n > SIZE_MAX / sizeof *dst->depths) return 0;
+    if ((dst->depths = malloc(src->depths.n * sizeof *dst->depths)) == NULL) return 0;
+    for (i = 0u; i < src->depths.n; i++) {
+      const uint64_t *d = src->depths.d + 2u * i;
+      dst->depths[i].domain = d[0]; dst->depths[i].min_depth = d[1];
+    }
+    dst->n_depths = src->depths.n;
+  }
+  if (src->prices.n > 0u) {
+    if (src->prices.n > SIZE_MAX / sizeof *dst->prices) return 0;
+    if ((dst->prices = malloc(src->prices.n * sizeof *dst->prices)) == NULL) return 0;
+    memcpy(dst->prices, src->prices.d, src->prices.n * sizeof(uint64_t));
+    dst->n_prices = src->prices.n;
+  }
+  return 1;
+}
+
+static void rparams_free(ReplayParams *p) {
+  free(p->rules); free(p->depths); free(p->prices); memset(p, 0, sizeof *p);
+}
+
+void replay_report_free(ReplayReport *rep) {
+  if (rep == NULL) return;
+  free(rep->genesis_pools); free(rep->final_pools); free(rep->verdicts);
+  rparams_free(&rep->cur); rparams_free(&rep->next);
+  memset(rep, 0, sizeof *rep);
+}
+
 static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFile *lf,
                                const ReplayOpts *opts, RStats *rs, ReplaySummary *sum,
-                               uint64_t *why, char *eb, size_t ec) {
-  GovState st; uint64_t argv[40], out[24]; size_t i; ReplayStatus r = REPLAY_ERROR;
+                               uint64_t *why, ReplayReport *rep, char *eb, size_t ec) {
+  GovState st; uint64_t argv[40], out[24], amends = 0u; size_t i; ReplayStatus r = REPLAY_ERROR;
   memset(&st, 0, sizeof st);
-  if ((r = call_gov_replay(mod, inst, &lf->params, NULL, 0u, NULL, 0u, NULL, 0u, out, opts, rs, why, eb, ec)) != REPLAY_ACCEPT)
-    return r;
+  if (rep != NULL) {
+    memset(rep, 0, sizeof *rep);
+    rep->parity = -1;
+    rep->entries_total = lf->n_ents;
+    if (!copy_pools(&lf->pools, 0, &rep->genesis_pools, &rep->n_genesis_pools) ||
+        !copy_params(&lf->params, &rep->cur) || !copy_params(&lf->params, &rep->next)) goto oom;
+    if (lf->n_ents > 0u) {
+      if (lf->n_ents > SIZE_MAX / sizeof *rep->verdicts) goto oom;
+      if ((rep->verdicts = calloc(lf->n_ents, sizeof *rep->verdicts)) == NULL) goto oom;
+    }
+  }
+  if ((r = call_gov_replay(mod, inst, &lf->params, NULL, 0u, NULL, 0u, NULL, 0u, out, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) {
+    if (rep != NULL && r == REPLAY_REJECT) { rep->status = r; rep->reason = *why; rep->rejected_stage = REPLAY_STAGE_GENESIS; }
+    goto done;
+  }
   if (!params_clone(&st.cur, &lf->params, NULL) || !params_clone(&st.next, &lf->params, NULL) ||
       !wl_clone(&st.pools, &lf->pools, 5u) || !wl_clone(&st.holds, &lf->holds, 19u)) goto oom;
+  if (rep != NULL) rep->has_final = 1;
 
   for (i = 0u; i < lf->n_ents; i++) {
     const EntryRec *e = &lf->ents[i]; uint64_t at = e->lw[1]; const uint64_t *n = e->lw + 2u;
-    const ParamsRec *act = (at <= st.ss_at) ? &st.cur : &st.next;
+    int use_cur = (at <= st.ss_at) ? 1 : 0;
+    const ParamsRec *act = use_cur ? &st.cur : &st.next;
+    ReplayStatus er = REPLAY_ACCEPT;
     switch (e->kind) {
       case ENT_ATTEST: {
         size_t j, off = 0u; int found = 0; uint64_t min_d = 0u;
         for (j = 0u; j < act->depths.n; j++)
           if (act->depths.d[2u * j] == n[0]) { min_d = act->depths.d[2u * j + 1u]; found = 1; break; }
-        if (!found) { *why = R_NO_DOMAIN; r = REPLAY_REJECT; goto done; }
+        if (!found) { *why = R_NO_DOMAIN; er = REPLAY_REJECT; break; }
         argv[0] = min_d; argv[1] = act->delay; memcpy(argv + 2u, n, 10u * sizeof(uint64_t)); argv[12] = at;
         do {
           size_t chunk = st.nfs.n - off > BOUND_LG ? BOUND_LG : st.nfs.n - off;
           if (!wl_write(inst, OFF_MEMBERS, BOUND_LG, chunk > 0u ? st.nfs.d + off : NULL, chunk, 1u, eb, ec)) { r = REPLAY_ERROR; goto done; }
-          if ((r = call_t1(mod, inst, "attestT1", argv, 13u, out, 13u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) goto done;
+          if ((er = call_t1(mod, inst, "attestT1", argv, 13u, out, 13u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) break;
           off += chunk;
         } while (off < st.nfs.n);
+        if (er != REPLAY_ACCEPT) break;
         if (!wl_add(&st.moves, out + 1u, 12u, 1) || !wl_add(&st.nfs, &n[5], 1u, 1)) goto oom;
         break;
       }
       case ENT_QUOTE: {
         const uint64_t *mv, *rsrc, *rdst, *ps, *pd; uint64_t pd_eff[5];
-        if (n[1] > 1u || n[6] > 1u) { *why = R_BAD_WITNESS; r = REPLAY_REJECT; goto done; }
+        if (n[1] > 1u || n[6] > 1u) { *why = R_BAD_WITNESS; er = REPLAY_REJECT; break; }
         mv = wl_find(&st.moves, 12u, 1, n[0], 0u, NULL);
         if (mv == NULL || (rsrc = wl_find(&act->rules, 4u, 0, mv[0], mv[1], NULL)) == NULL ||
             (rdst = wl_find(&act->rules, 4u, 0, mv[6], mv[7], NULL)) == NULL ||
             (ps = wl_find(&st.pools, 5u, 0, mv[0], mv[1], NULL)) == NULL ||
             (pd = wl_find(&st.pools, 5u, 0, mv[6], mv[7], NULL)) == NULL) {
-          *why = R_BAD_STATE; r = REPLAY_REJECT; goto done;
+          *why = R_BAD_STATE; er = REPLAY_REJECT; break;
         }
         memcpy(pd_eff, pd, sizeof pd_eff);
         if (ps[0] == pd[0] && ps[1] == pd[1]) {
@@ -374,7 +465,7 @@ static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFil
         argv[0] = rsrc[2]; argv[1] = rsrc[3]; argv[2] = rdst[2]; argv[3] = rdst[3];
         memcpy(argv + 4u, ps, 5u * sizeof(uint64_t)); memcpy(argv + 9u, pd_eff, 5u * sizeof(uint64_t));
         memcpy(argv + 14u, mv, 12u * sizeof(uint64_t)); memcpy(argv + 26u, n + 1u, 10u * sizeof(uint64_t)); argv[36] = at;
-        if ((r = call_t1(mod, inst, "quoteT1", argv, 37u, out, 23u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) goto done;
+        if ((er = call_t1(mod, inst, "quoteT1", argv, 37u, out, 23u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) break;
         if (!wl_put(&st.pools, 5u, 0, out[6], out[7], NULL, out + 6u)) goto oom;
         if (!(out[1] == out[6] && out[2] == out[7]) && !wl_put(&st.pools, 5u, 0, out[1], out[2], NULL, out + 1u)) goto oom;
         if (!wl_put(&st.moves, 12u, 1, out[16], 0u, NULL, out + 11u)) goto oom;
@@ -382,10 +473,10 @@ static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFil
       }
       case ENT_RELEASE: case ENT_REFUND: {
         const uint64_t *mv = wl_find(&st.moves, 12u, 1, n[0], 0u, NULL);
-        if (mv == NULL) { *why = R_BAD_STATE; r = REPLAY_REJECT; goto done; }
+        if (mv == NULL) { *why = R_BAD_STATE; er = REPLAY_REJECT; break; }
         memcpy(argv, mv, 12u * sizeof(uint64_t)); argv[12] = at;
-        if ((r = call_t1(mod, inst, e->kind == ENT_RELEASE ? "releaseT1" : "refundT1",
-                         argv, 13u, out, 6u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) goto done;
+        if ((er = call_t1(mod, inst, e->kind == ENT_RELEASE ? "releaseT1" : "refundT1",
+                          argv, 13u, out, 6u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) break;
         wl_drop(&st.moves, 12u, 1, n[0], 0u, NULL);
         if (!wl_add(&st.rels, &out[4], 1u, 1)) goto oom;
         break;
@@ -394,7 +485,7 @@ static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFil
         const uint64_t *p0 = wl_find(&st.pools, 5u, 0, n[0], n[1], NULL);
         const uint64_t *h0 = wl_find(&st.holds, 19u, 2, n[0], n[1], e->lw + 13u);
         uint64_t up[5], uh[19], po[2];
-        if ((r = call_gov_replay(mod, inst, act, p0, p0 ? 1u : 0u, h0, h0 ? 1u : 0u, e->lw, 1u, out, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) goto done;
+        if ((er = call_gov_replay(mod, inst, act, p0, p0 ? 1u : 0u, h0, h0 ? 1u : 0u, e->lw, 1u, out, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) break;
         up[0] = n[0]; up[1] = n[1]; up[2] = out[8]; up[3] = out[9]; up[4] = out[10];
         uh[0] = n[0]; uh[1] = n[1]; memcpy(uh + 2u, e->lw + 13u, 16u * sizeof(uint64_t)); uh[18] = out[11];
         if (!wl_put(&st.pools, 5u, 0, n[0], n[1], NULL, up) || !wl_put(&st.holds, 19u, 2, n[0], n[1], e->lw + 13u, uh)) goto oom;
@@ -402,28 +493,49 @@ static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFil
         break;
       }
       case ENT_AMEND: {
-        const AmendRec *am = e->amend; ParamsRec old_c, new_n; size_t j;
+        const AmendRec *am = e->amend; ParamsRec old_c, new_n; WList tp, th, ty; size_t j;
         if (!write_params(inst, OFF_MEMBERS, act, eb, ec) || !write_params(inst, OFF_AM_BASE, &am->next, eb, ec) ||
             !wl_write(inst, OFF_AM_CLOSES, BOUND_LG, am->closes.d, am->closes.n, 2u, eb, ec) ||
             !wl_write(inst, OFF_AM_SIGS, BOUND_SM, am->sigs.d, am->sigs.n, 40u, eb, ec)) { r = REPLAY_ERROR; goto done; }
         argv[0] = act->t; argv[1] = act->delay; memcpy(argv + 2u, act->key, 16u * sizeof(uint64_t));
         argv[18] = am->next.t; argv[19] = am->next.delay; memcpy(argv + 20u, am->next.key, 16u * sizeof(uint64_t));
         argv[36] = am->new_root; argv[37] = am->stmt_root; argv[38] = am->stmt_height; argv[39] = at;
-        if ((r = call_t1(mod, inst, "govAmendT1", argv, 40u, out, 2u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) goto done;
-        if (!params_clone(&old_c, act, NULL)) goto oom;
-        if (!params_clone(&new_n, &am->next, &am->closes)) { params_free(&old_c); goto oom; }
-        params_free(&st.cur); params_free(&st.next); st.cur = old_c; st.next = new_n; st.ss_at = at;
+        if ((er = call_t1(mod, inst, "govAmendT1", argv, 40u, out, 2u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) break;
+        memset(&tp, 0, sizeof tp); memset(&th, 0, sizeof th); memset(&ty, 0, sizeof ty);
+        if (!wl_clone(&tp, &st.pools, 5u) || !wl_clone(&th, &st.holds, 19u) || !wl_clone(&ty, &st.pays, 2u)) {
+          free(tp.d); free(th.d); free(ty.d); goto oom;
+        }
         for (j = 0u; j < am->closes.n; j++) {
           uint64_t dm = am->closes.d[2u * j], tk = am->closes.d[2u * j + 1u], po[2];
-          const uint64_t *p = wl_find(&st.pools, 5u, 0, dm, tk, NULL), *h = wl_find(&st.holds, 19u, 2, dm, tk, st.cur.key);
-          if (p == NULL) { *why = R_BAD_STATE; r = REPLAY_REJECT; goto done; }
-          if ((h != NULL ? h[18] : 0u) != p[4]) { *why = R_BAD_CLOSE; r = REPLAY_REJECT; goto done; }
+          const uint64_t *p = wl_find(&tp, 5u, 0, dm, tk, NULL), *h = wl_find(&th, 19u, 2, dm, tk, act->key);
+          if (p == NULL) { *why = R_BAD_STATE; er = REPLAY_REJECT; break; }
+          if ((h != NULL ? h[18] : 0u) != p[4]) { *why = R_BAD_CLOSE; er = REPLAY_REJECT; break; }
           po[0] = p[2]; po[1] = p[3];
-          wl_drop(&st.pools, 5u, 0, dm, tk, NULL); wl_drop(&st.holds, 19u, 2, dm, tk, st.cur.key);
-          if (!wl_add(&st.pays, po, 2u, 1)) goto oom;
+          wl_drop(&tp, 5u, 0, dm, tk, NULL); wl_drop(&th, 19u, 2, dm, tk, act->key);
+          if (!wl_add(&ty, po, 2u, 1)) { free(tp.d); free(th.d); free(ty.d); goto oom; }
         }
+        if (er != REPLAY_ACCEPT) { free(tp.d); free(th.d); free(ty.d); break; }
+        if (!params_clone(&old_c, act, NULL)) { free(tp.d); free(th.d); free(ty.d); goto oom; }
+        if (!params_clone(&new_n, &am->next, &am->closes)) { params_free(&old_c); free(tp.d); free(th.d); free(ty.d); goto oom; }
+        params_free(&st.cur); params_free(&st.next); st.cur = old_c; st.next = new_n; st.ss_at = at;
+        free(st.pools.d); free(st.holds.d); free(st.pays.d); st.pools = tp; st.holds = th; st.pays = ty;
+        amends++;
         break;
       }
+    }
+    if (er == REPLAY_ERROR) { r = REPLAY_ERROR; goto done; }
+    if (rep != NULL) {
+      ReplayVerdict *v = &rep->verdicts[rep->n_verdicts++];
+      v->index = (uint64_t)i; v->height = at; v->kind = e->kind; v->use_cur = use_cur;
+      v->accepted = (er == REPLAY_ACCEPT) ? 1 : 0; v->reason = (er == REPLAY_REJECT) ? *why : 0u;
+    }
+    if (er == REPLAY_REJECT) {
+      r = REPLAY_REJECT;
+      if (rep != NULL) {
+        rep->status = r; rep->reason = *why; rep->rejected_stage = REPLAY_STAGE_ENTRY;
+        rep->rejected_index = (uint64_t)i; rep->rejected_height = at;
+      }
+      goto snapshot;
     }
   }
   memset(sum, 0, sizeof *sum);
@@ -432,10 +544,51 @@ static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFil
   if (!sum_col(&st.pools, 5u, 2u, &sum->pool_asset) || !sum_col(&st.pools, 5u, 3u, &sum->pool_credit) ||
       !sum_col(&st.pools, 5u, 4u, &sum->pool_shares) || !sum_col(&st.holds, 19u, 18u, &sum->hold_shares) ||
       !sum_col(&st.pays, 2u, 0u, &sum->pay_asset) || !sum_col(&st.pays, 2u, 1u, &sum->pay_credit) ||
-      !sum_col(&st.rels, 1u, 0u, &sum->rel_amount)) { *why = R_OVER_CAP; r = REPLAY_REJECT; goto done; }
-  r = REPLAY_ACCEPT; goto done;
+      !sum_col(&st.rels, 1u, 0u, &sum->rel_amount)) {
+    *why = R_OVER_CAP; r = REPLAY_REJECT;
+    if (rep != NULL) { rep->status = r; rep->reason = *why; rep->rejected_stage = REPLAY_STAGE_SUMMARY; }
+    goto snapshot;
+  }
+  r = REPLAY_ACCEPT;
+  if (rep != NULL) { rep->status = r; rep->has_totals = 1; rep->summary = *sum; }
+snapshot:
+  if (rep != NULL) {
+    rep->ss_at = st.ss_at; rep->amendments = amends;
+    rep->summary.at = st.ss_at; rep->summary.pools = st.pools.n; rep->summary.moves = st.moves.n;
+    rep->summary.nf = st.nfs.n; rep->summary.hold = st.holds.n; rep->summary.pay = st.pays.n; rep->summary.rel = st.rels.n;
+    rparams_free(&rep->cur); rparams_free(&rep->next);
+    if (!copy_pools(&st.pools, 1, &rep->final_pools, &rep->n_final_pools) ||
+        !copy_params(&st.cur, &rep->cur) || !copy_params(&st.next, &rep->next)) goto oom;
+  }
+  goto done;
 oom: snprintf(eb, ec, "out of memory during replay"); r = REPLAY_ERROR;
-done: state_free(&st); return r;
+done:
+  if (r == REPLAY_ERROR && rep != NULL) replay_report_free(rep);
+  state_free(&st); return r;
+}
+
+static ReplayStatus run_direct(WasmModule *mod, WasmInstance *inst, const LogFile *lf,
+                               const ReplayOpts *opts, RStats *rs, ReplaySummary *sum,
+                               uint64_t *why, char *eb, size_t ec) {
+  uint64_t out[15], lw_flat[BOUND_SM * 29]; size_t i; ReplayStatus st;
+  for (i = 0u; i < lf->n_ents; i++) memcpy(lw_flat + 29u * i, lf->ents[i].lw, 29u * sizeof(uint64_t));
+  st = call_gov_replay(mod, inst, &lf->params, lf->pools.d, lf->pools.n, lf->holds.d, lf->holds.n,
+                       lw_flat, lf->n_ents, out, opts, rs, why, eb, ec);
+  if (st == REPLAY_ACCEPT) {
+    sum->at = out[1]; sum->pools = out[2]; sum->moves = out[3]; sum->nf = out[4];
+    sum->hold = out[5]; sum->pay = out[6]; sum->rel = out[7]; sum->pool_asset = out[8];
+    sum->pool_credit = out[9]; sum->pool_shares = out[10]; sum->hold_shares = out[11];
+    sum->pay_asset = out[12]; sum->pay_credit = out[13]; sum->rel_amount = out[14];
+  }
+  return st;
+}
+
+static int summary_eq(const ReplaySummary *a, const ReplaySummary *b) {
+  return a->at == b->at && a->pools == b->pools && a->moves == b->moves && a->nf == b->nf &&
+         a->hold == b->hold && a->pay == b->pay && a->rel == b->rel &&
+         a->pool_asset == b->pool_asset && a->pool_credit == b->pool_credit &&
+         a->pool_shares == b->pool_shares && a->hold_shares == b->hold_shares &&
+         a->pay_asset == b->pay_asset && a->pay_credit == b->pay_credit && a->rel_amount == b->rel_amount;
 }
 
 ReplayStatus replay_run_file(WasmModule *mod, WasmInstance *inst, const char *log_path,
@@ -445,18 +598,8 @@ ReplayStatus replay_run_file(WasmModule *mod, WasmInstance *inst, const char *lo
   if (!parse_log_file(log_path, &lf, eb, ec)) return REPLAY_ERROR;
   direct = !opts->force_step && !lf.has_amend &&
            lf.n_ents <= BOUND_SM && lf.pools.n <= BOUND_SM && lf.holds.n <= BOUND_SM;
-  if (direct) {
-    uint64_t out[15], lw_flat[BOUND_SM * 29]; size_t i;
-    for (i = 0u; i < lf.n_ents; i++) memcpy(lw_flat + 29u * i, lf.ents[i].lw, 29u * sizeof(uint64_t));
-    st = call_gov_replay(mod, inst, &lf.params, lf.pools.d, lf.pools.n, lf.holds.d, lf.holds.n,
-                         lw_flat, lf.n_ents, out, opts, &rs, why, eb, ec);
-    if (st == REPLAY_ACCEPT) {
-      sum->at = out[1]; sum->pools = out[2]; sum->moves = out[3]; sum->nf = out[4];
-      sum->hold = out[5]; sum->pay = out[6]; sum->rel = out[7]; sum->pool_asset = out[8];
-      sum->pool_credit = out[9]; sum->pool_shares = out[10]; sum->hold_shares = out[11];
-      sum->pay_asset = out[12]; sum->pay_credit = out[13]; sum->rel_amount = out[14];
-    }
-  } else st = run_hybrid(mod, inst, &lf, opts, &rs, sum, why, eb, ec);
+  if (direct) st = run_direct(mod, inst, &lf, opts, &rs, sum, why, eb, ec);
+  else st = run_hybrid(mod, inst, &lf, opts, &rs, sum, why, NULL, eb, ec);
   if (opts->show_stats) {
     clock_t c = clock();
     uint64_t us = (c != (clock_t)-1 && t0 != (clock_t)-1) ? (uint64_t)((double)(c - t0) * 1000000.0 / (double)CLOCKS_PER_SEC) : 0u;
@@ -464,4 +607,153 @@ ReplayStatus replay_run_file(WasmModule *mod, WasmInstance *inst, const char *lo
             direct ? "direct" : "step", (unsigned long long)rs.calls, (unsigned long long)rs.steps, (unsigned long long)us);
   }
   log_free(&lf); return st;
+}
+
+ReplayStatus replay_run_report(WasmModule *mod, WasmInstance *inst, const char *log_path,
+                               const ReplayOpts *opts, ReplayReport *rep, char *eb, size_t ec) {
+  LogFile lf; RStats rs = {0u, 0u}; ReplaySummary sum; uint64_t why = 0u; ReplayStatus st;
+  int can_direct; clock_t t0 = clock();
+  memset(rep, 0, sizeof *rep);
+  if (!parse_log_file(log_path, &lf, eb, ec)) return REPLAY_ERROR;
+  st = run_hybrid(mod, inst, &lf, opts, &rs, &sum, &why, rep, eb, ec);
+  can_direct = !opts->force_step && !lf.has_amend &&
+               lf.n_ents <= BOUND_SM && lf.pools.n <= BOUND_SM && lf.holds.n <= BOUND_SM;
+  if (st != REPLAY_ERROR && can_direct) {
+    ReplaySummary dsum; uint64_t dwhy = 0u; ReplayStatus dst;
+    memset(&dsum, 0, sizeof dsum);
+    dst = run_direct(mod, inst, &lf, opts, &rs, &dsum, &dwhy, eb, ec);
+    if (dst == REPLAY_ERROR) { replay_report_free(rep); log_free(&lf); return REPLAY_ERROR; }
+    if (dst != st || (st == REPLAY_REJECT && dwhy != why) ||
+        (st == REPLAY_ACCEPT && !summary_eq(&sum, &dsum))) {
+      snprintf(eb, ec, "direct/step parity mismatch");
+      replay_report_free(rep); log_free(&lf); return REPLAY_ERROR;
+    }
+    rep->parity = 1;
+  }
+  if (opts->show_stats) {
+    clock_t c = clock();
+    uint64_t us = (c != (clock_t)-1 && t0 != (clock_t)-1) ? (uint64_t)((double)(c - t0) * 1000000.0 / (double)CLOCKS_PER_SEC) : 0u;
+    fprintf(stderr, "STATS replay mode=step parity=%s calls=%llu steps=%llu exec_us=%llu\n",
+            rep->parity == 1 ? "true" : "null", (unsigned long long)rs.calls, (unsigned long long)rs.steps, (unsigned long long)us);
+  }
+  log_free(&lf); return st;
+}
+
+static const char *entry_kind_str(ReplayEntryKind k) {
+  switch (k) {
+    case REPLAY_KIND_ATTEST: return "attest";
+    case REPLAY_KIND_QUOTE: return "quote";
+    case REPLAY_KIND_RELEASE: return "release";
+    case REPLAY_KIND_REFUND: return "refund";
+    case REPLAY_KIND_ADD: return "add";
+    case REPLAY_KIND_REMOVE: return "remove";
+    case REPLAY_KIND_AMEND: return "amend";
+  }
+  return "unknown";
+}
+
+static const char *stage_str(ReplayStage s) {
+  switch (s) {
+    case REPLAY_STAGE_NONE: return NULL;
+    case REPLAY_STAGE_GENESIS: return "genesis";
+    case REPLAY_STAGE_ENTRY: return "entry";
+    case REPLAY_STAGE_SUMMARY: return "summary";
+  }
+  return NULL;
+}
+
+static void put_pools_json(FILE *out, const ReplayPool *ps, size_t n) {
+  size_t i;
+  fputc('[', out);
+  for (i = 0u; i < n; i++) {
+    if (i > 0u) fputc(',', out);
+    fprintf(out, "{\"domain\":%llu,\"token\":%llu,\"asset\":%llu,\"credit\":%llu,\"shares\":%llu}",
+            (unsigned long long)ps[i].domain, (unsigned long long)ps[i].token,
+            (unsigned long long)ps[i].asset, (unsigned long long)ps[i].credit,
+            (unsigned long long)ps[i].shares);
+  }
+  fputc(']', out);
+}
+
+static void put_params_json(FILE *out, const ReplayParams *p) {
+  size_t i;
+  fprintf(out, "{\"threshold\":%llu,\"delay\":%llu,\"members\":%llu,\"rules\":[",
+          (unsigned long long)p->threshold, (unsigned long long)p->delay, (unsigned long long)p->members);
+  for (i = 0u; i < p->n_rules; i++) {
+    if (i > 0u) fputc(',', out);
+    fprintf(out, "{\"domain\":%llu,\"token\":%llu,\"fee_bps\":%llu,\"cap\":%llu}",
+            (unsigned long long)p->rules[i].domain, (unsigned long long)p->rules[i].token,
+            (unsigned long long)p->rules[i].fee_bps, (unsigned long long)p->rules[i].cap);
+  }
+  fputs("],\"depths\":[", out);
+  for (i = 0u; i < p->n_depths; i++) {
+    if (i > 0u) fputc(',', out);
+    fprintf(out, "{\"domain\":%llu,\"min_depth\":%llu}",
+            (unsigned long long)p->depths[i].domain, (unsigned long long)p->depths[i].min_depth);
+  }
+  fputs("],\"prices\":[", out);
+  for (i = 0u; i < p->n_prices; i++) {
+    if (i > 0u) fputc(',', out);
+    fprintf(out, "%llu", (unsigned long long)p->prices[i]);
+  }
+  fputs("]}", out);
+}
+
+int replay_write_json(FILE *out, const ReplayReport *rep) {
+  const char *why = rep->status == REPLAY_REJECT ? replay_reason_str(rep->reason) : NULL;
+  const char *stg = stage_str(rep->rejected_stage);
+  size_t i;
+  fputs("{\"schema\":\"pontoon-t5-replay-v1\",\"verdict\":", out);
+  fputs(rep->status == REPLAY_ACCEPT ? "\"accept\"" : "\"reject\"", out);
+  fputs(",\"reason\":", out);
+  if (why != NULL) fprintf(out, "\"%s\"", why); else fputs("null", out);
+  fputs(",\"rejected_stage\":", out);
+  if (stg != NULL) fprintf(out, "\"%s\"", stg); else fputs("null", out);
+  fputs(",\"rejected_index\":", out);
+  if (rep->rejected_stage == REPLAY_STAGE_ENTRY) fprintf(out, "%llu", (unsigned long long)rep->rejected_index);
+  else fputs("null", out);
+  fputs(",\"rejected_height\":", out);
+  if (rep->rejected_stage == REPLAY_STAGE_ENTRY) fprintf(out, "%llu", (unsigned long long)rep->rejected_height);
+  else fputs("null", out);
+  fputs(",\"mode\":\"step\",\"parity\":", out);
+  fputs(rep->parity == 1 ? "true" : "null", out);
+  fputs(",\"pools\":{\"genesis\":", out);
+  put_pools_json(out, rep->genesis_pools, rep->n_genesis_pools);
+  fputs(",\"final\":", out);
+  if (rep->has_final) put_pools_json(out, rep->final_pools, rep->n_final_pools); else fputs("null", out);
+  fputs(",\"totals\":", out);
+  if (rep->has_totals) {
+    fprintf(out, "{\"pool_asset\":%llu,\"pool_credit\":%llu,\"pool_shares\":%llu,\"hold_shares\":%llu,\"pay_asset\":%llu,\"pay_credit\":%llu,\"rel_amount\":%llu}",
+            (unsigned long long)rep->summary.pool_asset, (unsigned long long)rep->summary.pool_credit,
+            (unsigned long long)rep->summary.pool_shares, (unsigned long long)rep->summary.hold_shares,
+            (unsigned long long)rep->summary.pay_asset, (unsigned long long)rep->summary.pay_credit,
+            (unsigned long long)rep->summary.rel_amount);
+  } else fputs("null", out);
+  fprintf(out, "},\"governance\":{\"ss_at\":%llu,\"amendments\":%llu,\"cur\":",
+          (unsigned long long)rep->ss_at, (unsigned long long)rep->amendments);
+  put_params_json(out, &rep->cur);
+  fputs(",\"next\":", out);
+  put_params_json(out, &rep->next);
+  fputs(",\"counts\":", out);
+  if (rep->has_final) {
+    fprintf(out, "{\"pools\":%llu,\"moves\":%llu,\"nf\":%llu,\"hold\":%llu,\"pay\":%llu,\"rel\":%llu}",
+            (unsigned long long)rep->summary.pools, (unsigned long long)rep->summary.moves,
+            (unsigned long long)rep->summary.nf, (unsigned long long)rep->summary.hold,
+            (unsigned long long)rep->summary.pay, (unsigned long long)rep->summary.rel);
+  } else fputs("null", out);
+  fprintf(out, "},\"laws\":{\"discharged\":16,\"assumed\":5,\"at_target\":2,\"external\":3,\"total\":26},\"entries_total\":%llu,\"entries_processed\":%llu,\"verdicts\":[",
+          (unsigned long long)rep->entries_total, (unsigned long long)rep->n_verdicts);
+  for (i = 0u; i < rep->n_verdicts; i++) {
+    const ReplayVerdict *v = &rep->verdicts[i];
+    const char *vw = v->accepted ? NULL : replay_reason_str(v->reason);
+    if (i > 0u) fputc(',', out);
+    fprintf(out, "{\"index\":%llu,\"height\":%llu,\"kind\":\"%s\",\"epoch\":\"%s\",\"verdict\":\"%s\",\"reason\":",
+            (unsigned long long)v->index, (unsigned long long)v->height,
+            entry_kind_str(v->kind), v->use_cur ? "cur" : "next",
+            v->accepted ? "accept" : "reject");
+    if (vw != NULL) fprintf(out, "\"%s\"", vw); else fputs("null", out);
+    fputc('}', out);
+  }
+  fputs("]}\n", out);
+  return fflush(out) == 0 && !ferror(out);
 }

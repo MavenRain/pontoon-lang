@@ -24,5 +24,9 @@ const char *code_hint(const char *code);
    file, as given. Returns 1 after flushing the line, or 0 on a write
    or flush error. */
 int json_check(FILE *out, const char *path, const Diag *diag, const CheckProgress *progress);
+/* Writes the one-line T5 static JSON report of `langc [--kit] report PROG`
+   (S12, Q-S12-1 (a), Q-S12-2 (a)) and a newline. Returns 1 after flushing
+   the line, or 0 on a write or flush error. */
+int json_report(FILE *out, const char *path, CheckMode mode, int ok, const Diag *diag, const CheckProgress *progress, Machine *m);
 
 #endif

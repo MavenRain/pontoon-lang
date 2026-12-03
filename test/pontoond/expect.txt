@@ -3,6 +3,7 @@ refund.log|both|0|accept at=0 pools=2 moves=0 nf=1 hold=1 pay=0 rel=1 pool_asset
 samepool.log|both|0|accept at=0 pools=2 moves=1 nf=1 hold=1 pay=0 rel=0 pool_asset=2003 pool_credit=2000 pool_shares=2000 hold_shares=1000 pay_asset=0 pay_credit=0 rel_amount=0
 reused.log|both|1|reject reused
 sum-overflow.log|both|1|reject overCap
+genesis-reject.log|both|1|reject belowTMin
 amend-g2.log|step|0|accept at=5 pools=2 moves=0 nf=2 hold=1 pay=0 rel=2 pool_asset=2000 pool_credit=2000 pool_shares=2000 hold_shares=1000 pay_asset=0 pay_credit=0 rel_amount=300
 amend-g2-old.log|step|1|reject noDomain
 amend-close.log|step|0|accept at=5 pools=1 moves=0 nf=0 hold=0 pay=1 rel=0 pool_asset=1000 pool_credit=1000 pool_shares=1000 hold_shares=0 pay_asset=1000 pay_credit=1000 rel_amount=0
