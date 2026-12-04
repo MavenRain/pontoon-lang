@@ -1,13 +1,14 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S14 (`docs/PLAN.md` section 12). `langc` checks and
+pontoon-lang is at S15 (`docs/PLAN.md` section 12). `langc` checks and
 evaluates the domain types and the operations of `design/DESIGN.md`, lowers
 the 10 T1 entries of `domain/t1.lang` to one Wasm module, emits the T5
 static JSON report (`langc report`), exports the 6 T2 Noir relation
-circuits (`langc t2`) and exports depth-checked T3 Radix-4 TFHE swap
-circuits (`langc t3`). `pontoond` is the TinyCC C99 host (`src/pontoond/`)
-with its own Wasm interpreter, log replay and T5 runtime JSON report
-(`pontoond replay --json`; zero crypto code, zero host imports).
+circuits (`langc t2`), exports depth-checked T3 Radix-4 TFHE swap circuits
+(`langc t3`) and exports T4 Bristol Fashion circuits (`langc t4`). `pontoond`
+is the TinyCC C99 host (`src/pontoond/`) with its own Wasm interpreter, log
+replay and T5 runtime JSON report (`pontoond replay --json`; zero crypto code,
+zero host imports).
 
 ## When to use it
 
@@ -50,6 +51,11 @@ sibling languages for other jobs.
   depth-checked T3 Radix-4 TFHE circuit (`swap` or `swap-floor`, static PBS
   depth bound 40) checked against DL swap/floor definitions (`NAME.t3` on
   stdout, or `DIR/NAME.t3` and `DIR/NAME.json` under `-o DIR`; exit 0/1/2).
+- `build/langc [--kit] t4 [-o DIR] NAME PROG`: exports a pure `{AND, XOR,
+  INV}` Bristol Fashion circuit (`quote`, `quote-leg`, or `tally`) for WRK
+  authenticated garbling, checked against DL quote/governance definitions
+  (`NAME.bristol` on stdout, or `DIR/NAME.bristol` and `DIR/NAME.json` under
+  `-o DIR`; exit 0/1/2).
 - `build/pontoond {call,replay,check}`: C99 Wasm interpreter and log replay
   host (zero crypto code, zero host imports). `replay --json` emits the T5
   runtime JSON report (pool facts, governance facts, law counts, per-entry

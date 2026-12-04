@@ -1,0 +1,1 @@
+{"format":"pontoon-t4-bristol-v1","protocol":"wrk-ccs17","circuit":"quote-leg","bit_order":"lsb","width_bits":64,"wide_bits":128,"division":"non-restoring","bps":10000,"niv":6,"nov":4,"in_wires":321,"out_wires":193,"wires":61587,"gates":61266,"and":15489,"xor":44594,"inv":1183,"and_depth":4930,"bytes":1534453,"circuit_hash":"0ceecfed1a4574e4"}

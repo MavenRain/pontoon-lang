@@ -84,6 +84,7 @@ build/langc fmt [--check] PROG
 build/langc [--kit] report PROG
 build/langc [--kit] t2 [-o DIR] NAME PROG
 build/langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG
+build/langc [--kit] t4 [-o DIR] NAME PROG
 ```
 
 - `check` prints `ok`, or refuses the program.
@@ -117,6 +118,18 @@ build/langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG
   Directory exports serialize writers and prepare both files before
   replacing each output. Exit 0 on success, 1 on refusal, `REFUSE_DEPTH`,
   or `T3_DRIFT` (empty stdout, no partial files), and 2 on usage or IO error.
+- `t4` checks `PROG` as a standalone domain file, validates the DL quote and
+  governance definitions (`bps`, `PoolRule.prOk`, `swap`, `quote`, `tMin`,
+  `Members` bound 16, `Ballot`, `Params.pmFloor`, `htLe`) by FNV-1a
+  structural fingerprints (`src/front/t4.c`), lowers circuit `NAME`
+  (`quote`, `quote-leg`, or `tally`) into pure `{AND, XOR, INV}` LSB-first
+  COSIC Bristol Fashion for WRK authenticated garbling (Q-S15-1 (a)), and
+  writes `NAME.bristol` on stdout or writes `DIR/NAME.bristol` and
+  `DIR/NAME.json` with `-o DIR`. Directory exports serialize writers, prepare
+  both files, and replace each file atomically. Readers can see a mixed
+  pair during replacement and can check the circuit hash in the manifest.
+  Exit 0 on success, 1 on refusal or `T4_DRIFT` (empty stdout, no partial
+  files), and 2 on usage or IO error.
 
 The exit status is 0 for success, 1 for a refused program and 2 for a
 usage or IO error. A diagnostic on stderr has the form
@@ -453,6 +466,8 @@ how to replace the sample domain.
 | `evals: 330 checked` | `langc eval` gives each result in `test/eval/expect.txt` (including `test/eval/t2-oi.lang` for OI-28/OI-30 and `test/eval/t2-cap16.lang` for OI-29) |
 | `t2 export: 6 circuits, 6 toml, 6 kit, 10 refusals` | `langc [--kit] t2 [-o DIR] NAME domain/domain.lang` exports all 6 circuits structurally equal to `test/noir/t2/*/main.nr` (via `test/noir/t2-strip.pl`) and byte-equal to `Nargo.toml`, with `--kit` parity and 10 usage/IO/refusal/drift checks |
 | `t3 export: 2 circuits, 2 json, 2 kit, 18 refusals` | `langc [--kit] t3 [-o DIR] [--depth-bound N] NAME domain/domain.lang` exports `swap` (13583 PBS, depth 33) and `swap-floor` (13647 PBS, depth 34) byte-equal to `test/t3/{swap,swap-floor}.{t3,json}`, with `--kit` parity and 18 depth-refusal, bound-clamp, drift, usage and IO checks |
+| `t4 bristol: fa1 8/8, format refusals 6/6, quote-leg 120/120, quote 72/72, tally 120/120` | `build/t4tool check DIR` (`test/t4tool.c`, standalone C99, zero crypto) validates `test/t4/fa1.bristol` (8/8 full adder), 6 malformed Bristol refusals, manifest stats parity, and 312 clear-vs-Bristol 64/128-bit edge and stress vectors across `quote-leg`, `quote`, and `tally` |
+| `t4 export: 3 circuits, 3 json, 3 sha256, 3 kit, 4 eval, 16 refusals` | `langc [--kit] t4 [-o DIR] NAME domain/domain.lang` exports `quote` (30,788 AND / 122,146 gates), `quote-leg` (15,489 AND / 61,266 gates), and `tally` (M=16 weighted, 2,128 AND / 6,557 gates) matching `test/t4/{quote,quote-leg,tally}.json` and `test/t4/sha256.txt`, with `--kit` parity, 4 end-to-end `langc --kit eval domain/t1.lang` `swapT1`/`quoteT1` agreement and perturbation-reject checks, dynamic `bps`/`tMin` exports, and 16 usage/IO/drift refusals |
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
 | `ir: 37 lowered` | `langc ir` lowers each `examples/*.lang` file in the mode that `examples/kit.txt` gives the file, and gives one `func` line for each `abi` line. `examples/functions.lang` gives at least one `func` line |
 | `ir refusals: 8 checked` | `langc --kit check` accepts `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang`, `hop.lang`, `memhost.lang` and `entryparams.lang`, and `langc --kit ir` refuses each one with its code (exit 1). `memhost.lang` has an entry named `memory`; `entryparams.lang` has 65 `Nat` parameters (`ENTRY_PARAMS`) |
@@ -473,8 +488,8 @@ how to replace the sample domain.
 | `pontoond report: 14 golden, 5 error` | `build/pontoond replay --json` matches all 14 golden JSON files of `test/pontoond/json/expect.txt` (all 13 logs plus `--step` parity-null check) with empty stderr, plus 3 bad-log and 2 usage/missing-file exit-2 checks |
 | `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
-| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE source, `Makefile`, `nm` symbol and no-`default:` switch checks on `pontoond`) |
-| `domain regressions: passed` | `build/fronttool` (the domain declaration, T2 and T3 regressions) passes |
+| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE/zero-T4 source, `Makefile`, `nm` symbol and no-`default:` switch checks on `pontoond`) |
+| `domain regressions: passed` | `build/fronttool` (the domain declaration, T2, T3 and T4 regressions) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
 | `t3 tfhe: 22 swap parity vectors (2 circuits), 39 real PBS, shares 12 ok 7 refused` | `build/t3tool` (`test/t3tool.c`, `src/crypto/tfhe.{h,c}`; never linked into `langc` or `pontoond`) verifies 22 64/128-bit swap parity vectors across `swap` and `swap-floor`, 39 real 128-bit CGGI TFHE PBS (5:2 max-noise=5, 5-way AND, CMP/MERGE/LE/LT, NOT_BIT negacyclic tail, 4x4->8 multiply 15*15=225), and (n=5, t=2) Shamir LWE threshold decryption shares over BN254 `Fr` |
 

@@ -1,0 +1,1 @@
+{"format":"pontoon-t4-bristol-v1","protocol":"wrk-ccs17","circuit":"tally","bit_order":"lsb","width_bits":64,"wide_bits":null,"division":null,"ballot_bound":16,"t_min":2,"niv":33,"nov":1,"in_wires":1104,"out_wires":1,"wires":7661,"gates":6557,"and":2128,"xor":4220,"inv":209,"and_depth":72,"bytes":147605,"circuit_hash":"cee77f8e039ff86a"}

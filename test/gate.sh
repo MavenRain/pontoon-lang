@@ -541,6 +541,190 @@ if cmp -s domain/domain.lang "$tmp/t3-floor-drift.lang" || [ "$status" -ne 1 ] |
 fi
 echo "t3 export: $t3_ok circuits, $t3_json json, $t3_kit kit, $t3_ref refusals"
 
+# S15 (Q-S15-1 (a) to Q-S15-3 (a)): T4 Bristol Fashion export, SHA-256 pinning,
+# build/t4tool format/differential parity, end-to-end langc eval parity, and
+# T4_DRIFT / usage / IO refusals.
+t4_ok=0
+t4_json=0
+t4_sha=0
+t4_kit=0
+t4_eval=0
+t4_ref=0
+mkdir -p "$tmp/t4-dir"
+for name in quote quote-leg tally; do
+  status=0
+  build/langc t4 "$name" domain/domain.lang >"$tmp/t4-$name.out" 2>"$tmp/err" || status=$?
+  dstatus=0
+  build/langc t4 -o "$tmp/t4-dir" "$name" domain/domain.lang >"$tmp/t4-$name.dout" 2>"$tmp/derr" || dstatus=$?
+  if [ "$status" -eq 0 ] && [ ! -s "$tmp/err" ] && [ -s "$tmp/t4-$name.out" ] \
+     && [ "$dstatus" -eq 0 ] && [ ! -s "$tmp/t4-$name.dout" ] && [ ! -s "$tmp/derr" ] \
+     && cmp -s "$tmp/t4-$name.out" "$tmp/t4-dir/$name.bristol"; then
+    t4_ok=$((t4_ok + 1))
+  else
+    echo "FAIL t4 export $name: exit $status/$dstatus: $(head -n 1 "$tmp/err") $(head -n 1 "$tmp/derr")"
+    fail=$((fail + 1))
+  fi
+  if [ "$dstatus" -eq 0 ] && cmp -s "$tmp/t4-dir/$name.json" "test/t4/$name.json"; then
+    t4_json=$((t4_json + 1))
+  else
+    echo "FAIL t4 json $name: $name.json differs from test/t4/$name.json"
+    fail=$((fail + 1))
+  fi
+  kstatus=0
+  build/langc --kit t4 "$name" domain/domain.lang >"$tmp/t4-$name.kout" 2>"$tmp/kerr" || kstatus=$?
+  if [ "$kstatus" -eq 0 ] && [ ! -s "$tmp/kerr" ] && cmp -s "$tmp/t4-$name.kout" "$tmp/t4-$name.out"; then
+    t4_kit=$((t4_kit + 1))
+  else
+    echo "FAIL t4 --kit $name: exit $kstatus: $(head -n 1 "$tmp/kerr")"
+    fail=$((fail + 1))
+  fi
+done
+(cd "$tmp/t4-dir" && shasum -a 256 quote.bristol quote-leg.bristol tally.bristol) >"$tmp/t4-sha256.got"
+if cmp -s "$tmp/t4-sha256.got" test/t4/sha256.txt; then
+  t4_sha=3
+else
+  echo "FAIL t4 sha256: emitted Bristol digests differ from test/t4/sha256.txt"
+  fail=$((fail + 1))
+fi
+if build/t4tool check "$tmp/t4-dir"; then
+  :
+else
+  echo "FAIL t4tool check"
+  fail=$((fail + 1))
+fi
+# End-to-end Bristol witness agreement with langc --kit eval (swapT1 & quoteT1).
+# Host-form Verdict words: `0 0 ...` = accept, `0 1 1 ...` = reject badWitness,
+# `0 1 2 ...` = reject belowFloor.
+set -- $(build/t4tool eval-leg "$tmp/t4-dir/quote-leg.bristol" 9970 1000000 1000 1000 0 100)
+if [ "$1" = "1" ] && build/langc --kit eval domain/t1.lang swapT1 9970 1000000 1 2 1000 1000 5 0 100 "$2" "$3" "$4" | rg -q '^0 0 1 2 1100 910 5$' \
+   && build/langc --kit eval domain/t1.lang swapT1 9970 1000000 1 2 1000 1000 5 0 100 "$(($2 + 1))" "$3" "$4" | rg -q '^0 1 1 '; then
+  t4_eval=$((t4_eval + 1))
+else
+  echo "FAIL t4 eval swapT1 side 0: got $*"
+  fail=$((fail + 1))
+fi
+set -- $(build/t4tool eval-leg "$tmp/t4-dir/quote-leg.bristol" 9970 1000000 1000 2000 1 100)
+if [ "$1" = "1" ] && build/langc --kit eval domain/t1.lang swapT1 9970 1000000 1 2 1000 2000 5 1 100 "$2" "$3" "$4" | rg -q '^0 0 1 2 953 2100 5$' \
+   && build/langc --kit eval domain/t1.lang swapT1 9970 1000000 1 2 1000 2000 5 1 100 "$2" "$3" "$(($4 - 1))" | rg -q '^0 1 1 '; then
+  t4_eval=$((t4_eval + 1))
+else
+  echo "FAIL t4 eval swapT1 side 1: got $*"
+  fail=$((fail + 1))
+fi
+set -- $(build/t4tool eval-quote "$tmp/t4-dir/quote.bristol" 5000 100 30 60 5000 100 84 35 20 12)
+if [ "$1" = "1" ] && build/langc --kit eval domain/t1.lang quoteT1 5000 100 5000 100 1 2 30 60 7 6 7 84 35 9 1 2 3 20 5 9 6 7 12 0 0 20 0 20 "$2" "$3" "$4" 1 "$3" "$5" "$6" "$7" 11 | rg -q '^0 0 1 2 50 45 7 6 7 70 50 9 1 2 3 20 5 9 6 7 12 1 14 20$' \
+   && build/langc --kit eval domain/t1.lang quoteT1 5000 100 5000 100 1 2 30 60 7 6 7 84 35 9 1 2 3 20 5 9 6 7 12 0 0 20 0 20 "$2" "$3" "$4" 1 "$3" "$5" "$(($6 + 1))" "$7" 11 | rg -q '^0 1 1 '; then
+  t4_eval=$((t4_eval + 1))
+else
+  echo "FAIL t4 eval quoteT1 accept: got $*"
+  fail=$((fail + 1))
+fi
+qflr=$(build/t4tool eval-quote "$tmp/t4-dir/quote.bristol" 5000 100 30 60 5000 100 84 35 20 15)
+if [ "$qflr" = "0 0 0 0 0 0 0" ] \
+   && build/langc --kit eval domain/t1.lang quoteT1 5000 100 5000 100 1 2 30 60 7 6 7 84 35 9 1 2 3 20 5 9 6 7 15 0 0 20 0 20 10 15 45 1 15 7 14 70 11 | rg -q '^0 1 2 '; then
+  t4_eval=$((t4_eval + 1))
+else
+  echo "FAIL t4 eval quoteT1 floor reject: got $qflr"
+  fail=$((fail + 1))
+fi
+# Usage / IO / dynamic parameter / T4_DRIFT refusals.
+for args in "t4 nope domain/domain.lang" "t4" "t4 quote" "t4 quote $tmp/missing.lang" \
+            "t4 quote domain/domain.lang extra" "t4 -o $tmp/t4-no-such-dir quote domain/domain.lang" \
+            "t4 -o $tmp/t4-dir quote domain/domain.lang extra"; do
+  status=0
+  build/langc $args >"$tmp/out" 2>"$tmp/err" || status=$?
+  t4_ref=$((t4_ref + 1))
+  if [ "$status" -ne 2 ] || [ -s "$tmp/out" ] || [ ! -s "$tmp/err" ]; then
+    echo "FAIL t4 usage/io $args: want exit 2, empty stdout and stderr, got exit $status"
+    fail=$((fail + 1))
+  fi
+done
+status=0
+build/langc t4 -o "" quote domain/domain.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+t4_ref=$((t4_ref + 1))
+if [ "$status" -ne 2 ] || [ -s "$tmp/out" ] || [ ! -s "$tmp/err" ]; then
+  echo "FAIL t4 -o empty: want exit 2, got exit $status"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc t4 quote examples/base.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+t4_ref=$((t4_ref + 1))
+if [ "$status" -ne 1 ] || [ -s "$tmp/out" ] || [ ! -s "$tmp/err" ]; then
+  echo "FAIL t4 example without domain: want exit 1, got exit $status"
+  fail=$((fail + 1))
+fi
+printf 'def t4OnlyOne : Nat := 1\n' >"$tmp/t4-nodom.lang"
+status=0
+build/langc t4 quote "$tmp/t4-nodom.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t4_ref=$((t4_ref + 1))
+if [ "$status" -ne 1 ] || [ -s "$tmp/out" ] || ! rg -q '^langc: T4_DRIFT: ' "$tmp/err"; then
+  echo "FAIL t4 prog without domain defs: want exit 1 T4_DRIFT, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\Qdef bps : Amount := amountOf 10000\E/def bps : Amount := amountOf 10001/' domain/domain.lang >"$tmp/t4-bps.lang"
+mkdir -p "$tmp/t4-bps-dir"
+status=0
+build/langc t4 -o "$tmp/t4-bps-dir" quote-leg "$tmp/t4-bps.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t4_ref=$((t4_ref + 1))
+bps_ev=$(build/t4tool eval-leg "$tmp/t4-bps-dir/quote-leg.bristol" 10001 100 30 60 0 20 2>/dev/null || true)
+if cmp -s domain/domain.lang "$tmp/t4-bps.lang" || [ "$status" -ne 0 ] || [ -s "$tmp/out" ] || [ -s "$tmp/err" ] \
+   || cmp -s "$tmp/t4-bps-dir/quote-leg.json" test/t4/quote-leg.json \
+   || ! rg -q -F '"bps":10001,' "$tmp/t4-bps-dir/quote-leg.json" \
+   || [ "$bps_ev" != "1 20 24 36" ]; then
+  echo "FAIL t4 changed bps: want bps=10001 and eval 1 20 24 36, got exit $status ev=$bps_ev"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\Qdef tMin : Height := heightOf 2\E/def tMin : Height := heightOf 3/' domain/domain.lang >"$tmp/t4-tmin.lang"
+mkdir -p "$tmp/t4-tmin-dir"
+status=0
+build/langc t4 -o "$tmp/t4-tmin-dir" tally "$tmp/t4-tmin.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t4_ref=$((t4_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t4-tmin.lang" || [ "$status" -ne 0 ] || [ -s "$tmp/out" ] || [ -s "$tmp/err" ] \
+   || cmp -s "$tmp/t4-tmin-dir/tally.json" test/t4/tally.json \
+   || ! rg -q -F '"t_min":3,' "$tmp/t4-tmin-dir/tally.json"; then
+  echo "FAIL t4 changed tMin: want t_min=3 and failed golden cmp, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\QsNot (wdLe t (amMul dx g))\E/wdLe t (amMul dx g)/' domain/domain.lang >"$tmp/t4-drift-sw.lang"
+mkdir -p "$tmp/t4-drift-dir"
+status=0
+build/langc t4 -o "$tmp/t4-drift-dir" quote-leg "$tmp/t4-drift-sw.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t4_ref=$((t4_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t4-drift-sw.lang" || [ "$status" -ne 1 ] || [ -s "$tmp/out" ] \
+   || ! rg -q '^langc: T4_DRIFT: ' "$tmp/err" \
+   || [ -e "$tmp/t4-drift-dir/quote-leg.bristol" ] || [ -e "$tmp/t4-drift-dir/quote-leg.json" ]; then
+  echo "FAIL t4 drift swFeeHiT: want exit 1 T4_DRIFT and no files, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\QamLe (atFloor (mvAtt m)) (swOut (qtDst q))\E/amLe (atAmount (mvAtt m)) (swOut (qtDst q))/' domain/domain.lang >"$tmp/t4-drift-qt.lang"
+status=0
+build/langc t4 quote "$tmp/t4-drift-qt.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t4_ref=$((t4_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t4-drift-qt.lang" || [ "$status" -ne 1 ] || [ -s "$tmp/out" ] \
+   || ! rg -q '^langc: T4_DRIFT: ' "$tmp/err"; then
+  echo "FAIL t4 drift qtT9: want exit 1 T4_DRIFT, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\QflagSum (natLe (heightNat a) (heightNat b))\E/flagSum (natLe (heightNat b) (heightNat a))/' domain/domain.lang >"$tmp/t4-drift-ht.lang"
+status=0
+build/langc t4 tally "$tmp/t4-drift-ht.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t4_ref=$((t4_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t4-drift-ht.lang" || [ "$status" -ne 1 ] || [ -s "$tmp/out" ] \
+   || ! rg -q '^langc: T4_DRIFT: ' "$tmp/err"; then
+  echo "FAIL t4 drift htLe: want exit 1 T4_DRIFT, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\bblVote\b/blVotx/g' domain/domain.lang >"$tmp/t4-drift-bl.lang"
+status=0
+build/langc t4 tally "$tmp/t4-drift-bl.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t4_ref=$((t4_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t4-drift-bl.lang" || [ "$status" -ne 1 ] || [ -s "$tmp/out" ] \
+   || ! rg -q '^langc: T4_DRIFT: ' "$tmp/err"; then
+  echo "FAIL t4 drift Ballot: want exit 1 T4_DRIFT, got exit $status"
+  fail=$((fail + 1))
+fi
+echo "t4 export: $t4_ok circuits, $t4_json json, $t4_sha sha256, $t4_kit kit, $t4_eval eval, $t4_ref refusals"
+
 # eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval $evfile NAME ARGS`
 # must exit STATUS and print `langc: CODE: NAME: ...` on stderr.
 evfile=examples/entries.lang

@@ -11,6 +11,7 @@
 #include "front/lower.h"
 #include "front/t2.h"
 #include "front/t3.h"
+#include "front/t4.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 31)
@@ -25,6 +26,7 @@ typedef enum {
   CMD_REPORT,
   CMD_T2,
   CMD_T3,
+  CMD_T4,
 } Command;
 
 typedef struct {
@@ -54,6 +56,7 @@ static const struct {
   {"report", CMD_REPORT},
   {"t2", CMD_T2},
   {"t3", CMD_T3},
+  {"t4", CMD_T4},
 };
 
 static int usage(FILE *err) {
@@ -66,6 +69,7 @@ static int usage(FILE *err) {
         "       langc [--kit] report PROG\n"
         "       langc [--kit] t2 [-o DIR] NAME PROG\n"
         "       langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG\n"
+        "       langc [--kit] t4 [-o DIR] NAME PROG\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
 }
@@ -184,6 +188,25 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       if (!t3_find_circuit(opt->entry)) return diag_fail(diag, "USAGE", NULL, "unknown t3 circuit '%s'", opt->entry);
       return 1;
     }
+    case CMD_T4: {
+      /* langc [--kit] t4 [-o DIR] NAME PROG (S15, Q-S15-1 (a)). */
+      int has_out = strcmp(argv[2], "-o") == 0;
+      if (has_out) {
+        if (argc < 6) return diag_fail(diag, "USAGE", NULL, "t4 -o DIR needs a circuit name and a program path");
+        if (argc > 6) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+        if (argv[3][0] == '\0') return diag_fail(diag, "USAGE", NULL, "t4 -o needs a non-empty directory");
+        opt->out_path = argv[3];
+        opt->entry = argv[4];
+        opt->prog_path = argv[5];
+      } else {
+        if (argc < 4) return diag_fail(diag, "USAGE", NULL, "t4 needs a circuit name and a program path");
+        if (argc > 4) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+        opt->entry = argv[2];
+        opt->prog_path = argv[3];
+      }
+      if (!t4_find_circuit(opt->entry)) return diag_fail(diag, "USAGE", NULL, "unknown t4 circuit '%s'", opt->entry);
+      return 1;
+    }
   }
   return 0;
 }
@@ -224,6 +247,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_REPORT:
     case CMD_T2:
     case CMD_T3:
+    case CMD_T4:
       break;
   }
   out = fopen(opt->out_path, "wb");
@@ -371,11 +395,36 @@ static int run_t3(const Options *opt, Arena *arena, Diag *diag) {
   return t3_export(arena, &machine, opt->entry, opt->depth_bound, opt->out_path, stdout, diag);
 }
 
+/* langc [--kit] t4 [-o DIR] NAME PROG (S15, Q-S15-1 (a)): checks PROG as a
+   standalone domain file, validates the DL quote/governance definitions
+   against the T4 circuit table, and emits NAME.bristol (plus NAME.json under
+   -o DIR). */
+static int run_t4(const Options *opt, Arena *arena, Diag *diag) {
+  char *text = NULL;
+  size_t len = 0;
+  TokenList toks;
+  DeclList decls;
+  Machine machine;
+  int ok;
+  memset(&decls, 0, sizeof decls);
+  memset(&machine, 0, sizeof machine);
+  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  ok = lex_source(arena, opt->prog_path, text, len, &toks, diag)
+    && parse_source(arena, opt->prog_path, ORIGIN_DOMAIN, &toks, &decls, diag)
+    && check_program(arena, &decls, &machine, diag, opt->mode);
+  if (!ok) {
+    if (diag->set && (strncmp(diag->code, "IO", 2) == 0 || strcmp(diag->code, "OOM") == 0)) return 2;
+    return 1;
+  }
+  return t4_export(arena, &machine, opt->entry, opt->out_path, stdout, diag);
+}
+
 static int run(const Options *opt, Arena *arena, Diag *diag) {
   if (opt->command == CMD_CHECK && opt->json) return check_json(opt, arena, diag);
   if (opt->command == CMD_REPORT) return report_json(opt, arena, diag);
   if (opt->command == CMD_T2) return run_t2(opt, arena, diag);
   if (opt->command == CMD_T3) return run_t3(opt, arena, diag);
+  if (opt->command == CMD_T4) return run_t4(opt, arena, diag);
   char *text = NULL;
   size_t len = 0;
   if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
@@ -396,6 +445,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_REPORT:
     case CMD_T2:
     case CMD_T3:
+    case CMD_T4:
       break;
   }
   return run_target(opt, &machine, diag);

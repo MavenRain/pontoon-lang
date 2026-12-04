@@ -15,6 +15,7 @@
 #include "front/parser.h"
 #include "front/t2.h"
 #include "front/t3.h"
+#include "front/t4.h"
 
 /* checked parses TEXT with ORIGIN and checks it in MODE. A domain row is
    trusted text in kit mode; a guest row (orbit-lang S3) is program text in
@@ -689,6 +690,103 @@ static int t3_regressions(void) {
   return ok;
 }
 
+static int t4_refuses(const char *source, const char *circ, const char *dir, int status, const char *code) {
+  Arena arena;
+  Diag diag;
+  TokenList tokens = {0};
+  DeclList decls = {0};
+  Machine machine;
+  FILE *out = tmpfile();
+  if (out == NULL) return 0;
+  arena_init(&arena, (size_t)1 << 31);
+  diag_init(&diag);
+  int ok = lex_source(&arena, "domain/domain.lang", source, strlen(source), &tokens, &diag)
+    && parse_source(&arena, "domain/domain.lang", ORIGIN_DOMAIN, &tokens, &decls, &diag)
+    && check_program(&arena, &decls, &machine, &diag, CHECK_GUEST);
+  ok = ok && t4_export(&arena, &machine, circ, dir, out, &diag) == status
+    && diag.set && strcmp(diag.code, code) == 0 && ftell(out) == 0;
+  fclose(out);
+  arena_release(&arena);
+  return ok;
+}
+
+static int t4_preserves_output(const char *source) {
+  char dir[] = "build/t4-io.XXXXXX";
+  char circuit[sizeof dir + sizeof "/tally.bristol"];
+  char manifest[sizeof dir + sizeof "/tally.json"];
+  const char original[] = "previous t4 circuit\n";
+  char found[sizeof original];
+  struct stat st;
+  if (mkdtemp(dir) == NULL) return 0;
+  snprintf(circuit, sizeof circuit, "%s/tally.bristol", dir);
+  snprintf(manifest, sizeof manifest, "%s/tally.json", dir);
+  FILE *f = fopen(circuit, "wb");
+  int ok = f != NULL;
+  if (ok) { ok = fputs(original, f) != EOF; ok = fclose(f) == 0 && ok; }
+  ok = ok && mkdir(manifest, 0700) == 0 && t4_refuses(source, "tally", dir, 2, "IO");
+  f = fopen(circuit, "rb");
+  if (f != NULL) {
+    ok = ok && fread(found, 1, sizeof found, f) == sizeof original - 1u
+      && memcmp(found, original, sizeof original - 1u) == 0 && !ferror(f);
+    fclose(f);
+  } else { ok = 0; }
+  ok = ok && stat(manifest, &st) == 0 && S_ISDIR(st.st_mode);
+  unlink(circuit); rmdir(manifest); rmdir(dir);
+  return ok;
+}
+
+static int t4_regressions(void) {
+  static const struct { const char *circ, *before, *after; } rows[] = {
+    {"quote-leg", "amLe n cap", "amEq n cap"},
+    {"quote-leg", "wdLe (amMul e bps) (amMul dx g)", "wdLe (amMul dx g) (amMul e bps)"},
+    {"quote", "amLe (atFloor (mvAtt m)) (swOut (qtDst q))",
+              "amLe (swOut (qtDst q)) (atFloor (mvAtt m))"},
+    {"quote", "amEq (swIn (qtDst q)) (swOut (qtSrc q))",
+              "amLe (swIn (qtDst q)) (swOut (qtSrc q))"},
+    {"tally", "flagSum (natLe (heightNat a) (heightNat b))",
+              "flagSum (natLe (heightNat b) (heightNat a))"},
+    {"tally", "htLe tMin", "htEq tMin"},
+    {"tally", "blVote", "blVotx"},
+    {"tally",
+     "(blWeight : Fe) (blVote : Fe)\n"
+     "def blSecret : Ballot -> Fe := fun (b : Ballot) => hsMsg (natFe 7) (blRho b) feZero\n"
+     "def blLeaf : Ballot -> Fe := fun (b : Ballot) => hsMsg (natFe 3) (blWeight b)",
+     "(blWeight : Nat) (blVote : Fe)\n"
+     "def blSecret : Ballot -> Fe := fun (b : Ballot) => hsMsg (natFe 7) (blRho b) feZero\n"
+     "def blLeaf : Ballot -> Fe := fun (b : Ballot) => hsMsg (natFe 3) (natFe (blWeight b))"},
+  };
+  static char source[1 << 20];
+  static char mutated[1 << 20];
+  FILE *f = fopen("domain/domain.lang", "rb");
+  if (f == NULL) return 0;
+  size_t len = fread(source, 1, sizeof source - 1u, f);
+  int ok = !ferror(f) && feof(f);
+  fclose(f);
+  if (!ok) return 0;
+  source[len] = '\0';
+  ok = t4_preserves_output(source);
+  if (!ok) fputs("FAIL t4 IO: expected previous circuit and manifest directory to survive\n", stderr);
+  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+    size_t width = strlen(rows[i].before);
+    size_t replacement = strlen(rows[i].after);
+    size_t mutated_len = len;
+    char *p;
+    int hits = 0;
+    memcpy(mutated, source, len + 1u);
+    for (p = strstr(mutated, rows[i].before); p != NULL; p = strstr(p + replacement, rows[i].before)) {
+      if (mutated_len - width + replacement >= sizeof mutated) break;
+      memmove(p + replacement, p + width, mutated_len - (size_t)(p - mutated) - width + 1u);
+      memcpy(p, rows[i].after, replacement);
+      mutated_len = mutated_len - width + replacement;
+      hits++;
+    }
+    if (p == NULL && hits > 0 && t4_refuses(mutated, rows[i].circ, NULL, 1, "T4_DRIFT")) continue;
+    fprintf(stderr, "FAIL t4 %s: expected T4_DRIFT for %s\n", rows[i].circ, rows[i].after);
+    ok = 0;
+  }
+  return ok;
+}
+
 int main(void) {
   int ok = 1;
   ok &= json_quote();
@@ -697,6 +795,7 @@ int main(void) {
   ok &= fmt_dumps();
   ok &= t2_regressions();
   ok &= t3_regressions();
+  ok &= t4_regressions();
   ok &= dump_differs("def a : Nat := f x\n", "def a : Nat := f y\n");
   ok &= fmt_limit("sigma", 400u, NULL);
   ok &= fmt_limit("sigma", 510u, "PARSE_DEPTH");

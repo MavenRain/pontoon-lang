@@ -72,6 +72,7 @@ static const struct {
   {"SYSTEM_OVERLAP", "Make the faces agree where they overlap."},
   {"T2_DRIFT", "Make the domain digest definition agree with the T2 relation table."},
   {"T3_DRIFT", "Make the domain swap definitions agree with the T3 circuit table."},
+  {"T4_DRIFT", "Make the domain quote or governance definitions agree with the T4 circuit table."},
   {"TRANSP_LINE", "Make the line constant where the face of transp is true."},
   {"TYPE_ARITY", "Give the number of arguments that the type declares."},
   {"TYPE_INFER", "Add a type annotation to the term."},
