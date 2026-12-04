@@ -69,6 +69,7 @@ static const struct {
   {"REFUSE_WORD", "Use the words of the domain. A program cannot use the machine Word type, its operations or its literals."},
   {"SYSTEM_COVER", "Give faces that cover all of the interval."},
   {"SYSTEM_OVERLAP", "Make the faces agree where they overlap."},
+  {"T2_DRIFT", "Make the domain digest definition agree with the T2 relation table."},
   {"TRANSP_LINE", "Make the line constant where the face of transp is true."},
   {"TYPE_ARITY", "Give the number of arguments that the type declares."},
   {"TYPE_INFER", "Add a type annotation to the term."},

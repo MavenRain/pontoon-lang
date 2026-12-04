@@ -1,6 +1,11 @@
 /* Domain declaration regressions use the same parser and checker as langc. */
+#define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "front/check.h"
 #include "front/fmt.h"
@@ -8,6 +13,7 @@
 #include "front/json.h"
 #include "front/lexer.h"
 #include "front/parser.h"
+#include "front/t2.h"
 
 /* checked parses TEXT with ORIGIN and checks it in MODE. A domain row is
    trusted text in kit mode; a guest row (orbit-lang S3) is program text in
@@ -510,12 +516,100 @@ static int fmt_dumps(void) {
   return ok;
 }
 
+static int t2_refuses(const char *source, const char *relation, const char *dir, int status, const char *code) {
+  Arena arena;
+  Diag diag;
+  TokenList tokens = {0};
+  DeclList decls = {0};
+  Machine machine;
+  FILE *out = tmpfile();
+  if (out == NULL) return 0;
+  arena_init(&arena, (size_t)1 << 31);
+  diag_init(&diag);
+  int ok = lex_source(&arena, "domain/domain.lang", source, strlen(source), &tokens, &diag)
+    && parse_source(&arena, "domain/domain.lang", ORIGIN_DOMAIN, &tokens, &decls, &diag)
+    && check_program(&arena, &decls, &machine, &diag, CHECK_GUEST);
+  ok = ok && t2_export(&arena, &machine, relation, dir, out, &diag) == status
+    && diag.set && strcmp(diag.code, code) == 0 && ftell(out) == 0;
+  fclose(out);
+  arena_release(&arena);
+  return ok;
+}
+
+static int t2_preserves_output(const char *source) {
+  char dir[] = "build/t2-io.XXXXXX";
+  char circuit[sizeof dir + sizeof "/main.nr"];
+  char manifest[sizeof dir + sizeof "/Nargo.toml"];
+  const char original[] = "previous circuit\n";
+  char found[sizeof original];
+  struct stat st;
+  if (mkdtemp(dir) == NULL) return 0;
+  snprintf(circuit, sizeof circuit, "%s/main.nr", dir);
+  snprintf(manifest, sizeof manifest, "%s/Nargo.toml", dir);
+  FILE *f = fopen(circuit, "wb");
+  int ok = f != NULL;
+  if (ok) {
+    ok = fputs(original, f) != EOF;
+    ok = fclose(f) == 0 && ok;
+  }
+  ok = ok && mkdir(manifest, 0700) == 0 && t2_refuses(source, "swap", dir, 2, "IO");
+  f = fopen(circuit, "rb");
+  if (f != NULL) {
+    ok = ok && fread(found, 1, sizeof found, f) == sizeof original - 1u
+      && memcmp(found, original, sizeof original - 1u) == 0 && !ferror(f);
+    fclose(f);
+  } else {
+    ok = 0;
+  }
+  ok = ok && stat(manifest, &st) == 0 && S_ISDIR(st.st_mode);
+  unlink(circuit);
+  rmdir(manifest);
+  rmdir(dir);
+  return ok;
+}
+
+static int t2_regressions(void) {
+  static const struct {
+    const char *relation;
+    const char *before;
+    const char *after;
+  } rows[] = {
+    {"elig", "(feToMont frMod root) (feToMont frMod hu)", "(feToMont frMod hu) (feToMont frMod root)"},
+    {"quote", "(dgAm (prKeep rs)) (dgAm (prCap rs))", "(dgAm (prKeep rd)) (dgAm (prCap rs))"},
+    {"quote", "(dgSide (swSide (qtSrc q)))", "(dgSide (swSide (qtDst q)))"},
+  };
+  static char source[1 << 20];
+  FILE *f = fopen("domain/domain.lang", "rb");
+  if (f == NULL) return 0;
+  size_t len = fread(source, 1, sizeof source - 1u, f);
+  int ok = !ferror(f) && feof(f);
+  fclose(f);
+  if (!ok) return 0;
+  source[len] = '\0';
+  ok = t2_preserves_output(source);
+  if (!ok) fputs("FAIL t2 IO: expected previous circuit and manifest directory to survive\n", stderr);
+  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+    size_t width = strlen(rows[i].before);
+    char *input = strstr(source, rows[i].before);
+    if (input != NULL && width == strlen(rows[i].after)) {
+      memcpy(input, rows[i].after, width);
+      int passed = t2_refuses(source, rows[i].relation, NULL, 1, "T2_DRIFT");
+      memcpy(input, rows[i].before, width);
+      if (passed) continue;
+    }
+    fprintf(stderr, "FAIL t2 %s: expected T2_DRIFT for %s\n", rows[i].relation, rows[i].after);
+    ok = 0;
+  }
+  return ok;
+}
+
 int main(void) {
   int ok = 1;
   ok &= json_quote();
   ok &= json_utf8();
   ok &= json_output();
   ok &= fmt_dumps();
+  ok &= t2_regressions();
   ok &= dump_differs("def a : Nat := f x\n", "def a : Nat := f y\n");
   ok &= fmt_limit("sigma", 400u, NULL);
   ok &= fmt_limit("sigma", 510u, "PARSE_DEPTH");

@@ -9,6 +9,7 @@
 #include "front/front.h"
 #include "front/json.h"
 #include "front/lower.h"
+#include "front/t2.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 31)
@@ -21,6 +22,7 @@ typedef enum {
   CMD_BUILD,
   CMD_FMT,
   CMD_REPORT,
+  CMD_T2,
 } Command;
 
 typedef struct {
@@ -47,6 +49,7 @@ static const struct {
   {"build", CMD_BUILD},
   {"fmt", CMD_FMT},
   {"report", CMD_REPORT},
+  {"t2", CMD_T2},
 };
 
 static int usage(FILE *err) {
@@ -57,6 +60,7 @@ static int usage(FILE *err) {
         "       langc [--kit] build PROG -o OUT [--runtime]\n"
         "       langc fmt [--check] PROG\n"
         "       langc [--kit] report PROG\n"
+        "       langc [--kit] t2 [-o DIR] NAME PROG\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
 }
@@ -120,6 +124,25 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       opt->prog_path = argv[2 + opt->fmt_check];
       if (!opt->fmt_check && argc == 4 && strcmp(argv[3], "--check") == 0) opt->fmt_check = 1;
       return argc == 3 + opt->fmt_check ? 1 : diag_fail(diag, "USAGE", NULL, "fmt takes only --check and a program path");
+    case CMD_T2: {
+      /* langc [--kit] t2 [-o DIR] NAME PROG (S13, Q-S13-1 (a)). */
+      int has_out = strcmp(argv[2], "-o") == 0;
+      if (has_out) {
+        if (argc < 6) return diag_fail(diag, "USAGE", NULL, "t2 -o DIR needs a relation name and a program path");
+        if (argc > 6) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+        if (argv[3][0] == '\0') return diag_fail(diag, "USAGE", NULL, "t2 -o needs a non-empty directory");
+        opt->out_path = argv[3];
+        opt->entry = argv[4];
+        opt->prog_path = argv[5];
+      } else {
+        if (argc < 4) return diag_fail(diag, "USAGE", NULL, "t2 needs a relation name and a program path");
+        if (argc > 4) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+        opt->entry = argv[2];
+        opt->prog_path = argv[3];
+      }
+      if (!t2_find_relation(opt->entry)) return diag_fail(diag, "USAGE", NULL, "unknown t2 relation '%s'", opt->entry);
+      return 1;
+    }
   }
   return 0;
 }
@@ -158,6 +181,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_BUILD:
     case CMD_FMT:
     case CMD_REPORT:
+    case CMD_T2:
       break;
   }
   out = fopen(opt->out_path, "wb");
@@ -257,9 +281,34 @@ static int run_fmt(const Options *opt, Arena *arena, Diag *diag) {
   return 0;
 }
 
+/* langc [--kit] t2 [-o DIR] NAME PROG (S13, Q-S13-1 (a), Q-S13-2 (a)):
+   checks PROG as a standalone domain file, validates the DL dg* definition
+   and globals against the relation table, and emits main.nr (plus Nargo.toml
+   under -o DIR). Exit 0 ok, 1 refused/drift, 2 usage/IO/OOM. */
+static int run_t2(const Options *opt, Arena *arena, Diag *diag) {
+  char *text = NULL;
+  size_t len = 0;
+  TokenList toks;
+  DeclList decls;
+  Machine machine;
+  int ok;
+  memset(&decls, 0, sizeof decls);
+  memset(&machine, 0, sizeof machine);
+  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  ok = lex_source(arena, opt->prog_path, text, len, &toks, diag)
+    && parse_source(arena, opt->prog_path, ORIGIN_DOMAIN, &toks, &decls, diag)
+    && check_program(arena, &decls, &machine, diag, opt->mode);
+  if (!ok) {
+    if (diag->set && (strncmp(diag->code, "IO", 2) == 0 || strcmp(diag->code, "OOM") == 0)) return 2;
+    return 1;
+  }
+  return t2_export(arena, &machine, opt->entry, opt->out_path, stdout, diag);
+}
+
 static int run(const Options *opt, Arena *arena, Diag *diag) {
   if (opt->command == CMD_CHECK && opt->json) return check_json(opt, arena, diag);
   if (opt->command == CMD_REPORT) return report_json(opt, arena, diag);
+  if (opt->command == CMD_T2) return run_t2(opt, arena, diag);
   char *text = NULL;
   size_t len = 0;
   if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
@@ -278,6 +327,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_BUILD:
     case CMD_FMT:
     case CMD_REPORT:
+    case CMD_T2:
       break;
   }
   return run_target(opt, &machine, diag);

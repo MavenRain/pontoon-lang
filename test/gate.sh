@@ -330,6 +330,90 @@ for pair in swap:t2Swap attest:t2Attest quote:t2Quote relref:t2Relref elig:t2Eli
 done
 echo "noir t2: $noirt2 golden proofs passed, defs equal to test/crypto/t2.lang"
 
+# S13 (T2 Noir relation export, Q-S13-1 (a), Q-S13-2 (a), Q-S13-4 (a)):
+# `langc [--kit] t2 [-o DIR] NAME PROG` validates the DL dg* definition and
+# globals against the relation table and exports main.nr (and Nargo.toml with
+# -o DIR). Each main.nr must cmp equal to the comment/test-stripped golden
+# file; each Nargo.toml must byte-cmp equal.
+t2_ok=0
+t2_toml=0
+t2_kit=0
+t2_ref=0
+for name in swap attest quote relref elig share; do
+  perl test/noir/t2-strip.pl "test/noir/t2/$name/main.nr" >"$tmp/t2-$name.want"
+  status=0
+  build/langc t2 "$name" domain/domain.lang >"$tmp/t2-$name.out" 2>"$tmp/err" || status=$?
+  mkdir -p "$tmp/t2-dir-$name"
+  dstatus=0
+  build/langc t2 -o "$tmp/t2-dir-$name" "$name" domain/domain.lang >"$tmp/t2-$name.dout" 2>"$tmp/derr" || dstatus=$?
+  if [ "$status" -eq 0 ] && [ ! -s "$tmp/err" ] && cmp -s "$tmp/t2-$name.out" "$tmp/t2-$name.want" \
+     && [ "$dstatus" -eq 0 ] && [ ! -s "$tmp/t2-$name.dout" ] && [ ! -s "$tmp/derr" ] \
+     && cmp -s "$tmp/t2-dir-$name/main.nr" "$tmp/t2-$name.want"; then
+    t2_ok=$((t2_ok + 1))
+  else
+    echo "FAIL t2 export $name: exit $status/$dstatus: $(head -n 1 "$tmp/err") $(head -n 1 "$tmp/derr")"
+    fail=$((fail + 1))
+  fi
+  if [ "$dstatus" -eq 0 ] && cmp -s "$tmp/t2-dir-$name/Nargo.toml" "test/noir/t2/$name/Nargo.toml"; then
+    t2_toml=$((t2_toml + 1))
+  else
+    echo "FAIL t2 toml $name: Nargo.toml differs from test/noir/t2/$name/Nargo.toml"
+    fail=$((fail + 1))
+  fi
+  kstatus=0
+  build/langc --kit t2 "$name" domain/domain.lang >"$tmp/t2-$name.kout" 2>"$tmp/kerr" || kstatus=$?
+  if [ "$kstatus" -eq 0 ] && [ ! -s "$tmp/kerr" ] && cmp -s "$tmp/t2-$name.kout" "$tmp/t2-$name.out"; then
+    t2_kit=$((t2_kit + 1))
+  else
+    echo "FAIL t2 --kit $name: exit $kstatus: $(head -n 1 "$tmp/kerr")"
+    fail=$((fail + 1))
+  fi
+done
+for args in "t2 nope domain/domain.lang" "t2" "t2 swap" "t2 swap $tmp/missing.lang" "t2 swap domain/domain.lang extra" "t2 -o $tmp/t2-no-such-dir swap domain/domain.lang"; do
+  status=0
+  build/langc $args >"$tmp/out" 2>"$tmp/err" || status=$?
+  t2_ref=$((t2_ref + 1))
+  if [ "$status" -ne 2 ] || [ -s "$tmp/out" ] || [ ! -s "$tmp/err" ]; then
+    echo "FAIL t2 usage/io $args: want exit 2, empty stdout and stderr, got exit $status"
+    fail=$((fail + 1))
+  fi
+done
+status=0
+build/langc t2 swap examples/base.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+t2_ref=$((t2_ref + 1))
+if [ "$status" -ne 1 ] || [ -s "$tmp/out" ] || [ ! -s "$tmp/err" ]; then
+  echo "FAIL t2 example without dg*: want exit 1, empty stdout and stderr, got exit $status"
+  fail=$((fail + 1))
+fi
+printf 'def t2OnlyOne : Nat := 1\n' >"$tmp/t2-nodg.lang"
+status=0
+build/langc t2 swap "$tmp/t2-nodg.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t2_ref=$((t2_ref + 1))
+if [ "$status" -ne 1 ] || [ -s "$tmp/out" ] || ! rg -q '^langc: T2_DRIFT: ' "$tmp/err"; then
+  echo "FAIL t2 valid prog without dg*: want exit 1 T2_DRIFT, got exit $status: $(head -n 1 "$tmp/err")"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\QhsMsg (natFe 8) (dgAm (prKeep r))\E/hsMsg (natFe 99) (dgAm (prKeep r))/' domain/domain.lang >"$tmp/t2-dom-tag.lang"
+status=0
+build/langc t2 swap "$tmp/t2-dom-tag.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t2_ref=$((t2_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t2-dom-tag.lang" || [ "$status" -ne 0 ] || [ -s "$tmp/err" ] \
+   || cmp -s "$tmp/out" "$tmp/t2-swap.want" || ! rg -q -F 'global TAG_DIG: Field = 99;' "$tmp/out"; then
+  echo "FAIL t2 changed tag: want TAG_DIG 99 and failed cmp, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\QhsMsg (natFe 12) (feToMont frMod root) (feToMont frMod hu)\E/hsMsg (natFe 12) root (feToMont frMod hu)/' domain/domain.lang >"$tmp/t2-dom-kind.lang"
+mkdir -p "$tmp/t2-drift-dir"
+status=0
+build/langc t2 -o "$tmp/t2-drift-dir" elig "$tmp/t2-dom-kind.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t2_ref=$((t2_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t2-dom-kind.lang" || [ "$status" -ne 1 ] || [ -s "$tmp/out" ] \
+   || ! rg -q '^langc: T2_DRIFT: ' "$tmp/err" || [ -e "$tmp/t2-drift-dir/main.nr" ] || [ -e "$tmp/t2-drift-dir/Nargo.toml" ]; then
+  echo "FAIL t2 changed wrapper kind: want exit 1 T2_DRIFT and no output files, got exit $status"
+  fail=$((fail + 1))
+fi
+echo "t2 export: $t2_ok circuits, $t2_toml toml, $t2_kit kit, $t2_ref refusals"
+
 # eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval $evfile NAME ARGS`
 # must exit STATUS and print `langc: CODE: NAME: ...` on stderr.
 evfile=examples/entries.lang

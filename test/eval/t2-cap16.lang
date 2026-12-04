@@ -1,0 +1,17 @@
+-- S13 (Q-S13-3 (a)): OI-29 (narrowed) eval rows for nfRoot4 capacity.
+-- nfRoot4 holds 16 slots (0..15), capping capacity at 15 nonzero nullifiers.
+-- For 16 values {1..16}, slot 15 becomes (15, 16) (so nfRoot4 differs from
+-- {1..15}), and slot 16 (16, 0) is truncated (so adding 17 gives the same
+-- root). Kept separate from t2-oi.lang to stay well below the 2 GiB arena
+-- limit (OI-31).
+def t2Set15 : NfSet :=
+  nfWith (nullifierOf 1) (nfWith (nullifierOf 2) (nfWith (nullifierOf 3) (nfWith (nullifierOf 4)
+  (nfWith (nullifierOf 5) (nfWith (nullifierOf 6) (nfWith (nullifierOf 7) (nfWith (nullifierOf 8)
+  (nfWith (nullifierOf 9) (nfWith (nullifierOf 10) (nfWith (nullifierOf 11) (nfWith (nullifierOf 12)
+  (nfWith (nullifierOf 13) (nfWith (nullifierOf 14) (nfWith (nullifierOf 15) nfNone))))))))))))))
+def t2Set16 : NfSet := nfWith (nullifierOf 16) t2Set15
+def t2Set17 : NfSet := nfWith (nullifierOf 17) t2Set16
+def t2Root16Val : Fe := fe 0xcc00a89dw 0x3adbd60bw 0x71294f1fw 0x5d4838b3w 0x9ef89e6fw 0x01326ac8w 0xc192696ew 0x20122823w
+def t2Cap16 : Sum Unit Unit := feEq (nfRoot4 t2Set16) t2Root16Val
+def t2Cap17 : Sum Unit Unit := feEq (nfRoot4 t2Set17) t2Root16Val
+def t2Cap15 : Sum Unit Unit := feEq (nfRoot4 t2Set15) t2Root16Val

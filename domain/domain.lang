@@ -1483,6 +1483,8 @@ law def lawP6 : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path
 -- (the source token, the destination domain and token, the floor).
 -- Q-S7-3 (a): the move result is MoveEnd; the kernel slot Outcome stays.
 -- Q-S7-4 (a): no denominations, and a Quoted move stays a debt.
+-- S13 (Q-S13-3 (a)): nullifiers are nonzero (OI-28 precondition for atT2x),
+-- and nfRoot4 holds at most 15 nonzero nullifiers in its 16 slots (OI-29).
 family BridgeRule := bridgeRuleOf (brDepth : Height) (brDelay : Height)
 family NfSet := nfNone | nfWith (nsHead : Nullifier) (nsTail : NfSet)
 -- nfIn n s is yes when n is in s.

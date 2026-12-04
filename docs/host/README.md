@@ -82,6 +82,7 @@ build/langc abi PROG
 build/langc build PROG -o OUT [--runtime]
 build/langc fmt [--check] PROG
 build/langc [--kit] report PROG
+build/langc [--kit] t2 [-o DIR] NAME PROG
 ```
 
 - `check` prints `ok`, or refuses the program.
@@ -97,6 +98,13 @@ build/langc [--kit] report PROG
   text"). It does not write to `PROG`.
 - `report` prints one T5 static JSON report line on stdout and nothing on
   stderr (see "JSON output").
+- `t2` checks `PROG` as a standalone domain file, validates the DL `dg*`
+  definition and globals for relation `NAME` (`swap`, `attest`, `quote`,
+  `relref`, `elig`, `share`) against the exporter table (`src/front/t2.c`)
+  and writes `main.nr` on stdout (or `DIR/main.nr` and `DIR/Nargo.toml`
+  with `-o DIR`). Exit 0 on success, 1 on refusal or `T2_DRIFT` (empty
+  stdout, no partial files), and 2 on usage or IO error. Directory exports
+  prepare both files before replacing existing regular output files.
 
 The exit status is 0 for success, 1 for a refused program and 2 for a
 usage or IO error. A diagnostic on stderr has the form
@@ -429,7 +437,8 @@ how to replace the sample domain.
 | `fmt texts: 2 checked` | for each `test/fmt/X.canon`, the `langc fmt` text of `test/fmt/X.lang` is `X.canon`, and `langc fmt --check` accepts `X.canon` |
 | `fmt not canonical: 1 checked` | `langc fmt --check test/fmt/check.lang` exits with 1 and prints `test/fmt/check.lang:3: not canonical` |
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit status 2) |
-| `evals: 314 checked` | `langc eval` gives each result in `test/eval/expect.txt` |
+| `evals: 330 checked` | `langc eval` gives each result in `test/eval/expect.txt` (including `test/eval/t2-oi.lang` for OI-28/OI-30 and `test/eval/t2-cap16.lang` for OI-29) |
+| `t2 export: 6 circuits, 6 toml, 6 kit, 10 refusals` | `langc [--kit] t2 [-o DIR] NAME domain/domain.lang` exports all 6 circuits structurally equal to `test/noir/t2/*/main.nr` (via `test/noir/t2-strip.pl`) and byte-equal to `Nargo.toml`, with `--kit` parity and 10 usage/IO/refusal/drift checks |
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
 | `ir: 37 lowered` | `langc ir` lowers each `examples/*.lang` file in the mode that `examples/kit.txt` gives the file, and gives one `func` line for each `abi` line. `examples/functions.lang` gives at least one `func` line |
 | `ir refusals: 8 checked` | `langc --kit check` accepts `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang`, `hop.lang`, `memhost.lang` and `entryparams.lang`, and `langc --kit ir` refuses each one with its code (exit 1). `memhost.lang` has an entry named `memory`; `entryparams.lang` has 65 `Nat` parameters (`ENTRY_PARAMS`) |

@@ -1,0 +1,38 @@
+-- S13 (Q-S13-3 (a)): eval rows for OI-28 (closed) and OI-30 (narrowed).
+-- All rows use the {3, 7, 12} nullifier tree of test/crypto/t2.lang
+-- (slots (0, 3), (3, 7), (7, 12), (12, 0)). OI-29 is in t2-cap16.lang so
+-- each file stays well within the 2 GiB evaluator arena (OI-31).
+def t2Set : NfSet := nfWith (nullifierOf 12) (nfWith (nullifierOf 3) (nfWith (nullifierOf 7) nfNone))
+def t2Root : Fe := nfRoot4 t2Set
+def t2Z2 : Fe := nfNode (nfNode feZero feZero) (nfNode feZero feZero)
+def t2Z3 : Fe := nfNode t2Z2 t2Z2
+def t2N01 : Fe := nfNode (nfLeaf 0 3) (nfLeaf 3 7)
+def t2N23 : Fe := nfNode (nfLeaf 7 12) (nfLeaf 12 0)
+def t2Low0 : NfLow := nfLowOf (nullifierOf 0) (nullifierOf 3)
+def t2Path0 : MkPath := mkStep (feToMont frMod (nfLeaf 3 7)) sNo (mkStep (feToMont frMod t2N23) sNo (mkStep (feToMont frMod t2Z2) sNo (mkStep (feToMont frMod t2Z3) sNo mkEnd)))
+def t2Low1 : NfLow := nfLowOf (nullifierOf 3) (nullifierOf 7)
+def t2Path1 : MkPath := mkStep (feToMont frMod (nfLeaf 0 3)) sYes (mkStep (feToMont frMod t2N23) sNo (mkStep (feToMont frMod t2Z2) sNo (mkStep (feToMont frMod t2Z3) sNo mkEnd)))
+def t2Low3 : NfLow := nfLowOf (nullifierOf 12) (nullifierOf 0)
+def t2Path3 : MkPath := mkStep (feToMont frMod (nfLeaf 7 12)) sYes (mkStep (feToMont frMod t2N01) sYes (mkStep (feToMont frMod t2Z2) sNo (mkStep (feToMont frMod t2Z3) sNo mkEnd)))
+def t2Att : Nat -> Attestation := fun (n : Nat) => attestationOf (domainOf 1) (tokenOf 2) (heightOf 3) (amountOf 4) (commitmentOf 5) (nullifierOf n) (domainOf 6) (tokenOf 7) (amountOf 8)
+
+-- OI-28 (CLOSED, nonzero-nullifier precondition): 0 is not in {3, 7, 12},
+-- so atT2 accepts (inr), whereas atT2x rejects 0 (inl) because 0 is the
+-- sentinel low_value of slot 0 and 0 < 0 is false.
+def t2Old0 : Sum Unit Unit := atT2 t2Set (t2Att 0)
+def t2Nf0 : Sum Unit Unit := atT2x t2Root (t2Att 0) t2Low0 t2Path0
+
+-- OI-30 (narrowed): atT2 and atT2x agree across below (1), equal (3, 12),
+-- between (5) and above (15) on the {3, 7, 12} tree (7 and 9 are in
+-- test/crypto/t2.lang).
+def t2Old1 : Sum Unit Unit := atT2 t2Set (t2Att 1)
+def t2Nf1 : Sum Unit Unit := atT2x t2Root (t2Att 1) t2Low0 t2Path0
+def t2Old3 : Sum Unit Unit := atT2 t2Set (t2Att 3)
+def t2Nf3 : Sum Unit Unit := atT2x t2Root (t2Att 3) t2Low0 t2Path0
+def t2Nf3b : Sum Unit Unit := atT2x t2Root (t2Att 3) t2Low1 t2Path1
+def t2Old5 : Sum Unit Unit := atT2 t2Set (t2Att 5)
+def t2Nf5 : Sum Unit Unit := atT2x t2Root (t2Att 5) t2Low1 t2Path1
+def t2Old12 : Sum Unit Unit := atT2 t2Set (t2Att 12)
+def t2Nf12 : Sum Unit Unit := atT2x t2Root (t2Att 12) t2Low3 t2Path3
+def t2Old15 : Sum Unit Unit := atT2 t2Set (t2Att 15)
+def t2Nf15 : Sum Unit Unit := atT2x t2Root (t2Att 15) t2Low3 t2Path3
