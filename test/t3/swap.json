@@ -1,0 +1,1 @@
+{"format":"pontoon-t3-radix4-v1","circuit":"swap","params":"V1_4_PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128","amount_bits":64,"wide_bits":128,"block_bits":2,"plain_mod":16,"max_noise_bound":5,"bps":10000,"nodes":33047,"pbs":13583,"lin":19202,"pbs_depth":33,"depth_bound":40,"max_val":15,"max_noise":5,"dag_hash":"b29d26dc17849687"}

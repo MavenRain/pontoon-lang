@@ -1,10 +1,11 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S13 (`docs/PLAN.md` section 12). `langc` checks and
+pontoon-lang is at S14 (`docs/PLAN.md` section 12). `langc` checks and
 evaluates the domain types and the operations of `design/DESIGN.md`, lowers
 the 10 T1 entries of `domain/t1.lang` to one Wasm module, emits the T5
-static JSON report (`langc report`) and exports the 6 T2 Noir relation
-circuits (`langc t2`). `pontoond` is the TinyCC C99 host (`src/pontoond/`)
+static JSON report (`langc report`), exports the 6 T2 Noir relation
+circuits (`langc t2`) and exports depth-checked T3 Radix-4 TFHE swap
+circuits (`langc t3`). `pontoond` is the TinyCC C99 host (`src/pontoond/`)
 with its own Wasm interpreter, log replay and T5 runtime JSON report
 (`pontoond replay --json`; zero crypto code, zero host imports).
 
@@ -45,6 +46,10 @@ sibling languages for other jobs.
   relation circuits (`swap`, `attest`, `quote`, `relref`, `elig`, `share`)
   checked against the DL `dg*` definitions and globals (`main.nr` on stdout,
   or `DIR/main.nr` and `DIR/Nargo.toml` under `-o DIR`; exit 0/1/2).
+- `build/langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG`: exports a
+  depth-checked T3 Radix-4 TFHE circuit (`swap` or `swap-floor`, static PBS
+  depth bound 40) checked against DL swap/floor definitions (`NAME.t3` on
+  stdout, or `DIR/NAME.t3` and `DIR/NAME.json` under `-o DIR`; exit 0/1/2).
 - `build/pontoond {call,replay,check}`: C99 Wasm interpreter and log replay
   host (zero crypto code, zero host imports). `replay --json` emits the T5
   runtime JSON report (pool facts, governance facts, law counts, per-entry

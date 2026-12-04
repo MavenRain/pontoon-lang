@@ -7,7 +7,7 @@ amounts, batches that open only the net flow, t-of-n certified releases and
 t-of-n amendments. The checker refuses any program that can have a runtime
 error. It comes from lang-template with the tcc-wasm host.
 
-Status: S13 DONE (the kernel, the total Wasm writer, `Wide`, the trap row, the R1 formers `Enc` and `open`, the base types of design sec 3, the pool swap with the laws P1, P2, P3, P5 and P6, the bridge move with the laws B1 to B5, the provider shares with the laws P1, P4, P5 and P6, governance with the laws T1, G1 to G3 and G5, the machine `Word` with the BN254 fields Fr and Fp and their C oracle, G1, Poseidon2, the Schnorr signature check, the `Key` and `Sig` records, the BN254 pairing with the C builtin `pairCheckC`, the Groth16 verifier `g16Verify` with its C check and the Noir circuits, ChaCha20 on `Word` and the MPC output check `mpcCert`, the refusal codes of the plan with `langc check --json` and `langc fmt`, all 10 T1 entries of `domain/t1.lang` in one Wasm module with the host form, `build/pontoond` with its C99 Wasm interpreter with zero crypto code and zero host imports, log replay across amendments under law G2 and the small-module `wasmtime` gate oracle, the T5 JSON report on both `langc report` and `pontoond replay --json`, and the T2 Noir relation exporter `langc t2` for all 6 circuits with DL Core cross-checks).
+Status: S14 DONE (the kernel, the total Wasm writer, `Wide`, the trap row, the R1 formers `Enc` and `open`, the base types of design sec 3, the pool swap with the laws P1, P2, P3, P5 and P6, the bridge move with the laws B1 to B5, the provider shares with the laws P1, P4, P5 and P6, governance with the laws T1, G1 to G3 and G5, the machine `Word` with the BN254 fields Fr and Fp and their C oracle, G1, Poseidon2, the Schnorr signature check, the `Key` and `Sig` records, the BN254 pairing with the C builtin `pairCheckC`, the Groth16 verifier `g16Verify` with its C check and the Noir circuits, ChaCha20 on `Word` and the MPC output check `mpcCert`, the refusal codes of the plan with `langc check --json` and `langc fmt`, all 10 T1 entries of `domain/t1.lang` in one Wasm module with the host form, `build/pontoond` with its C99 Wasm interpreter with zero crypto code and zero host imports, log replay across amendments under law G2 and the small-module `wasmtime` gate oracle, the T5 JSON report on both `langc report` and `pontoond replay --json`, the T2 Noir relation exporter `langc t2` for all 6 circuits with DL Core cross-checks, and the T3 TFHE circuit exporter and static depth checker `langc t3` with bound 40 plus `build/t3tool` Radix-4 parity, real 128-bit TFHE PBS and threshold decryption-share checks).
 The plan is `docs/PLAN.md`.
 
 ## When to reach for pontoon-lang (DRAFT)
@@ -46,6 +46,11 @@ The plan is `docs/PLAN.md`.
   circuit (`swap`, `attest`, `quote`, `relref`, `elig` or `share`) after
   cross-checking the DL `dg*` digest definition and domain globals, writing
   `main.nr` on stdout or `DIR/main.nr` and `DIR/Nargo.toml` under `-o DIR`.
+- `build/langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG` exports the
+  T3 Radix-4 TFHE circuit (`swap` or `swap-floor`) after validating DL swap
+  and floor definitions and enforcing static noise, plaintext and PBS depth
+  bounds (default 40), writing `NAME.t3` on stdout or `DIR/NAME.t3` and
+  `DIR/NAME.json` under `-o DIR`.
 - `build/pontoond {call,replay,check}` runs compiled Wasm modules and replays
   ASCII genesis and log files on its own C99 interpreter (zero crypto code,
   zero host imports). `replay --json` prints the T5 runtime JSON report

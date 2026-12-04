@@ -83,6 +83,7 @@ build/langc build PROG -o OUT [--runtime]
 build/langc fmt [--check] PROG
 build/langc [--kit] report PROG
 build/langc [--kit] t2 [-o DIR] NAME PROG
+build/langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG
 ```
 
 - `check` prints `ok`, or refuses the program.
@@ -105,6 +106,17 @@ build/langc [--kit] t2 [-o DIR] NAME PROG
   with `-o DIR`). Exit 0 on success, 1 on refusal or `T2_DRIFT` (empty
   stdout, no partial files), and 2 on usage or IO error. Directory exports
   prepare both files before replacing existing regular output files.
+- `t3` checks `PROG` as a standalone domain file, validates the DL swap and
+  floor definitions (`bps`, `PoolRule.prOk`, `swCapT`..`swProdHiT`,
+  `swT1`..`swT6`, `swap`, `swTail2`..`swTail6`, and for `swap-floor`
+  `qtT9`/`qtLast`/`belowFloor`) against the T3 table (`src/front/t3.c`),
+  lowers circuit `NAME` (`swap` or `swap-floor`) to the Radix-4
+  `MESSAGE_2_CARRY_2` block DAG, enforces `max_val < 16`, `max_noise <= 5`,
+  and static `pbs_depth <= min(N, 40)` (bound `40`, Q-S14-1 (a)), and writes
+  `NAME.t3` on stdout (or `DIR/NAME.t3` and `DIR/NAME.json` with `-o DIR`).
+  Directory exports serialize writers and prepare both files before
+  replacing each output. Exit 0 on success, 1 on refusal, `REFUSE_DEPTH`,
+  or `T3_DRIFT` (empty stdout, no partial files), and 2 on usage or IO error.
 
 The exit status is 0 for success, 1 for a refused program and 2 for a
 usage or IO error. A diagnostic on stderr has the form
@@ -112,11 +124,11 @@ usage or IO error. A diagnostic on stderr has the form
 
 ### Refusal codes
 
-The hint table `src/front/codes.c` has these 26 refusal codes:
+The hint table `src/front/codes.c` has these 27 refusal codes:
 `REFUSE_AXIOM`, `REFUSE_BASE`, `REFUSE_BOUND`, `REFUSE_CKKS`,
-`REFUSE_CLOCK`, `REFUSE_CODE`, `REFUSE_DATA`, `REFUSE_DIV`, `REFUSE_FLOOR`,
-`REFUSE_FORMER`, `REFUSE_HISTORY_WRITE`, `REFUSE_KIT`, `REFUSE_LAW`,
-`REFUSE_LOWER`, `REFUSE_MAP`, `REFUSE_NAME`, `REFUSE_OPEN`,
+`REFUSE_CLOCK`, `REFUSE_CODE`, `REFUSE_DATA`, `REFUSE_DEPTH`, `REFUSE_DIV`,
+`REFUSE_FLOOR`, `REFUSE_FORMER`, `REFUSE_HISTORY_WRITE`, `REFUSE_KIT`,
+`REFUSE_LAW`, `REFUSE_LOWER`, `REFUSE_MAP`, `REFUSE_NAME`, `REFUSE_OPEN`,
 `REFUSE_PARTIAL`, `REFUSE_RETRO`, `REFUSE_ROLLBACK`,
 `REFUSE_RUNTIME_CLOSURE`, `REFUSE_RUNTIME_TREE`, `REFUSE_SIG`,
 `REFUSE_STATE`, `REFUSE_UNSEAL` and `REFUSE_WORD`.
@@ -418,7 +430,8 @@ how to replace the sample domain.
 ## Gate
 
 `make check` prints these lines when it is GREEN (`build/pontoond-test`,
-`test/gate.sh`, `test/review.sh`, `build/fronttool` and `build/pathtool`):
+`test/gate.sh`, `test/review.sh`, `build/fronttool`, `build/pathtool` and
+`build/t3tool`):
 
 | Line | What the gate does |
 |---|---|
@@ -439,6 +452,7 @@ how to replace the sample domain.
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit status 2) |
 | `evals: 330 checked` | `langc eval` gives each result in `test/eval/expect.txt` (including `test/eval/t2-oi.lang` for OI-28/OI-30 and `test/eval/t2-cap16.lang` for OI-29) |
 | `t2 export: 6 circuits, 6 toml, 6 kit, 10 refusals` | `langc [--kit] t2 [-o DIR] NAME domain/domain.lang` exports all 6 circuits structurally equal to `test/noir/t2/*/main.nr` (via `test/noir/t2-strip.pl`) and byte-equal to `Nargo.toml`, with `--kit` parity and 10 usage/IO/refusal/drift checks |
+| `t3 export: 2 circuits, 2 json, 2 kit, 18 refusals` | `langc [--kit] t3 [-o DIR] [--depth-bound N] NAME domain/domain.lang` exports `swap` (13583 PBS, depth 33) and `swap-floor` (13647 PBS, depth 34) byte-equal to `test/t3/{swap,swap-floor}.{t3,json}`, with `--kit` parity and 18 depth-refusal, bound-clamp, drift, usage and IO checks |
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
 | `ir: 37 lowered` | `langc ir` lowers each `examples/*.lang` file in the mode that `examples/kit.txt` gives the file, and gives one `func` line for each `abi` line. `examples/functions.lang` gives at least one `func` line |
 | `ir refusals: 8 checked` | `langc --kit check` accepts `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang`, `hop.lang`, `memhost.lang` and `entryparams.lang`, and `langc --kit ir` refuses each one with its code (exit 1). `memhost.lang` has an entry named `memory`; `entryparams.lang` has 65 `Nat` parameters (`ENTRY_PARAMS`) |
@@ -459,9 +473,10 @@ how to replace the sample domain.
 | `pontoond report: 14 golden, 5 error` | `build/pontoond replay --json` matches all 14 golden JSON files of `test/pontoond/json/expect.txt` (all 13 logs plus `--step` parity-null check) with empty stderr, plus 3 bad-log and 2 usage/missing-file exit-2 checks |
 | `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
-| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto source, `Makefile`, `nm` symbol and no-`default:` switch checks on `pontoond`) |
-| `domain regressions: passed` | `build/fronttool` (the domain declaration rows) passes |
+| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE source, `Makefile`, `nm` symbol and no-`default:` switch checks on `pontoond`) |
+| `domain regressions: passed` | `build/fronttool` (the domain declaration, T2 and T3 regressions) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
+| `t3 tfhe: 22 swap parity vectors (2 circuits), 39 real PBS, shares 12 ok 7 refused` | `build/t3tool` (`test/t3tool.c`, `src/crypto/tfhe.{h,c}`; never linked into `langc` or `pontoond`) verifies 22 64/128-bit swap parity vectors across `swap` and `swap-floor`, 39 real 128-bit CGGI TFHE PBS (5:2 max-noise=5, 5-way AND, CMP/MERGE/LE/LT, NOT_BIT negacyclic tail, 4x4->8 multiply 15*15=225), and (n=5, t=2) Shamir LWE threshold decryption shares over BN254 `Fr` |
 
 The gate also checks the usage and IO exit codes, seven `eval` refusals and
 the absence of em-dashes and en-dashes outside `design/DESIGN.md`. It

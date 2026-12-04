@@ -414,6 +414,133 @@ if cmp -s domain/domain.lang "$tmp/t2-dom-kind.lang" || [ "$status" -ne 1 ] || [
 fi
 echo "t2 export: $t2_ok circuits, $t2_toml toml, $t2_kit kit, $t2_ref refusals"
 
+# S14 (T3 TFHE circuit export and static depth check, Q-S14-1 (a) to Q-S14-3 (a),
+# OI-14): `langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG` validates DL
+# swap/floor definitions, lowers to the Radix-4 MESSAGE_2_CARRY_2 DAG, enforces
+# static value (< 16), noise (<= 5) and PBS depth (<= min(N, 40)), and exports
+# NAME.t3 (plus NAME.json with -o DIR).
+t3_ok=0
+t3_json=0
+t3_kit=0
+t3_ref=0
+for name in swap swap-floor; do
+  status=0
+  build/langc t3 "$name" domain/domain.lang >"$tmp/t3-$name.out" 2>"$tmp/err" || status=$?
+  mkdir -p "$tmp/t3-dir-$name"
+  dstatus=0
+  build/langc t3 -o "$tmp/t3-dir-$name" "$name" domain/domain.lang >"$tmp/t3-$name.dout" 2>"$tmp/derr" || dstatus=$?
+  if [ "$status" -eq 0 ] && [ ! -s "$tmp/err" ] && cmp -s "$tmp/t3-$name.out" "test/t3/$name.t3" \
+     && [ "$dstatus" -eq 0 ] && [ ! -s "$tmp/t3-$name.dout" ] && [ ! -s "$tmp/derr" ] \
+     && cmp -s "$tmp/t3-dir-$name/$name.t3" "test/t3/$name.t3"; then
+    t3_ok=$((t3_ok + 1))
+  else
+    echo "FAIL t3 export $name: exit $status/$dstatus: $(head -n 1 "$tmp/err") $(head -n 1 "$tmp/derr")"
+    fail=$((fail + 1))
+  fi
+  if [ "$dstatus" -eq 0 ] && cmp -s "$tmp/t3-dir-$name/$name.json" "test/t3/$name.json"; then
+    t3_json=$((t3_json + 1))
+  else
+    echo "FAIL t3 json $name: $name.json differs from test/t3/$name.json"
+    fail=$((fail + 1))
+  fi
+  kstatus=0
+  build/langc --kit t3 "$name" domain/domain.lang >"$tmp/t3-$name.kout" 2>"$tmp/kerr" || kstatus=$?
+  if [ "$kstatus" -eq 0 ] && [ ! -s "$tmp/kerr" ] && cmp -s "$tmp/t3-$name.kout" "$tmp/t3-$name.out"; then
+    t3_kit=$((t3_kit + 1))
+  else
+    echo "FAIL t3 --kit $name: exit $kstatus: $(head -n 1 "$tmp/kerr")"
+    fail=$((fail + 1))
+  fi
+done
+# Static depth bound enforcement and clamp at T3_DEPTH_BOUND=40.
+mkdir -p "$tmp/t3-depth-dir"
+status=0
+build/langc t3 -o "$tmp/t3-depth-dir" --depth-bound 32 swap domain/domain.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if [ "$status" -ne 1 ] || [ -s "$tmp/out" ] || ! rg -q '^langc: REFUSE_DEPTH: ' "$tmp/err" \
+   || [ -e "$tmp/t3-depth-dir/swap.t3" ] || [ -e "$tmp/t3-depth-dir/swap.json" ]; then
+  echo "FAIL t3 depth 32 swap: want exit 1 REFUSE_DEPTH and no files, got exit $status"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc t3 --depth-bound 33 swap domain/domain.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if [ "$status" -ne 0 ] || [ -s "$tmp/err" ] || ! rg -q 'pbs_depth=33 depth_bound=33 ' "$tmp/out"; then
+  echo "FAIL t3 depth 33 swap: want exit 0 depth_bound=33, got exit $status"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc t3 --depth-bound 33 swap-floor domain/domain.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if [ "$status" -ne 1 ] || [ -s "$tmp/out" ] || ! rg -q '^langc: REFUSE_DEPTH: ' "$tmp/err"; then
+  echo "FAIL t3 depth 33 swap-floor: want exit 1 REFUSE_DEPTH, got exit $status"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc t3 --depth-bound 100 swap domain/domain.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if [ "$status" -ne 0 ] || [ -s "$tmp/err" ] || ! cmp -s "$tmp/out" test/t3/swap.t3; then
+  echo "FAIL t3 depth clamp 100: want clamp to depth_bound=40 equal to golden, got exit $status"
+  fail=$((fail + 1))
+fi
+for args in "t3 nope domain/domain.lang" "t3" "t3 swap" "t3 swap $tmp/missing.lang" \
+            "t3 swap domain/domain.lang extra" "t3 -o $tmp/t3-no-such-dir swap domain/domain.lang" \
+            "t3 --depth-bound 0 swap domain/domain.lang" "t3 --depth-bound abc swap domain/domain.lang" \
+            "t3 --bad swap domain/domain.lang"; do
+  status=0
+  build/langc $args >"$tmp/out" 2>"$tmp/err" || status=$?
+  t3_ref=$((t3_ref + 1))
+  if [ "$status" -ne 2 ] || [ -s "$tmp/out" ] || [ ! -s "$tmp/err" ]; then
+    echo "FAIL t3 usage/io $args: want exit 2, empty stdout and stderr, got exit $status"
+    fail=$((fail + 1))
+  fi
+done
+status=0
+build/langc t3 swap examples/base.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if [ "$status" -ne 1 ] || [ -s "$tmp/out" ] || [ ! -s "$tmp/err" ]; then
+  echo "FAIL t3 example without domain: want exit 1, got exit $status"
+  fail=$((fail + 1))
+fi
+printf 'def t3OnlyOne : Nat := 1\n' >"$tmp/t3-nodom.lang"
+status=0
+build/langc t3 swap "$tmp/t3-nodom.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if [ "$status" -ne 1 ] || [ -s "$tmp/out" ] || ! rg -q '^langc: T3_DRIFT: ' "$tmp/err"; then
+  echo "FAIL t3 prog without swap defs: want exit 1 T3_DRIFT, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\Qdef bps : Amount := amountOf 10000\E/def bps : Amount := amountOf 10001/' domain/domain.lang >"$tmp/t3-bps.lang"
+status=0
+build/langc t3 swap "$tmp/t3-bps.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t3-bps.lang" || [ "$status" -ne 0 ] || [ -s "$tmp/err" ] \
+   || cmp -s "$tmp/out" test/t3/swap.t3 || ! rg -q -F 'const B:c64 = 10001' "$tmp/out"; then
+  echo "FAIL t3 changed bps: want B=10001 and failed golden cmp, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\QsNot (wdLe t (amMul dx g))\E/wdLe t (amMul dx g)/' domain/domain.lang >"$tmp/t3-drift.lang"
+mkdir -p "$tmp/t3-drift-dir"
+status=0
+build/langc t3 -o "$tmp/t3-drift-dir" swap "$tmp/t3-drift.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t3-drift.lang" || [ "$status" -ne 1 ] || [ -s "$tmp/out" ] \
+   || ! rg -q '^langc: T3_DRIFT: ' "$tmp/err" \
+   || [ -e "$tmp/t3-drift-dir/swap.t3" ] || [ -e "$tmp/t3-drift-dir/swap.json" ]; then
+  echo "FAIL t3 drift swFeeHiT: want exit 1 T3_DRIFT and no output files, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\QamLe (atFloor (mvAtt m)) (swOut (qtDst q))\E/amLe (atAmount (mvAtt m)) (swOut (qtDst q))/' domain/domain.lang >"$tmp/t3-floor-drift.lang"
+status=0
+build/langc t3 swap-floor "$tmp/t3-floor-drift.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t3-floor-drift.lang" || [ "$status" -ne 1 ] || [ -s "$tmp/out" ] \
+   || ! rg -q '^langc: T3_DRIFT: ' "$tmp/err"; then
+  echo "FAIL t3 drift qtT9: want exit 1 T3_DRIFT, got exit $status"
+  fail=$((fail + 1))
+fi
+echo "t3 export: $t3_ok circuits, $t3_json json, $t3_kit kit, $t3_ref refusals"
+
 # eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval $evfile NAME ARGS`
 # must exit STATUS and print `langc: CODE: NAME: ...` on stderr.
 evfile=examples/entries.lang

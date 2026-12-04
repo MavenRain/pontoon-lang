@@ -73,20 +73,20 @@ case "$(cat "$tmp/err")" in
   'langc: EVAL_ARGS:'*) ;;
   *) exit 1 ;;
 esac
-# S11 (Q-S0-25 (b), Q-S1-1 (a)): pontoond must have zero crypto code, zero
-# crypto link inputs, zero crypto symbols and zero default switch arms.
-if rg -q -i 'crypto|u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing' src/pontoond; then
-  echo 'FAIL review: crypto reference found in src/pontoond' >&2
+# S11/S14 (Q-S0-25 (b), Q-S1-1 (a)): pontoond must have zero crypto/TFHE code,
+# zero crypto/TFHE link inputs, zero crypto/TFHE symbols and zero default arms.
+if rg -q -i 'crypto|u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag' src/pontoond; then
+  echo 'FAIL review: crypto or TFHE reference found in src/pontoond' >&2
   exit 1
 fi
-if rg -q 'PONTOOND.*(CRYPTO|src/crypto)|build/pontoond.*(CRYPTO|src/crypto)' Makefile; then
-  echo 'FAIL review: Makefile links crypto into pontoond' >&2
+if rg -q 'PONTOOND.*(CRYPTO|src/crypto|tfhe|t3\.c)|build/pontoond.*(CRYPTO|src/crypto|tfhe|t3\.c)' Makefile; then
+  echo 'FAIL review: Makefile links crypto or TFHE into pontoond' >&2
   exit 1
 fi
 syms=$(nm -g build/pontoond)
 test -n "$syms"
-if printf '%s\n' "$syms" | rg -q -i 'u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|crypto'; then
-  echo 'FAIL review: crypto symbol found in build/pontoond' >&2
+if printf '%s\n' "$syms" | rg -q -i 'u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|crypto|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag'; then
+  echo 'FAIL review: crypto or TFHE symbol found in build/pontoond' >&2
   exit 1
 fi
 if rg -q '\bdefault[[:space:]]*:' src/pontoond; then

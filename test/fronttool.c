@@ -14,6 +14,7 @@
 #include "front/lexer.h"
 #include "front/parser.h"
 #include "front/t2.h"
+#include "front/t3.h"
 
 /* checked parses TEXT with ORIGIN and checks it in MODE. A domain row is
    trusted text in kit mode; a guest row (orbit-lang S3) is program text in
@@ -603,6 +604,91 @@ static int t2_regressions(void) {
   return ok;
 }
 
+static int t3_refuses(const char *source, const char *circ, uint32_t bound, const char *dir, int status, const char *code) {
+  Arena arena;
+  Diag diag;
+  TokenList tokens = {0};
+  DeclList decls = {0};
+  Machine machine;
+  FILE *out = tmpfile();
+  if (out == NULL) return 0;
+  arena_init(&arena, (size_t)1 << 31);
+  diag_init(&diag);
+  int ok = lex_source(&arena, "domain/domain.lang", source, strlen(source), &tokens, &diag)
+    && parse_source(&arena, "domain/domain.lang", ORIGIN_DOMAIN, &tokens, &decls, &diag)
+    && check_program(&arena, &decls, &machine, &diag, CHECK_GUEST);
+  ok = ok && t3_export(&arena, &machine, circ, bound, dir, out, &diag) == status
+    && diag.set && strcmp(diag.code, code) == 0 && ftell(out) == 0;
+  fclose(out);
+  arena_release(&arena);
+  return ok;
+}
+
+static int t3_preserves_output(const char *source) {
+  char dir[] = "build/t3-io.XXXXXX";
+  char circuit[sizeof dir + sizeof "/swap.t3"];
+  char manifest[sizeof dir + sizeof "/swap.json"];
+  const char original[] = "previous t3 circuit\n";
+  char found[sizeof original];
+  struct stat st;
+  if (mkdtemp(dir) == NULL) return 0;
+  snprintf(circuit, sizeof circuit, "%s/swap.t3", dir);
+  snprintf(manifest, sizeof manifest, "%s/swap.json", dir);
+  FILE *f = fopen(circuit, "wb");
+  int ok = f != NULL;
+  if (ok) { ok = fputs(original, f) != EOF; ok = fclose(f) == 0 && ok; }
+  ok = ok && mkdir(manifest, 0700) == 0 && t3_refuses(source, "swap", 0u, dir, 2, "IO");
+  f = fopen(circuit, "rb");
+  if (f != NULL) {
+    ok = ok && fread(found, 1, sizeof found, f) == sizeof original - 1u
+      && memcmp(found, original, sizeof original - 1u) == 0 && !ferror(f);
+    fclose(f);
+  } else { ok = 0; }
+  ok = ok && stat(manifest, &st) == 0 && S_ISDIR(st.st_mode);
+  unlink(circuit); rmdir(manifest); rmdir(dir);
+  return ok;
+}
+
+static int t3_regressions(void) {
+  static const struct { const char *circ, *before, *after; } rows[] = {
+    {"swap", "amLe n cap", "amEq n cap"},
+    {"swap", "amEq n y", "amLe n y"},
+    {"swap", "wdLe (amMul e bps) (amMul dx g)", "wdLe (amMul dx g) (amMul e bps)"},
+    {"swap", "flagSum (wideLe v w)", "flagSum (wideLe w v)"},
+    {"swap-floor", "amLe (atFloor (mvAtt m))", "amEq (atFloor (mvAtt m))"},
+    {"swap-floor", "amLe (atFloor (mvAtt m)) (swOut (qtDst q))",
+                   "amLe (swOut (qtDst q)) (atFloor (mvAtt m))"},
+  };
+  static char source[1 << 20];
+  FILE *f = fopen("domain/domain.lang", "rb");
+  if (f == NULL) return 0;
+  size_t len = fread(source, 1, sizeof source - 1u, f);
+  int ok = !ferror(f) && feof(f);
+  fclose(f);
+  if (!ok) return 0;
+  source[len] = '\0';
+  ok = t3_preserves_output(source);
+  if (!ok) fputs("FAIL t3 IO: expected previous circuit and manifest directory to survive\n", stderr);
+  if (!t3_refuses(source, "swap", 32u, NULL, 1, "REFUSE_DEPTH") ||
+      !t3_refuses(source, "swap-floor", 33u, NULL, 1, "REFUSE_DEPTH")) {
+    fputs("FAIL t3 depth: expected REFUSE_DEPTH on tight bounds\n", stderr);
+    ok = 0;
+  }
+  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+    size_t width = strlen(rows[i].before);
+    char *input = strstr(source, rows[i].before);
+    if (input != NULL && width == strlen(rows[i].after)) {
+      memcpy(input, rows[i].after, width);
+      int passed = t3_refuses(source, rows[i].circ, 0u, NULL, 1, "T3_DRIFT");
+      memcpy(input, rows[i].before, width);
+      if (passed) continue;
+    }
+    fprintf(stderr, "FAIL t3 %s: expected T3_DRIFT for %s\n", rows[i].circ, rows[i].after);
+    ok = 0;
+  }
+  return ok;
+}
+
 int main(void) {
   int ok = 1;
   ok &= json_quote();
@@ -610,6 +696,7 @@ int main(void) {
   ok &= json_output();
   ok &= fmt_dumps();
   ok &= t2_regressions();
+  ok &= t3_regressions();
   ok &= dump_differs("def a : Nat := f x\n", "def a : Nat := f y\n");
   ok &= fmt_limit("sigma", 400u, NULL);
   ok &= fmt_limit("sigma", 510u, "PARSE_DEPTH");

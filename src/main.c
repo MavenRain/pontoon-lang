@@ -10,6 +10,7 @@
 #include "front/json.h"
 #include "front/lower.h"
 #include "front/t2.h"
+#include "front/t3.h"
 #include "target.h"
 
 #define ARENA_LIMIT_BYTES ((size_t)1 << 31)
@@ -23,6 +24,7 @@ typedef enum {
   CMD_FMT,
   CMD_REPORT,
   CMD_T2,
+  CMD_T3,
 } Command;
 
 typedef struct {
@@ -32,6 +34,7 @@ typedef struct {
   char **args;
   int arg_count;
   const char *out_path;
+  uint32_t depth_bound;
   int runtime;
   int json;
   int fmt_check; /* fmt --check (S9, Q-S9-4 (a)) */
@@ -50,6 +53,7 @@ static const struct {
   {"fmt", CMD_FMT},
   {"report", CMD_REPORT},
   {"t2", CMD_T2},
+  {"t3", CMD_T3},
 };
 
 static int usage(FILE *err) {
@@ -61,6 +65,7 @@ static int usage(FILE *err) {
         "       langc fmt [--check] PROG\n"
         "       langc [--kit] report PROG\n"
         "       langc [--kit] t2 [-o DIR] NAME PROG\n"
+        "       langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
 }
@@ -143,6 +148,42 @@ static int parse_options(int argc, char **argv, Options *opt, Diag *diag) {
       if (!t2_find_relation(opt->entry)) return diag_fail(diag, "USAGE", NULL, "unknown t2 relation '%s'", opt->entry);
       return 1;
     }
+    case CMD_T3: {
+      /* langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG (S14, Q-S14-1 (a)). */
+      int i = 2;
+      int seen_out = 0, seen_bound = 0;
+      while (i < argc && argv[i][0] == '-') {
+        if (strcmp(argv[i], "-o") == 0) {
+          if (seen_out || i + 1 >= argc || argv[i + 1][0] == '\0')
+            return diag_fail(diag, "USAGE", NULL, "t3 -o needs one non-empty directory");
+          opt->out_path = argv[i + 1];
+          seen_out = 1;
+          i += 2;
+        } else if (strcmp(argv[i], "--depth-bound") == 0) {
+          uint64_t val = 0u;
+          const char *s;
+          if (seen_bound || i + 1 >= argc || argv[i + 1][0] == '\0')
+            return diag_fail(diag, "USAGE", NULL, "t3 --depth-bound needs a positive integer");
+          for (s = argv[i + 1]; *s != '\0'; s++) {
+            if (*s < '0' || *s > '9') return diag_fail(diag, "USAGE", NULL, "t3 --depth-bound needs a positive integer");
+            val = val * 10u + (uint64_t)(*s - '0');
+            if (val > 0xffffffffu) return diag_fail(diag, "USAGE", NULL, "t3 --depth-bound exceeds uint32");
+          }
+          if (val == 0u) return diag_fail(diag, "USAGE", NULL, "t3 --depth-bound must be positive");
+          opt->depth_bound = (uint32_t)val;
+          seen_bound = 1;
+          i += 2;
+        } else {
+          return diag_fail(diag, "USAGE", NULL, "unknown t3 option '%s'", argv[i]);
+        }
+      }
+      if (argc - i < 2) return diag_fail(diag, "USAGE", NULL, "t3 needs a circuit name and a program path");
+      if (argc - i > 2) return diag_fail(diag, "USAGE", NULL, "too many arguments");
+      opt->entry = argv[i];
+      opt->prog_path = argv[i + 1];
+      if (!t3_find_circuit(opt->entry)) return diag_fail(diag, "USAGE", NULL, "unknown t3 circuit '%s'", opt->entry);
+      return 1;
+    }
   }
   return 0;
 }
@@ -182,6 +223,7 @@ static int run_target(const Options *opt, Machine *machine, Diag *diag) {
     case CMD_FMT:
     case CMD_REPORT:
     case CMD_T2:
+    case CMD_T3:
       break;
   }
   out = fopen(opt->out_path, "wb");
@@ -305,10 +347,35 @@ static int run_t2(const Options *opt, Arena *arena, Diag *diag) {
   return t2_export(arena, &machine, opt->entry, opt->out_path, stdout, diag);
 }
 
+/* langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG (S14, Q-S14-1 (a)):
+   checks PROG as a standalone domain file, validates the DL swap/floor
+   definitions against the T3 circuit table, enforces the static PBS depth
+   bound, and emits NAME.t3 (plus NAME.json under -o DIR). */
+static int run_t3(const Options *opt, Arena *arena, Diag *diag) {
+  char *text = NULL;
+  size_t len = 0;
+  TokenList toks;
+  DeclList decls;
+  Machine machine;
+  int ok;
+  memset(&decls, 0, sizeof decls);
+  memset(&machine, 0, sizeof machine);
+  if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
+  ok = lex_source(arena, opt->prog_path, text, len, &toks, diag)
+    && parse_source(arena, opt->prog_path, ORIGIN_DOMAIN, &toks, &decls, diag)
+    && check_program(arena, &decls, &machine, diag, opt->mode);
+  if (!ok) {
+    if (diag->set && (strncmp(diag->code, "IO", 2) == 0 || strcmp(diag->code, "OOM") == 0)) return 2;
+    return 1;
+  }
+  return t3_export(arena, &machine, opt->entry, opt->depth_bound, opt->out_path, stdout, diag);
+}
+
 static int run(const Options *opt, Arena *arena, Diag *diag) {
   if (opt->command == CMD_CHECK && opt->json) return check_json(opt, arena, diag);
   if (opt->command == CMD_REPORT) return report_json(opt, arena, diag);
   if (opt->command == CMD_T2) return run_t2(opt, arena, diag);
+  if (opt->command == CMD_T3) return run_t3(opt, arena, diag);
   char *text = NULL;
   size_t len = 0;
   if (!read_source(arena, opt->prog_path, &text, &len, diag)) return 2;
@@ -328,6 +395,7 @@ static int run(const Options *opt, Arena *arena, Diag *diag) {
     case CMD_FMT:
     case CMD_REPORT:
     case CMD_T2:
+    case CMD_T3:
       break;
   }
   return run_target(opt, &machine, diag);

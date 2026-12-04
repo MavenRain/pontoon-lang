@@ -1,0 +1,28 @@
+# pontoon-t3-radix4-v1
+circuit swap
+params V1_4_PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128
+width amount=64 wide=128 block_bits=2 plain_mod=16 max_noise=5
+const B:c64 = 10000
+inputs g:r64 cap:r64 asset:r64 credit:r64 side:b1 dx:r64 e:r64 dy:r64 y2:r64
+outputs swap_ok:b1
+stats nodes=33047 pbs=13583 lin=19202 pbs_depth=33 depth_bound=40 max_val=15 max_noise=5 dag_hash=b29d26dc17849687
+  x:r64 = mux64 side asset credit  # pbs=96 depth=2
+  y:r64 = mux64 side credit asset  # pbs=96 depth=2
+  t0:b1 = le64 g B  # pbs=63 depth=6
+  (s1:r64, ov1:b1) = add64 x dx  # pbs=144 depth=9
+  t1:b1 = and2 (not1 ov1) (le64 s1 cap)  # pbs=65 depth=16
+  eb:r128 = mul64c e B  # pbs=498 depth=11
+  dxg:r128 = mul64 dx g  # pbs=3712 depth=13
+  t2:b1 = le128 eb dxg  # pbs=127 depth=20
+  (ebb:r128, ov3:b1) = add128 eb (wide B)  # pbs=315 depth=19
+  t3:b1 = and2 (not1 ov3) (lt128 dxg ebb)  # pbs=129 depth=27
+  (s4:r64, ov4:b1) = add64 y2 dy  # pbs=144 depth=7
+  t4:b1 = and2 (not1 ov4) (eq64 s4 y)  # pbs=44 depth=12
+  (xe:r64, ov5:b1) = add64 x e  # pbs=144 depth=9
+  xy:r128 = mul64 x y  # pbs=3712 depth=15
+  xey2:r128 = mul64 xe y2  # pbs=3712 depth=22
+  t5:b1 = and2 (not1 ov5) (le128 xy xey2)  # pbs=129 depth=30
+  (xyxe:r128, ov6:b1) = add128 xy (wide xe)  # pbs=320 depth=23
+  t6:b1 = and3 (not1 ov5) (not1 ov6) (lt128 xey2 xyxe)  # pbs=130 depth=31
+  swap_ok:b1 = and7 t0 t1 t2 t3 t4 t5 t6  # pbs=3 depth=33
+return swap_ok
