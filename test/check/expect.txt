@@ -188,6 +188,11 @@ seed-field.lang REFUSE_WORD
 sd-expand.lang REFUSE_WORD
 seed-alias.lang REFUSE_WORD
 word-lit.lang REFUSE_WORD
+wrk-blk.lang REFUSE_WORD
+wrk-gfmul.lang REFUSE_WORD
+wrk-garble.lang REFUSE_WORD
+wrk-eval.lang REFUSE_WORD
+wrk-ot.lang REFUSE_WORD
 open-type.lang REFUSE_OPEN
 unseal-fold.lang REFUSE_UNSEAL
 open-seal-law.lang REFUSE_LAW

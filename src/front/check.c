@@ -2798,12 +2798,28 @@ static int kit_head(const Checker *c, const Head *h) {
   return fam != NO_FAMILY && m->families[fam].origin == ORIGIN_KIT;
 }
 
-/* S9 (USER ruling Q-S9-2 (a), OI-34): the Seed family of the domain, its
-   constructor, its 8 Word fields and the def sdExpand. They are domain
-   items, not builtins, so VIS_WORD does not see them. The domain file and
-   the kit mode use them; a guest use gives REFUSE_WORD. */
+/* S9 (USER ruling Q-S9-2 (a), OI-34) and S15b (Q-S15b-1 (a)): the Seed and
+   WRK Word-backed domain families, constructors, fields and defs. They are
+   domain items, not builtins, so VIS_WORD does not see them. The domain file
+   and the kit mode use them; a guest use gives REFUSE_WORD. */
 static int seed_word(const char *name) {
-  static const char *const names[] = {"Seed", "seed8", "sd0", "sd1", "sd2", "sd3", "sd4", "sd5", "sd6", "sd7", "sdExpand"};
+  static const char *const names[] = {
+    "Seed", "seed8", "sd0", "sd1", "sd2", "sd3", "sd4", "sd5", "sd6", "sd7", "sdExpand",
+    "Blk128", "blk128", "blk0", "blk1", "blk2", "blk3",
+    "ClAcc", "clAcc", "clLo", "clHi",
+    "WrkPair", "wrkPair", "wpA", "wpB",
+    "WrkRow3", "wrkRow3", "wr3Bit", "wr3M0", "wr3T1", "wr3T2",
+    "WrkRow5", "wrkRow5", "wr5Bit", "wr5M0", "wr5T1", "wr5T2", "wr5T3", "wr5T4",
+    "WrkEval3", "wrkEval3", "we3Ok", "we3Bit", "we3T1", "we3T2",
+    "WrkEval5", "wrkEval5", "we5Ok", "we5Bit", "we5T1", "we5T2", "we5T3", "we5T4",
+    "blkZero", "blkXor", "blkEq", "blkSel", "blkGate",
+    "clBit", "clMul32", "clMul64", "gfRed256", "gfMul128",
+    "wrkMacCheck", "wrkCcHashStep", "wrkRow3Ok", "wrkRow5Ok", "wrkHashRow3", "wrkHashRow5",
+    "wrkGarbleRow3", "wrkGarbleRow5", "wrkEvalRow3", "wrkEvalRow5",
+    "wrkKosCheckAcc", "wrkKosVerify",
+    "wrkLaAndOk", "wrkLaAndHash5", "wrkLaAndSend5", "wrkLaAndRecv5",
+    "wrkScalarOk", "wrkOtHash", "wrkOtMul", "wrkOtRecvMsg", "wrkOtRecvKey", "wrkOtSendKeysV", "wrkOtSendKeys"
+  };
   for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
     if (strcmp(name, names[i]) == 0)
       return 1;

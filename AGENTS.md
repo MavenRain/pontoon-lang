@@ -1,14 +1,14 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S15 (`docs/PLAN.md` section 12). `langc` checks and
+pontoon-lang is at S15b (`docs/PLAN.md` section 12). `langc` checks and
 evaluates the domain types and the operations of `design/DESIGN.md`, lowers
-the 10 T1 entries of `domain/t1.lang` to one Wasm module, emits the T5
-static JSON report (`langc report`), exports the 6 T2 Noir relation
-circuits (`langc t2`), exports depth-checked T3 Radix-4 TFHE swap circuits
-(`langc t3`) and exports T4 Bristol Fashion circuits (`langc t4`). `pontoond`
-is the TinyCC C99 host (`src/pontoond/`) with its own Wasm interpreter, log
-replay and T5 runtime JSON report (`pontoond replay --json`; zero crypto code,
-zero host imports).
+the 10 T1 entries of `domain/t1.lang` to `t1.wasm` and the 18 WRK party entries
+of `domain/wrk.lang` to `wrk.wasm`, emits the T5 static JSON report (`langc
+report`), exports the 6 T2 Noir relation circuits (`langc t2`), exports
+depth-checked T3 Radix-4 TFHE swap circuits (`langc t3`) and exports T4 Bristol
+Fashion circuits (`langc t4`). `pontoond` is the TinyCC C99 host
+(`src/pontoond/`) with its own Wasm interpreter, log replay and T5 runtime JSON
+report (`pontoond replay --json`; zero crypto code, zero host imports).
 
 ## When to use it
 

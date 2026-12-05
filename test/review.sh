@@ -73,20 +73,20 @@ case "$(cat "$tmp/err")" in
   'langc: EVAL_ARGS:'*) ;;
   *) exit 1 ;;
 esac
-# S11/S14/S15 (Q-S0-25 (b), Q-S1-1 (a)): pontoond must have zero crypto/TFHE/T4
-# code, zero crypto/TFHE/T4 link inputs, zero crypto/TFHE/T4 symbols and zero default arms.
-if rg -q -i 'crypto|u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|bristol|\bwrk\b|garbl|t4_export' src/pontoond; then
-  echo 'FAIL review: crypto, TFHE or T4 reference found in src/pontoond' >&2
+# S11/S14/S15/S15b (Q-S0-25 (b), Q-S1-1 (a)): pontoond must have zero crypto/TFHE/T4/WRK
+# code, zero crypto/TFHE/T4/WRK link inputs, zero crypto/TFHE/T4/WRK symbols and zero default arms.
+if rg -q -i 'crypto|u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool' src/pontoond; then
+  echo 'FAIL review: crypto, TFHE, T4 or WRK reference found in src/pontoond' >&2
   exit 1
 fi
-if rg -q 'PONTOOND.*(CRYPTO|src/crypto|tfhe|t3\.c|t4\.c)|build/pontoond.*(CRYPTO|src/crypto|tfhe|t3\.c|t4\.c)' Makefile; then
-  echo 'FAIL review: Makefile links crypto, TFHE or T4 into pontoond' >&2
+if awk '/^[[:space:]]*#/ { next } /^[[:space:]]*PONTOOND[A-Za-z0-9_]*[[:space:]]*[:+?]?=/ { print; next } /^build\/pontoond[[:space:]]*:/ { in_p=1; print; next } in_p && /^\t/ { print; next } { in_p=0 }' Makefile | rg -q -i 'crypto|src/crypto|tfhe|t3_tool|t4_tool|wrk_tool|t3\.c|t4\.c|wrk\.c|wrktool'; then
+  echo 'FAIL review: Makefile links crypto, TFHE, T4 or WRK into pontoond' >&2
   exit 1
 fi
-syms=$(nm -g build/pontoond)
+syms=$(nm build/pontoond | awk '!(NF >= 3 && $2 == "a")')
 test -n "$syms"
-if printf '%s\n' "$syms" | rg -q -i 'u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|crypto|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|bristol|\bwrk\b|garbl|t4_export'; then
-  echo 'FAIL review: crypto, TFHE or T4 symbol found in build/pontoond' >&2
+if printf '%s\n' "$syms" | rg -q -i 'u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|crypto|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool'; then
+  echo 'FAIL review: crypto, TFHE, T4 or WRK symbol found in build/pontoond' >&2
   exit 1
 fi
 if rg -q '\bdefault[[:space:]]*:' src/pontoond; then

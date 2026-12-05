@@ -2345,3 +2345,248 @@ law def govG5s : (k : Key) -> (d : Domain) -> (t : Token) -> (s : GovState) -> (
 -- wEq x y to inr unit when x and y have the same form (Q-S8b2-2 (a)).
 def feEqRefl : (a : Fe) -> Path (Sum Unit Unit) (feEq a a) (inr unit) :=
   fun (a : Fe) => refl
+-- S15b (OI-36, Q-S15b-3 (a)): distinct member count and n-of-n unanimity MPC
+-- output certificate check. Keeps mpcCert (t-of-n) and t1.wasm unchanged while
+-- closing the M1 dishonest-majority certificate gap for committee runs (n >= tMin).
+def mbDistinct : Members -> Height :=
+  fun (m : Members) =>
+    elim (fun (t : Members) => Height) (heightOf 0)
+      (fun (k : Key) (r : Members) (ih : Height) =>
+        elim (fun (b : Sum Unit Unit) => Height) (fun (u : Unit) => htInc ih) (fun (u : Unit) => ih) (mbHas k r)) m
+def mpcCertAll : Members -> Height -> Fe -> Sigs -> Sum Unit Unit :=
+  fun (m : Members) (r : Height) (o : Fe) (c : Sigs) =>
+    sAnd (feLt o (modM frMod))
+      ((fun (n : Height) => sAnd (htLe tMin n) (htEq n (ctCount m (mpcMsg r o) c))) (mbDistinct m))
+-- S15b (Q-S1-2 (a), Q-S15b-1 (a), Q-S15b-2 (a)): WRK authenticated garbling
+-- primitives on Word (ChaCha20 ccBlockOf H/PRG, Karatsuba GF(2^128) MAC mul
+-- mod x^128 + x^7 + x^2 + x + 1, per-row garble/eval, KOS15/LaAND steps and
+-- BN254 G1 Chou-Orlandi base OT). Appended here (rule R1, zero law defs) so
+-- t1.wasm and all 24 T5 JSON goldens stay unchanged; guest uses give REFUSE_WORD.
+family Blk128 := blk128 (blk0 : Word) (blk1 : Word) (blk2 : Word) (blk3 : Word)
+family ClAcc := clAcc (clLo : Word) (clHi : Word)
+family WrkPair := wrkPair (wpA : Blk128) (wpB : Blk128)
+family WrkRow3 := wrkRow3 (wr3Bit : Word) (wr3M0 : Blk128) (wr3T1 : Blk128) (wr3T2 : Blk128)
+family WrkRow5 := wrkRow5 (wr5Bit : Word) (wr5M0 : Blk128) (wr5T1 : Blk128) (wr5T2 : Blk128) (wr5T3 : Blk128) (wr5T4 : Blk128)
+family WrkEval3 := wrkEval3 (we3Ok : Word) (we3Bit : Word) (we3T1 : Blk128) (we3T2 : Blk128)
+family WrkEval5 := wrkEval5 (we5Ok : Word) (we5Bit : Word) (we5T1 : Blk128) (we5T2 : Blk128) (we5T3 : Blk128) (we5T4 : Blk128)
+def blkZero : Blk128 := blk128 0w 0w 0w 0w
+def blkXor : Blk128 -> Blk128 -> Blk128 :=
+  fun (a b : Blk128) => blk128 (wXor (blk0 a) (blk0 b)) (wXor (blk1 a) (blk1 b)) (wXor (blk2 a) (blk2 b)) (wXor (blk3 a) (blk3 b))
+def blkEq : Blk128 -> Blk128 -> Sum Unit Unit :=
+  fun (a b : Blk128) =>
+    wEq (wOr (wOr (wXor (blk0 a) (blk0 b)) (wXor (blk1 a) (blk1 b))) (wOr (wXor (blk2 a) (blk2 b)) (wXor (blk3 a) (blk3 b)))) 0w
+def blkSel : Word -> Blk128 -> Blk128 :=
+  fun (bit : Word) (v : Blk128) =>
+    (fun (m : Word) => blk128 (wAnd (blk0 v) m) (wAnd (blk1 v) m) (wAnd (blk2 v) m) (wAnd (blk3 v) m)) (wSub 0w (wAnd bit 1w))
+def blkGate : Word -> (Unit -> Blk128) -> Blk128 :=
+  fun (w : Word) (k : Unit -> Blk128) =>
+    elim (fun (b : Sum Unit Unit) => Blk128) (fun (u : Unit) => k unit) (fun (u : Unit) => k unit) (wEq w 0w)
+def clBit : Word -> Word -> Word -> Word -> ClAcc -> ClAcc :=
+  fun (a b k rk : Word) (acc : ClAcc) =>
+    (fun (am : Word) => clAcc (wXor (clLo acc) (wShl am k)) (wXor (clHi acc) (wShr am rk)))
+      (wAnd a (wSub 0w (wAnd (wShr b k) 1w)))
+def clMul32 : Word -> Word -> ClAcc :=
+  fun (a b : Word) =>
+    clBit a b 31w 1w (clBit a b 30w 2w (clBit a b 29w 3w (clBit a b 28w 4w
+    (clBit a b 27w 5w (clBit a b 26w 6w (clBit a b 25w 7w (clBit a b 24w 8w
+    (clBit a b 23w 9w (clBit a b 22w 10w (clBit a b 21w 11w (clBit a b 20w 12w
+    (clBit a b 19w 13w (clBit a b 18w 14w (clBit a b 17w 15w (clBit a b 16w 16w
+    (clBit a b 15w 17w (clBit a b 14w 18w (clBit a b 13w 19w (clBit a b 12w 20w
+    (clBit a b 11w 21w (clBit a b 10w 22w (clBit a b 9w 23w (clBit a b 8w 24w
+    (clBit a b 7w 25w (clBit a b 6w 26w (clBit a b 5w 27w (clBit a b 4w 28w
+    (clBit a b 3w 29w (clBit a b 2w 30w (clBit a b 1w 31w
+    (clAcc (wAnd a (wSub 0w (wAnd b 1w))) 0w)))))))))))))))))))))))))))))))
+def clMul64 : Word -> Word -> Word -> Word -> Blk128 :=
+  fun (a0 a1 b0 b1 : Word) =>
+    (fun (z0 z2 z1 : ClAcc) =>
+      (fun (m0 m1 : Word) =>
+        blk128 (clLo z0) (wXor (clHi z0) m0) (wXor (clLo z2) m1) (clHi z2))
+      (wXor (clLo z1) (wXor (clLo z0) (clLo z2)))
+      (wXor (clHi z1) (wXor (clHi z0) (clHi z2))))
+    (clMul32 a0 b0) (clMul32 a1 b1) (clMul32 (wXor a0 a1) (wXor b0 b1))
+def gfRed256 : Blk128 -> Blk128 -> Blk128 :=
+  fun (lo hi : Blk128) =>
+    (fun (h0 h1 h2 h3 : Word) =>
+      (fun (h0p : Word) =>
+        blk128
+          (wXor (blk0 lo) (wXor h0p (wXor (wShl h0p 1w) (wXor (wShl h0p 2w) (wShl h0p 7w)))))
+          (wXor (blk1 lo) (wXor h1 (wXor (wShl h1 1w) (wXor (wShl h1 2w) (wXor (wShl h1 7w) (wXor (wShr h0p 31w) (wXor (wShr h0p 30w) (wShr h0p 25w))))))))
+          (wXor (blk2 lo) (wXor h2 (wXor (wShl h2 1w) (wXor (wShl h2 2w) (wXor (wShl h2 7w) (wXor (wShr h1 31w) (wXor (wShr h1 30w) (wShr h1 25w))))))))
+          (wXor (blk3 lo) (wXor h3 (wXor (wShl h3 1w) (wXor (wShl h3 2w) (wXor (wShl h3 7w) (wXor (wShr h2 31w) (wXor (wShr h2 30w) (wShr h2 25w)))))))))
+      (wXor h0 (wXor (wShr h3 25w) (wXor (wShr h3 30w) (wShr h3 31w)))))
+    (blk0 hi) (blk1 hi) (blk2 hi) (blk3 hi)
+def gfMul128 : Blk128 -> Blk128 -> Blk128 :=
+  fun (a b : Blk128) =>
+    blkGate (blk0 a) (fun (gu : Unit) =>
+      (fun (z0 z2 z1 : Blk128) =>
+        (fun (m0 m1 m2 m3 : Word) =>
+          gfRed256
+            (blk128 (blk0 z0) (blk1 z0) (wXor (blk2 z0) m0) (wXor (blk3 z0) m1))
+            (blk128 (wXor (blk0 z2) m2) (wXor (blk1 z2) m3) (blk2 z2) (blk3 z2)))
+        (wXor (blk0 z1) (wXor (blk0 z0) (blk0 z2)))
+        (wXor (blk1 z1) (wXor (blk1 z0) (blk1 z2)))
+        (wXor (blk2 z1) (wXor (blk2 z0) (blk2 z2)))
+        (wXor (blk3 z1) (wXor (blk3 z0) (blk3 z2))))
+      (clMul64 (blk0 a) (blk1 a) (blk0 b) (blk1 b))
+      (clMul64 (blk2 a) (blk3 a) (blk2 b) (blk3 b))
+      (clMul64 (wXor (blk0 a) (blk2 a)) (wXor (blk1 a) (blk3 a)) (wXor (blk0 b) (blk2 b)) (wXor (blk1 b) (blk3 b))))
+def wrkMacCheck : Word -> Blk128 -> Blk128 -> Blk128 -> Sum Unit Unit :=
+  fun (bit : Word) (mac key delta : Blk128) => blkEq mac (blkXor key (blkSel bit delta))
+def wrkCcHashStep : Blk128 -> Blk128 -> Blk128 -> WrkPair :=
+  fun (ha hb m : Blk128) =>
+    (fun (st : CcSt) =>
+      wrkPair
+        (blk128 (wXor (blk0 ha) (wXor (cc0 st) (cc8 st))) (wXor (blk1 ha) (wXor (cc1 st) (cc9 st)))
+                (wXor (blk2 ha) (wXor (cc2 st) (cc10 st))) (wXor (blk3 ha) (wXor (cc3 st) (cc11 st))))
+        (blk128 (wXor (blk0 hb) (wXor (cc4 st) (cc12 st))) (wXor (blk1 hb) (wXor (cc5 st) (cc13 st)))
+                (wXor (blk2 hb) (wXor (cc6 st) (cc14 st))) (wXor (blk3 hb) (wXor (cc7 st) (cc15 st)))))
+    (ccBlockOf (seed8 (blk0 ha) (blk1 ha) (blk2 ha) (blk3 ha) (blk0 hb) (blk1 hb) (blk2 hb) (blk3 hb)) (blk0 m) (blk1 m) (blk2 m) (blk3 m))
+def wrkRow3Ok : Word -> Word -> Word -> Sum Unit Unit :=
+  fun (row garbler n : Word) =>
+    sAnd (sOr (wEq n 2w) (wEq n 3w)) (sAnd (wLt row 4w) (sAnd (sNot (wEq garbler 0w)) (wLt garbler n)))
+def wrkRow5Ok : Word -> Word -> Word -> Sum Unit Unit :=
+  fun (row garbler n : Word) =>
+    sAnd (sOr (wEq n 4w) (wEq n 5w)) (sAnd (wLt row 4w) (sAnd (sNot (wEq garbler 0w)) (wLt garbler n)))
+def wrkHashRow3 : Blk128 -> Blk128 -> Word -> Word -> Word -> Word -> Word -> WrkRow3 :=
+  fun (la lb : Blk128) (gid row garbler n ctag : Word) =>
+    (fun (st : CcSt) =>
+      wrkRow3
+        (wAnd (either (fun (u : Unit) => cc12 st) (fun (u : Unit) => cc8 st) (wEq n 2w)) 1w)
+        (blk128 (cc0 st) (cc1 st) (cc2 st) (cc3 st))
+        (blk128 (cc4 st) (cc5 st) (cc6 st) (cc7 st))
+        (either (fun (u : Unit) => blk128 (cc8 st) (cc9 st) (cc10 st) (cc11 st)) (fun (u : Unit) => blkZero) (wEq n 2w)))
+    (ccBlockOf (seed8 (blk0 la) (blk1 la) (blk2 la) (blk3 la) (blk0 lb) (blk1 lb) (blk2 lb) (blk3 lb))
+               0w gid (wOr (wShl (wAnd garbler 0xffw) 8w) (wOr 8w (wAnd row 3w))) ctag)
+def wrkHashRow5 : Blk128 -> Blk128 -> Word -> Word -> Word -> Word -> Word -> WrkRow5 :=
+  fun (la lb : Blk128) (gid row garbler n ctag : Word) =>
+    (fun (sd : Seed) (n1 : Word) =>
+      (fun (s0 s1 : CcSt) =>
+        wrkRow5
+          (wAnd (either (fun (u : Unit) => cc4 s1) (fun (u : Unit) => cc0 s1) (wEq n 4w)) 1w)
+          (blk128 (cc0 s0) (cc1 s0) (cc2 s0) (cc3 s0))
+          (blk128 (cc4 s0) (cc5 s0) (cc6 s0) (cc7 s0))
+          (blk128 (cc8 s0) (cc9 s0) (cc10 s0) (cc11 s0))
+          (blk128 (cc12 s0) (cc13 s0) (cc14 s0) (cc15 s0))
+          (either (fun (u : Unit) => blk128 (cc0 s1) (cc1 s1) (cc2 s1) (cc3 s1)) (fun (u : Unit) => blkZero) (wEq n 4w)))
+      (ccBlockOf sd 0w gid n1 ctag)
+      (ccBlockOf sd 1w gid n1 ctag))
+    (seed8 (blk0 la) (blk1 la) (blk2 la) (blk3 la) (blk0 lb) (blk1 lb) (blk2 lb) (blk3 lb))
+    (wOr (wShl (wAnd garbler 0xffw) 8w) (wOr 8w (wAnd row 3w)))
+def wrkGarbleRow3 : Blk128 -> Blk128 -> Word -> Word -> Word -> Word -> Word -> Word -> Blk128 -> Blk128 -> Blk128 -> WrkRow3 :=
+  fun (la lb : Blk128) (gid row garbler n ctag rbit : Word) (m0 t1 t2 : Blk128) =>
+    (fun (pad : WrkRow3) =>
+      wrkRow3 (wXor (wAnd rbit 1w) (wr3Bit pad)) (blkXor m0 (wr3M0 pad)) (blkXor t1 (wr3T1 pad))
+              (either (fun (u : Unit) => blkXor t2 (wr3T2 pad)) (fun (u : Unit) => blkZero) (wEq n 2w)))
+    (wrkHashRow3 la lb gid row garbler n ctag)
+def wrkGarbleRow5 : Blk128 -> Blk128 -> Word -> Word -> Word -> Word -> Word -> Word -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> WrkRow5 :=
+  fun (la lb : Blk128) (gid row garbler n ctag rbit : Word) (m0 t1 t2 t3 t4 : Blk128) =>
+    (fun (pad : WrkRow5) =>
+      wrkRow5 (wXor (wAnd rbit 1w) (wr5Bit pad)) (blkXor m0 (wr5M0 pad))
+              (blkXor t1 (wr5T1 pad)) (blkXor t2 (wr5T2 pad)) (blkXor t3 (wr5T3 pad))
+              (either (fun (u : Unit) => blkXor t4 (wr5T4 pad)) (fun (u : Unit) => blkZero) (wEq n 4w)))
+    (wrkHashRow5 la lb gid row garbler n ctag)
+def wrkEvalRow3 : Blk128 -> Blk128 -> Word -> Word -> Word -> Word -> Word -> Word -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> WrkEval3 :=
+  fun (la lb : Blk128) (gid row garbler n ctag ebit : Word) (em0 et1 et2 ki0 delta0 : Blk128) =>
+    (fun (pad : WrkRow3) =>
+      (fun (rb : Word) (mac : Blk128) =>
+        wrkEval3 (either (fun (u : Unit) => 0w) (fun (u : Unit) => 1w) (wrkMacCheck rb mac ki0 delta0))
+                 rb (blkXor et1 (wr3T1 pad))
+                 (either (fun (u : Unit) => blkXor et2 (wr3T2 pad)) (fun (u : Unit) => blkZero) (wEq n 2w)))
+      (wAnd (wXor ebit (wr3Bit pad)) 1w) (blkXor em0 (wr3M0 pad)))
+    (wrkHashRow3 la lb gid row garbler n ctag)
+def wrkEvalRow5 : Blk128 -> Blk128 -> Word -> Word -> Word -> Word -> Word -> Word -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> WrkEval5 :=
+  fun (la lb : Blk128) (gid row garbler n ctag ebit : Word) (em0 et1 et2 et3 et4 ki0 delta0 : Blk128) =>
+    (fun (pad : WrkRow5) =>
+      (fun (rb : Word) (mac : Blk128) =>
+        wrkEval5 (either (fun (u : Unit) => 0w) (fun (u : Unit) => 1w) (wrkMacCheck rb mac ki0 delta0))
+                 rb (blkXor et1 (wr5T1 pad)) (blkXor et2 (wr5T2 pad)) (blkXor et3 (wr5T3 pad))
+                 (either (fun (u : Unit) => blkXor et4 (wr5T4 pad)) (fun (u : Unit) => blkZero) (wEq n 4w)))
+      (wAnd (wXor ebit (wr5Bit pad)) 1w) (blkXor em0 (wr5M0 pad)))
+    (wrkHashRow5 la lb gid row garbler n ctag)
+def wrkKosCheckAcc : Blk128 -> Blk128 -> Blk128 -> Blk128 :=
+  fun (acc val chi : Blk128) => blkXor acc (gfMul128 val chi)
+def wrkKosVerify : Blk128 -> Blk128 -> Blk128 -> Blk128 -> Sum Unit Unit :=
+  fun (qChk tChk x delta : Blk128) => blkEq qChk (blkXor tChk (gfMul128 x delta))
+def wrkLaAndOk : Word -> Word -> Word -> Sum Unit Unit :=
+  fun (rx tx n : Word) =>
+    sAnd (sNot (wLt n 2w)) (sAnd (wLt n 6w) (sAnd (wLt rx n) (sAnd (wLt tx n) (sNot (wEq rx tx)))))
+def wrkLaAndHash5 : Blk128 -> Word -> Word -> Word -> Word -> WrkRow5 :=
+  fun (k : Blk128) (tIdx rx tx n : Word) =>
+    (fun (sd : Seed) (n1 : Word) =>
+      (fun (s0 s1 : CcSt) =>
+        wrkRow5
+          (wAnd (cc4 s1) 1w)
+          (blk128 (cc0 s0) (cc1 s0) (cc2 s0) (cc3 s0))
+          (blk128 (cc4 s0) (cc5 s0) (cc6 s0) (cc7 s0))
+          (either (fun (u : Unit) => blk128 (cc8 s0) (cc9 s0) (cc10 s0) (cc11 s0)) (fun (u : Unit) => blkZero) (wLt n 3w))
+          (either (fun (u : Unit) => blk128 (cc12 s0) (cc13 s0) (cc14 s0) (cc15 s0)) (fun (u : Unit) => blkZero) (wLt n 4w))
+          (either (fun (u : Unit) => blk128 (cc0 s1) (cc1 s1) (cc2 s1) (cc3 s1)) (fun (u : Unit) => blkZero) (wLt n 5w)))
+      (ccBlockOf sd 0w tIdx n1 0w)
+      (ccBlockOf sd 1w tIdx n1 0w))
+    (seed8 (blk0 k) (blk1 k) (blk2 k) (blk3 k) 0w 0w 0w 0w)
+    (wOr 0x70000w (wOr (wShl (wAnd tx 0xffw) 8w) (wAnd rx 0xffw)))
+def wrkLaAndSend5 : Blk128 -> Blk128 -> Word -> Word -> Word -> Word -> Word -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> WrkRow5 :=
+  fun (kix dk : Blk128) (tIdx rx tx n yk : Word) (p0 p1 p2 p3 p4 : Blk128) =>
+    (fun (h0 h1 : WrkRow5) =>
+      wrkRow5 (wAnd (wXor (wr5Bit h0) (wXor (wr5Bit h1) yk)) 1w)
+              (blkXor (blkXor (wr5M0 h0) (wr5M0 h1)) p0)
+              (blkXor (blkXor (wr5T1 h0) (wr5T1 h1)) p1)
+              (either (fun (u : Unit) => blkXor (blkXor (wr5T2 h0) (wr5T2 h1)) p2) (fun (u : Unit) => blkZero) (wLt n 3w))
+              (either (fun (u : Unit) => blkXor (blkXor (wr5T3 h0) (wr5T3 h1)) p3) (fun (u : Unit) => blkZero) (wLt n 4w))
+              (either (fun (u : Unit) => blkXor (blkXor (wr5T4 h0) (wr5T4 h1)) p4) (fun (u : Unit) => blkZero) (wLt n 5w)))
+    (wrkLaAndHash5 kix tIdx rx tx n)
+    (wrkLaAndHash5 (blkXor kix dk) tIdx rx tx n)
+def wrkLaAndRecv5 : Blk128 -> Word -> Word -> Word -> Word -> Word -> Word -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> Blk128 -> WrkRow5 :=
+  fun (mix : Blk128) (tIdx rx tx n xi ubit : Word) (w0 w1 w2 w3 w4 : Blk128) =>
+    (fun (hm : WrkRow5) =>
+      wrkRow5 (wAnd (wXor (wr5Bit hm) (wAnd xi ubit)) 1w)
+              (blkXor (wr5M0 hm) (blkSel xi w0))
+              (blkXor (wr5T1 hm) (blkSel xi w1))
+              (either (fun (u : Unit) => blkXor (wr5T2 hm) (blkSel xi w2)) (fun (u : Unit) => blkZero) (wLt n 3w))
+              (either (fun (u : Unit) => blkXor (wr5T3 hm) (blkSel xi w3)) (fun (u : Unit) => blkZero) (wLt n 4w))
+              (either (fun (u : Unit) => blkXor (wr5T4 hm) (blkSel xi w4)) (fun (u : Unit) => blkZero) (wLt n 5w)))
+    (wrkLaAndHash5 mix tIdx rx tx n)
+def wrkScalarOk : Fe -> Sum Unit Unit :=
+  fun (s : Fe) => sAnd (sNot (feIsZero s)) (feLt s (modM frMod))
+def wrkOtHash : Pt1 -> Word -> Word -> Blk128 :=
+  fun (p : Pt1) (ix tag : Word) =>
+    (fun (x : Fe) (yp : Word) =>
+      (fun (st : CcSt) => blk128 (cc0 st) (cc1 st) (cc2 st) (cc3 st))
+        (ccBlockOf (seed8 (fe0 x) (fe1 x) (fe2 x) (fe3 x) (fe4 x) (fe5 x) (fe6 x) (fe7 x)) 0w ix tag (wOr 0x0a000000w yp)))
+      (p1X p) (wAnd (fe0 (p1Y p)) 1w)
+def wrkOtMul : Fe -> Pt1 -> Pt1 :=
+  fun (k : Fe) (p : Pt1) =>
+    either (fun (u : Unit) => pt1 feZero feZero)
+      (fun (u : Unit) => ptFromMont fpMod (ptMulC fpMod k (ptToMont fpMod p)))
+      (sAnd (wrkScalarOk k) (scValid p))
+def wrkOtRecvMsg : Fe -> Word -> Pt1 -> Pt1 :=
+  fun (b : Fe) (c : Word) (aPt : Pt1) =>
+    either (fun (u : Unit) => pt1 feZero feZero)
+      (fun (u : Unit) =>
+        (fun (bg : Pt1) =>
+          either (fun (v : Unit) => ptFromMont fpMod (ptToAffine fpMod (ptMadd fpMod (ptMadd fpMod jacZero bg) (ptToMont fpMod aPt))))
+                 (fun (v : Unit) => ptFromMont fpMod bg)
+                 (wEq c 0w))
+        (ptMulC fpMod b (ptToMont fpMod g1Gen)))
+      (sAnd (wrkScalarOk b) (sAnd (wLt c 2w) (scValid aPt)))
+def wrkOtRecvKey : Fe -> Pt1 -> Word -> Word -> Blk128 :=
+  fun (b : Fe) (aPt : Pt1) (ix tag : Word) =>
+    (fun (kp : Pt1) =>
+      either (fun (u : Unit) => wrkOtHash kp ix tag) (fun (u : Unit) => blkZero) (p1IsInf kp))
+    (wrkOtMul b aPt)
+def wrkOtSendKeysV : Fe -> Pt1 -> Pt1 -> Word -> Word -> Verdict WrkPair :=
+  fun (a : Fe) (bPt tPt : Pt1) (ix tag : Word) =>
+    vdCheck WrkPair (sAnd (wrkScalarOk a) (sAnd (scValid bPt) (scValid tPt))) badWitness
+      ((fun (k0m : Pt1) =>
+        (fun (k1m : Pt1) =>
+          vdCheck WrkPair (sAnd (sNot (p1IsInf k0m)) (sNot (p1IsInf k1m))) badWitness
+            ((fun (k0 k1 : Blk128) =>
+              vdCheck WrkPair (sNot (blkEq k0 k1)) badWitness (accept WrkPair (wrkPair k0 k1)))
+              (wrkOtHash (ptFromMont fpMod k0m) ix tag)
+              (wrkOtHash (ptFromMont fpMod k1m) ix tag)))
+          (ptToAffine fpMod (ptMadd fpMod (ptMadd fpMod jacZero k0m) (g16Neg fpMod (ptToMont fpMod tPt)))))
+        (ptMulC fpMod a (ptToMont fpMod bPt)))
+def wrkOtSendKeys : Fe -> Pt1 -> Pt1 -> Word -> Word -> WrkPair :=
+  fun (a : Fe) (bPt tPt : Pt1) (ix tag : Word) =>
+    elim (fun (v : Verdict WrkPair) => WrkPair) (fun (p : WrkPair) => p) (fun (r : Reason) => wrkPair blkZero blkZero)
+      (wrkOtSendKeysV a bPt tPt ix tag)

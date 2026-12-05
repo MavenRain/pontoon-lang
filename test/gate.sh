@@ -725,6 +725,132 @@ if cmp -s domain/domain.lang "$tmp/t4-drift-bl.lang" || [ "$status" -ne 1 ] || [
 fi
 echo "t4 export: $t4_ok circuits, $t4_json json, $t4_sha sha256, $t4_kit kit, $t4_eval eval, $t4_ref refusals"
 
+# S15b (Q-S1-2 (a), Q-S15b-1 (a) to Q-S15b-4 (a), OI-36): WRK party module
+# domain/wrk.lang -> wrk.wasm (wasm-validate, no trap paths, deterministic
+# bytes, pontoond check), standalone C99 oracle (Stage A + Stage B + cheating
+# twins), pontoond Wasm batch parity (fa1 8/8 n=2..5, full tally n=3/5, 64
+# sampled quote AND gates n=3/5 = 1920 rows, primitives, 10 OI-36 mpcCertAllW
+# rows) and 4-OT BN254 Base OT (plus half-A distinctness and 7 bad rejects).
+if ! build/langc --kit build domain/wrk.lang -o "$tmp/wrk.wasm" 2>"$tmp/err" \
+   || ! build/langc --kit build domain/wrk.lang -o "$tmp/wrk2.wasm" 2>>"$tmp/err" \
+   || ! cmp -s "$tmp/wrk.wasm" "$tmp/wrk2.wasm"; then
+  echo "FAIL wrk.wasm build or determinism: $(head -n 1 "$tmp/err")"
+  fail=$((fail + 1))
+else
+  if ! wasm-validate "$tmp/wrk.wasm" 2>"$tmp/err"; then
+    echo "FAIL wrk.wasm wasm-validate: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  fi
+  hst=0; hout=$(build/notraptool "$tmp/wrk.wasm" 2>&1) || hst=$?
+  [ "$hst" -eq 0 ] && [ -z "$hout" ] || { echo "FAIL wrk.wasm notrap: exit $hst: $hout"; fail=$((fail + 1)); }
+  hst=0; hout=$(build/pontoond check "$tmp/wrk.wasm" 2>&1) || hst=$?
+  case "$hst:$hout" in
+    "0:ok "*) ;;
+    *) echo "FAIL wrk.wasm pontoond check: exit $hst: $hout"; fail=$((fail + 1)) ;;
+  esac
+  if ! build/wrktool oracle "$tmp/t4-dir"; then
+    echo "FAIL wrktool oracle"
+    fail=$((fail + 1))
+  fi
+  if ! build/wrktool gen-batch "$tmp/t4-dir" "$tmp/wrk.in" "$tmp/wrk.want"; then
+    echo "FAIL wrktool gen-batch"
+    fail=$((fail + 1))
+  else
+    hst=0
+    build/pontoond call "$tmp/wrk.wasm" - <"$tmp/wrk.in" >"$tmp/wrk.got" 2>"$tmp/err" || hst=$?
+    if [ "$hst" -ne 0 ] || ! cmp -s "$tmp/wrk.want" "$tmp/wrk.got"; then
+      echo "FAIL wrk pontoond batch parity: exit $hst ($(head -n 1 "$tmp/err"))"
+      paste -d '|' "$tmp/wrk.want" "$tmp/wrk.got" | awk -F '|' '$1 != $2 { print NR ": want=" $1 " got=" $2; exit }'
+      fail=$((fail + 1))
+    else
+      wrk_rows=$(wc -l <"$tmp/wrk.want" | tr -d ' ')
+      if [ "$wrk_rows" -gt 0 ]; then
+        echo "wrk pontoond parity: $wrk_rows rows, 0 mismatches"
+      else
+        echo "FAIL wrk pontoond batch parity: 0 rows"
+        fail=$((fail + 1))
+      fi
+    fi
+  fi
+  # 4-OT BN254 Chou-Orlandi Base OT on pontoond (a=3, b={5,7,11,13}, c={0,1,0,1}),
+  # B=((r+1)/2)*A y-parity regression (K0 != K1), and 7 invalid-input rejects.
+  hst=0; ot_a=$(build/pontoond call "$tmp/wrk.wasm" otMulW 3 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 2 0 0 0 0 0 0 0 out:17 2>"$tmp/err") || hst=$?
+  set -- $ot_a
+  if [ "$hst" -ne 0 ] || [ "$#" -ne 18 ] || [ "$1" != "0" ] || [ "$2" != "0" ]; then
+    echo "FAIL wrk baseot setup A: exit $hst: $ot_a ($(head -n 1 "$tmp/err"))"
+    fail=$((fail + 1))
+  else
+    shift 2; ot_ax="$1 $2 $3 $4 $5 $6 $7 $8"; shift 8; ot_ay="$1 $2 $3 $4 $5 $6 $7 $8"
+    hst=0; ot_t=$(build/pontoond call "$tmp/wrk.wasm" otMulW 3 0 0 0 0 0 0 0 $ot_ax $ot_ay out:17 2>"$tmp/err") || hst=$?
+    set -- $ot_t
+    if [ "$hst" -ne 0 ] || [ "$#" -ne 18 ] || [ "$1" != "0" ] || [ "$2" != "0" ]; then
+      echo "FAIL wrk baseot setup T: exit $hst: $ot_t ($(head -n 1 "$tmp/err"))"
+      fail=$((fail + 1))
+    else
+      shift 2; ot_tx="$1 $2 $3 $4 $5 $6 $7 $8"; shift 8; ot_ty="$1 $2 $3 $4 $5 $6 $7 $8"
+      hst=0; ot_h=$(build/pontoond call "$tmp/wrk.wasm" otMulW 4160749569 2716924617 1021098056 2484728868 1086368814 3693617883 1889062932 405940025 $ot_ax $ot_ay out:17 2>"$tmp/err") || hst=$?
+      set -- $ot_h
+      if [ "$hst" -ne 0 ] || [ "$#" -ne 18 ] || [ "$1" != "0" ] || [ "$2" != "0" ]; then
+        echo "FAIL wrk baseot setup half-A: exit $hst: $ot_h ($(head -n 1 "$tmp/err"))"
+        fail=$((fail + 1))
+      else
+        shift 2; ot_hx="$1 $2 $3 $4 $5 $6 $7 $8"; shift 8; ot_hy="$1 $2 $3 $4 $5 $6 $7 $8"
+        {
+          printf 'otRecvMsgW 5 0 0 0 0 0 0 0 0 %s %s out:17\n' "$ot_ax" "$ot_ay"
+          printf 'otRecvMsgW 7 0 0 0 0 0 0 0 1 %s %s out:17\n' "$ot_ax" "$ot_ay"
+          printf 'otRecvMsgW 11 0 0 0 0 0 0 0 0 %s %s out:17\n' "$ot_ax" "$ot_ay"
+          printf 'otRecvMsgW 13 0 0 0 0 0 0 0 1 %s %s out:17\n' "$ot_ax" "$ot_ay"
+        } >"$tmp/wrk-ot-r2.in"
+        hst=0
+        build/pontoond call "$tmp/wrk.wasm" - <"$tmp/wrk-ot-r2.in" >"$tmp/wrk-ot-r2.out" 2>"$tmp/err" || hst=$?
+        if [ "$hst" -ne 0 ]; then
+          echo "FAIL wrk baseot round 2: exit $hst ($(head -n 1 "$tmp/err"))"
+          fail=$((fail + 1))
+        else
+          ot_r2_ok=1
+          ot_idx=0
+          {
+            printf 'otRecvKeyW 5 0 0 0 0 0 0 0 %s %s 0 42 out:5\n' "$ot_ax" "$ot_ay"
+            printf 'otRecvKeyW 7 0 0 0 0 0 0 0 %s %s 1 42 out:5\n' "$ot_ax" "$ot_ay"
+            printf 'otRecvKeyW 11 0 0 0 0 0 0 0 %s %s 2 42 out:5\n' "$ot_ax" "$ot_ay"
+            printf 'otRecvKeyW 13 0 0 0 0 0 0 0 %s %s 3 42 out:5\n' "$ot_ax" "$ot_ay"
+          } >"$tmp/wrk-ot-r3.in"
+          while read -r s0 s1 b0 b1 b2 b3 b4 b5 b6 b7 y0 y1 y2 y3 y4 y5 y6 y7 extra; do
+            if [ "$s0" != "0" ] || [ "$s1" != "0" ] || [ -z "$y7" ] || [ -n "$extra" ]; then
+              ot_r2_ok=0
+              break
+            fi
+            printf 'otSendKeysW 3 0 0 0 0 0 0 0 %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %d 42 out:9\n' \
+              "$b0" "$b1" "$b2" "$b3" "$b4" "$b5" "$b6" "$b7" "$y0" "$y1" "$y2" "$y3" "$y4" "$y5" "$y6" "$y7" "$ot_tx" "$ot_ty" "$ot_idx" >>"$tmp/wrk-ot-r3.in"
+            ot_idx=$((ot_idx + 1))
+          done <"$tmp/wrk-ot-r2.out"
+          if [ "$ot_r2_ok" -ne 1 ] || [ "$ot_idx" -ne 4 ]; then
+            echo "FAIL wrk baseot round 2 rows: ok=$ot_r2_ok count=$ot_idx"
+            fail=$((fail + 1))
+          else
+            {
+              printf 'otSendKeysW 3 0 0 0 0 0 0 0 %s %s %s %s 0 42 out:9\n' "$ot_hx" "$ot_hy" "$ot_tx" "$ot_ty"
+              printf 'otRecvMsgW 5 0 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 out:17\n'
+              printf 'otSendKeysW 3 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 %s %s 0 42 out:9\n' "$ot_tx" "$ot_ty"
+              printf 'otSendKeysW 3 0 0 0 0 0 0 0 %s %s %s %s 0 42 out:9\n' "$ot_ax" "$ot_ay" "$ot_tx" "$ot_ty"
+              printf 'otRecvKeyW 0 0 0 0 0 0 0 0 %s %s 0 42 out:5\n' "$ot_ax" "$ot_ay"
+              printf 'otRecvMsgW 0 0 0 0 0 0 0 0 1 %s %s out:17\n' "$ot_ax" "$ot_ay"
+              printf 'otRecvMsgW 5 0 0 0 0 0 0 0 2 %s %s out:17\n' "$ot_ax" "$ot_ay"
+              printf 'otMulW 4026531841 1138881939 2042196113 674490440 2172737629 3092268470 3778125865 811880050 1 0 0 0 0 0 0 0 2 0 0 0 0 0 0 0 out:17\n'
+            } >>"$tmp/wrk-ot-r3.in"
+            hst=0
+            build/pontoond call "$tmp/wrk.wasm" - <"$tmp/wrk-ot-r3.in" >"$tmp/wrk-ot-r3.out" 2>"$tmp/err" || hst=$?
+            if [ "$hst" -ne 0 ] || ! build/wrktool check-ot "$tmp/wrk-ot-r3.out"; then
+              echo "FAIL wrk baseot check-ot: exit $hst ($(head -n 1 "$tmp/err"))"
+              fail=$((fail + 1))
+            fi
+          fi
+        fi
+      fi
+    fi
+  fi
+fi
+
 # eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval $evfile NAME ARGS`
 # must exit STATUS and print `langc: CODE: NAME: ...` on stderr.
 evfile=examples/entries.lang
@@ -1145,6 +1271,8 @@ hout=$(build/notraptool "$tmp/t1r.wasm" 2>&1) || hst=$?
 [ "$hst" -eq 0 ] && [ -z "$hout" ] || { echo "FAIL t1 notrap: exit $hst: $(echo "$hout" | head -n 1 | cut -c 1-160)"; fail=$((fail + 1)); }
 build/langc --kit build domain/t1.lang -o "$tmp/t1s.wasm" 2>/dev/null || true
 cmp -s "$tmp/t1r.wasm" "$tmp/t1s.wasm" || { echo "FAIL t1 same bytes: a second build of domain/t1.lang differs"; fail=$((fail + 1)); }
+t1_sha=$(shasum -a 256 "$tmp/t1r.wasm" | awk '{print $1}')
+[ "$t1_sha" = "1ac3af3c333beabc678ce6a27f05348ede77a88a74bc0bbcbee2f880d4d65d5c" ] || { echo "FAIL t1 sha256 drift: got $t1_sha"; fail=$((fail + 1)); }
 # S11 (Q-S11-1 (a), Q-S11-2 (a)): pontoond check, negative/trap controls,
 # replay fixtures (direct + --step parity, law G2 amend, closes, >16 hybrid)
 # and parse/usage exit codes.

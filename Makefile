@@ -12,11 +12,12 @@ FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$
 PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 NOTRAP_TOOL = test/notraptool.c
 # The crypto layer (S8b, S14): C oracles of test/cryptotool.c and test/t3tool.c.
-# langc, t4tool and pontoond do not link it; only build/cryptotool and build/t3tool do.
+# langc, t4tool, wrktool and pontoond do not link it; only build/cryptotool and build/t3tool do.
 CRYPTO = src/crypto/u256.c src/crypto/bn254.c src/crypto/keccak.c src/crypto/poseidon.c
 CRYPTO_TOOL = test/cryptotool.c $(CRYPTO)
 T3_TOOL = test/t3tool.c src/front/t3.c src/front/base.c src/crypto/tfhe.c src/crypto/bn254.c src/crypto/u256.c src/crypto/keccak.c
 T4_TOOL = test/t4tool.c
+WRK_TOOL = test/wrktool.c
 PONTOOND_LIB = src/pontoond/wasm_interp.c src/pontoond/replay.c
 PONTOOND = src/pontoond/main.c $(PONTOOND_LIB)
 PONTOOND_TEST = test/pontoond/host.c $(PONTOOND_LIB)
@@ -24,7 +25,7 @@ HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/pontoond/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/t4tool build/pontoond build/pontoond-test
+build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/t4tool build/wrktool build/pontoond build/pontoond-test
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -57,6 +58,10 @@ build/t4tool: $(T4_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/t4tool $(T4_TOOL)
 
+build/wrktool: $(WRK_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/wrktool $(WRK_TOOL)
+
 build/pontoond: $(PONTOOND) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/pontoond $(PONTOOND)
@@ -73,10 +78,11 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(CRYPTO_TOOL)
 	$(CC) $(CLANG_FLAGS) $(T3_TOOL)
 	$(CC) $(CLANG_FLAGS) $(T4_TOOL)
+	$(CC) $(CLANG_FLAGS) $(WRK_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PONTOOND)
 	$(CC) $(CLANG_FLAGS) test/pontoond/host.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/t4tool build/pontoond build/pontoond-test check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/t4tool build/wrktool build/pontoond build/pontoond-test check-clang
 	build/pontoond-test
 	sh test/gate.sh
 	sh test/review.sh

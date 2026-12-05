@@ -1,0 +1,99 @@
+-- S15b WRK party module (Q-S1-2 (a), Q-S15b-1 (a), Q-S15b-2 (a), Q-S15b-3 (a)).
+-- Separate Wasm module (`build/langc --kit build domain/wrk.lang -o build/wrk.wasm`)
+-- keeping `domain/t1.lang` and `t1.wasm` frozen. Every entry returns `Amount` or
+-- `Verdict A` within ENTRY_PARAMS_MAX (64) and IR_OUT_WORDS_MAX (24) for
+-- `pontoond call wrk.wasm -` batch execution with zero crypto in `pontoond`.
+def sumAmt : Sum Unit Unit -> Amount :=
+  fun (s : Sum Unit Unit) => elim (fun (k : Sum Unit Unit) => Amount) (fun (u : Unit) => amountOf 0) (fun (u : Unit) => amountOf 1) s
+-- GF(2^128) multiply mod x^128 + x^7 + x^2 + x + 1 (8 Word -> Verdict Blk128, 5 out words).
+def gfMulW : (a0 a1 a2 a3 b0 b1 b2 b3 : Word) -> Verdict Blk128 :=
+  fun (a0 a1 a2 a3 b0 b1 b2 b3 : Word) => accept Blk128 (gfMul128 (blk128 a0 a1 a2 a3) (blk128 b0 b1 b2 b3))
+-- Authenticated MAC / output-label check: mac == key XOR (bit ? delta : 0) (13 Word -> Amount, 2 out words).
+def macCheckW : (bit m0 m1 m2 m3 k0 k1 k2 k3 d0 d1 d2 d3 : Word) -> Amount :=
+  fun (bit m0 m1 m2 m3 k0 k1 k2 k3 d0 d1 d2 d3 : Word) =>
+    sumAmt (sAnd (wLt bit 2w) (wrkMacCheck bit (blk128 m0 m1 m2 m3) (blk128 k0 k1 k2 k3) (blk128 d0 d1 d2 d3)))
+-- 256-bit ChaCha20 sponge step for R1 MAC-batch / R5 echo hashes (12 Word -> Verdict WrkPair, 9 out words).
+def ccHashStepW : (h0 h1 h2 h3 h4 h5 h6 h7 m0 m1 m2 m3 : Word) -> Verdict WrkPair :=
+  fun (h0 h1 h2 h3 h4 h5 h6 h7 m0 m1 m2 m3 : Word) =>
+    accept WrkPair (wrkCcHashStep (blk128 h0 h1 h2 h3) (blk128 h4 h5 h6 h7) (blk128 m0 m1 m2 m3))
+-- Garbled row pads for n in {2, 3} and n in {4, 5} (13 Word -> Verdict WrkRow3 / WrkRow5, 14 / 22 out words).
+def hashRow3W : (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag : Word) -> Verdict WrkRow3 :=
+  fun (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag : Word) =>
+    vdCheck WrkRow3 (wrkRow3Ok row garbler n) badWitness
+      (accept WrkRow3 (wrkHashRow3 (blk128 la0 la1 la2 la3) (blk128 lb0 lb1 lb2 lb3) gid row garbler n ctag))
+def hashRow5W : (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag : Word) -> Verdict WrkRow5 :=
+  fun (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag : Word) =>
+    vdCheck WrkRow5 (wrkRow5Ok row garbler n) badWitness
+      (accept WrkRow5 (wrkHashRow5 (blk128 la0 la1 la2 la3) (blk128 lb0 lb1 lb2 lb3) gid row garbler n ctag))
+-- Garble one AND-gate row share for n in {2, 3} (26 Word -> 14 out words) and n in {4, 5} (34 Word -> 22 out words).
+def garbleRow3W : (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag rbit m0 m1 m2 m3 t10 t11 t12 t13 t20 t21 t22 t23 : Word) -> Verdict WrkRow3 :=
+  fun (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag rbit m0 m1 m2 m3 t10 t11 t12 t13 t20 t21 t22 t23 : Word) =>
+    vdCheck WrkRow3 (sAnd (wrkRow3Ok row garbler n) (wLt rbit 2w)) badWitness
+      (accept WrkRow3 (wrkGarbleRow3 (blk128 la0 la1 la2 la3) (blk128 lb0 lb1 lb2 lb3) gid row garbler n ctag rbit
+                                    (blk128 m0 m1 m2 m3) (blk128 t10 t11 t12 t13) (blk128 t20 t21 t22 t23)))
+def garbleRow5W : (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag rbit m0 m1 m2 m3 t10 t11 t12 t13 t20 t21 t22 t23 t30 t31 t32 t33 t40 t41 t42 t43 : Word) -> Verdict WrkRow5 :=
+  fun (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag rbit m0 m1 m2 m3 t10 t11 t12 t13 t20 t21 t22 t23 t30 t31 t32 t33 t40 t41 t42 t43 : Word) =>
+    vdCheck WrkRow5 (sAnd (wrkRow5Ok row garbler n) (wLt rbit 2w)) badWitness
+      (accept WrkRow5 (wrkGarbleRow5 (blk128 la0 la1 la2 la3) (blk128 lb0 lb1 lb2 lb3) gid row garbler n ctag rbit
+                                    (blk128 m0 m1 m2 m3) (blk128 t10 t11 t12 t13) (blk128 t20 t21 t22 t23)
+                                    (blk128 t30 t31 t32 t33) (blk128 t40 t41 t42 t43)))
+-- Evaluate and MAC-verify one garbler's active AND row; rejects badWitness on bad range or MAC mismatch.
+def evalRow3W : (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag ebit em0 em1 em2 em3 et10 et11 et12 et13 et20 et21 et22 et23 k0 k1 k2 k3 d0 d1 d2 d3 : Word) -> Verdict WrkEval3 :=
+  fun (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag ebit em0 em1 em2 em3 et10 et11 et12 et13 et20 et21 et22 et23 k0 k1 k2 k3 d0 d1 d2 d3 : Word) =>
+    vdCheck WrkEval3 (sAnd (wrkRow3Ok row garbler n) (wLt ebit 2w)) badWitness
+      ((fun (r : WrkEval3) => vdCheck WrkEval3 (wEq (we3Ok r) 1w) badWitness (accept WrkEval3 r))
+        (wrkEvalRow3 (blk128 la0 la1 la2 la3) (blk128 lb0 lb1 lb2 lb3) gid row garbler n ctag ebit
+                     (blk128 em0 em1 em2 em3) (blk128 et10 et11 et12 et13) (blk128 et20 et21 et22 et23)
+                     (blk128 k0 k1 k2 k3) (blk128 d0 d1 d2 d3)))
+def evalRow5W : (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag ebit em0 em1 em2 em3 et10 et11 et12 et13 et20 et21 et22 et23 et30 et31 et32 et33 et40 et41 et42 et43 k0 k1 k2 k3 d0 d1 d2 d3 : Word) -> Verdict WrkEval5 :=
+  fun (la0 la1 la2 la3 lb0 lb1 lb2 lb3 gid row garbler n ctag ebit em0 em1 em2 em3 et10 et11 et12 et13 et20 et21 et22 et23 et30 et31 et32 et33 et40 et41 et42 et43 k0 k1 k2 k3 d0 d1 d2 d3 : Word) =>
+    vdCheck WrkEval5 (sAnd (wrkRow5Ok row garbler n) (wLt ebit 2w)) badWitness
+      ((fun (r : WrkEval5) => vdCheck WrkEval5 (wEq (we5Ok r) 1w) badWitness (accept WrkEval5 r))
+        (wrkEvalRow5 (blk128 la0 la1 la2 la3) (blk128 lb0 lb1 lb2 lb3) gid row garbler n ctag ebit
+                     (blk128 em0 em1 em2 em3) (blk128 et10 et11 et12 et13) (blk128 et20 et21 et22 et23)
+                     (blk128 et30 et31 et32 et33) (blk128 et40 et41 et42 et43)
+                     (blk128 k0 k1 k2 k3) (blk128 d0 d1 d2 d3)))
+-- KOS15 / LaAND GF(2^128) accumulator and verification (12 / 16 Word -> 5 / 2 out words).
+def kosCheckAccW : (a0 a1 a2 a3 v0 v1 v2 v3 c0 c1 c2 c3 : Word) -> Verdict Blk128 :=
+  fun (a0 a1 a2 a3 v0 v1 v2 v3 c0 c1 c2 c3 : Word) =>
+    accept Blk128 (wrkKosCheckAcc (blk128 a0 a1 a2 a3) (blk128 v0 v1 v2 v3) (blk128 c0 c1 c2 c3))
+def kosVerifyW : (q0 q1 q2 q3 t0 t1 t2 t3 x0 x1 x2 x3 d0 d1 d2 d3 : Word) -> Amount :=
+  fun (q0 q1 q2 q3 t0 t1 t2 t3 x0 x1 x2 x3 d0 d1 d2 d3 : Word) =>
+    sumAmt (wrkKosVerify (blk128 q0 q1 q2 q3) (blk128 t0 t1 t2 t3) (blk128 x0 x1 x2 x3) (blk128 d0 d1 d2 d3))
+-- WRK17 HaAND / LaAND per-triple OT step (33 / 30 Word -> Verdict WrkRow5, 22 out words).
+def laAndSend5W : (k0 k1 k2 k3 d0 d1 d2 d3 tIdx rx tx n yk p00 p01 p02 p03 p10 p11 p12 p13 p20 p21 p22 p23 p30 p31 p32 p33 p40 p41 p42 p43 : Word) -> Verdict WrkRow5 :=
+  fun (k0 k1 k2 k3 d0 d1 d2 d3 tIdx rx tx n yk p00 p01 p02 p03 p10 p11 p12 p13 p20 p21 p22 p23 p30 p31 p32 p33 p40 p41 p42 p43 : Word) =>
+    vdCheck WrkRow5 (sAnd (wrkLaAndOk rx tx n) (wLt yk 2w)) badWitness
+      (accept WrkRow5 (wrkLaAndSend5 (blk128 k0 k1 k2 k3) (blk128 d0 d1 d2 d3) tIdx rx tx n yk
+                                    (blk128 p00 p01 p02 p03) (blk128 p10 p11 p12 p13) (blk128 p20 p21 p22 p23)
+                                    (blk128 p30 p31 p32 p33) (blk128 p40 p41 p42 p43)))
+def laAndRecv5W : (m0 m1 m2 m3 tIdx rx tx n xi ubit w00 w01 w02 w03 w10 w11 w12 w13 w20 w21 w22 w23 w30 w31 w32 w33 w40 w41 w42 w43 : Word) -> Verdict WrkRow5 :=
+  fun (m0 m1 m2 m3 tIdx rx tx n xi ubit w00 w01 w02 w03 w10 w11 w12 w13 w20 w21 w22 w23 w30 w31 w32 w33 w40 w41 w42 w43 : Word) =>
+    vdCheck WrkRow5 (sAnd (wrkLaAndOk rx tx n) (sAnd (wLt xi 2w) (wLt ubit 2w))) badWitness
+      (accept WrkRow5 (wrkLaAndRecv5 (blk128 m0 m1 m2 m3) tIdx rx tx n xi ubit
+                                    (blk128 w00 w01 w02 w03) (blk128 w10 w11 w12 w13) (blk128 w20 w21 w22 w23)
+                                    (blk128 w30 w31 w32 w33) (blk128 w40 w41 w42 w43)))
+-- BN254 G1 Chou-Orlandi Simplest Base OT per-OT entries (24..42 Word -> Verdict, 5..17 out words).
+def otMulW : (k0 k1 k2 k3 k4 k5 k6 k7 x0 x1 x2 x3 x4 x5 x6 x7 y0 y1 y2 y3 y4 y5 y6 y7 : Word) -> Verdict Pt1 :=
+  fun (k0 k1 k2 k3 k4 k5 k6 k7 x0 x1 x2 x3 x4 x5 x6 x7 y0 y1 y2 y3 y4 y5 y6 y7 : Word) =>
+    (fun (res : Pt1) => vdCheck Pt1 (sNot (p1IsInf res)) badWitness (accept Pt1 res))
+      (wrkOtMul (fe k0 k1 k2 k3 k4 k5 k6 k7) (pt1 (fe x0 x1 x2 x3 x4 x5 x6 x7) (fe y0 y1 y2 y3 y4 y5 y6 y7)))
+def otRecvMsgW : (b0 b1 b2 b3 b4 b5 b6 b7 c ax0 ax1 ax2 ax3 ax4 ax5 ax6 ax7 ay0 ay1 ay2 ay3 ay4 ay5 ay6 ay7 : Word) -> Verdict Pt1 :=
+  fun (b0 b1 b2 b3 b4 b5 b6 b7 c ax0 ax1 ax2 ax3 ax4 ax5 ax6 ax7 ay0 ay1 ay2 ay3 ay4 ay5 ay6 ay7 : Word) =>
+    (fun (res : Pt1) => vdCheck Pt1 (sNot (p1IsInf res)) badWitness (accept Pt1 res))
+      (wrkOtRecvMsg (fe b0 b1 b2 b3 b4 b5 b6 b7) c (pt1 (fe ax0 ax1 ax2 ax3 ax4 ax5 ax6 ax7) (fe ay0 ay1 ay2 ay3 ay4 ay5 ay6 ay7)))
+def otRecvKeyW : (b0 b1 b2 b3 b4 b5 b6 b7 ax0 ax1 ax2 ax3 ax4 ax5 ax6 ax7 ay0 ay1 ay2 ay3 ay4 ay5 ay6 ay7 ix tag : Word) -> Verdict Blk128 :=
+  fun (b0 b1 b2 b3 b4 b5 b6 b7 ax0 ax1 ax2 ax3 ax4 ax5 ax6 ax7 ay0 ay1 ay2 ay3 ay4 ay5 ay6 ay7 ix tag : Word) =>
+    (fun (kp : Pt1) =>
+      vdCheck Blk128 (sNot (p1IsInf kp)) badWitness (accept Blk128 (wrkOtHash kp ix tag)))
+      (wrkOtMul (fe b0 b1 b2 b3 b4 b5 b6 b7) (pt1 (fe ax0 ax1 ax2 ax3 ax4 ax5 ax6 ax7) (fe ay0 ay1 ay2 ay3 ay4 ay5 ay6 ay7)))
+def otSendKeysW : (a0 a1 a2 a3 a4 a5 a6 a7 bx0 bx1 bx2 bx3 bx4 bx5 bx6 bx7 by0 by1 by2 by3 by4 by5 by6 by7 tx0 tx1 tx2 tx3 tx4 tx5 tx6 tx7 ty0 ty1 ty2 ty3 ty4 ty5 ty6 ty7 ix tag : Word) -> Verdict WrkPair :=
+  fun (a0 a1 a2 a3 a4 a5 a6 a7 bx0 bx1 bx2 bx3 bx4 bx5 bx6 bx7 by0 by1 by2 by3 by4 by5 by6 by7 tx0 tx1 tx2 tx3 tx4 tx5 tx6 tx7 ty0 ty1 ty2 ty3 ty4 ty5 ty6 ty7 ix tag : Word) =>
+    wrkOtSendKeysV (fe a0 a1 a2 a3 a4 a5 a6 a7)
+      (pt1 (fe bx0 bx1 bx2 bx3 bx4 bx5 bx6 bx7) (fe by0 by1 by2 by3 by4 by5 by6 by7))
+      (pt1 (fe tx0 tx1 tx2 tx3 tx4 tx5 tx6 tx7) (fe ty0 ty1 ty2 ty3 ty4 ty5 ty6 ty7))
+      ix tag
+-- OI-36 (Q-S15b-3 (a)): n-of-n unanimity MPC output certificate check (Members k 16, Sigs k 40 -> Amount: 1 = yes, 0 = no).
+def mpcCertAllW : (r : Nat) -> (o0 o1 o2 o3 o4 o5 o6 o7 : Word) -> (m : Members) -> (c : Sigs) -> Amount :=
+  fun (r : Nat) (o0 o1 o2 o3 o4 o5 o6 o7 : Word) (m : Members) (c : Sigs) =>
+    sumAmt (mpcCertAll m (heightOf r) (fe o0 o1 o2 o3 o4 o5 o6 o7) c)
