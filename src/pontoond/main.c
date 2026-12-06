@@ -3,7 +3,9 @@
  *   pontoond call [--limit N] [--stats] MODULE.wasm ENTRY [ARGS...] [at:B:W,...] [out:N]
  *   pontoond call [--limit N] [--stats] MODULE.wasm -
  *   pontoond replay [--json] [--limit N] [--stats] [--step] MODULE.wasm LOG.txt
- *   pontoond check MODULE.wasm */
+ *   pontoond check MODULE.wasm
+ *   pontoond member MODULE.wasm PLAN --id I --n N --bind HOST:PORT ... */
+#include "member.h"
 #include "replay.h"
 #include "wasm_interp.h"
 
@@ -303,10 +305,11 @@ static int cmd_replay(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-  if (argc < 2) { fputs("usage: pontoond <call|replay|check> ...\n", stderr); return 2; }
+  if (argc < 2) { fputs("usage: pontoond <call|replay|check|member> ...\n", stderr); return 2; }
   if (strcmp(argv[1], "call") == 0) return cmd_call(argc, argv);
   if (strcmp(argv[1], "replay") == 0) return cmd_replay(argc, argv);
   if (strcmp(argv[1], "check") == 0) return cmd_check(argc, argv);
+  if (strcmp(argv[1], "member") == 0) return cmd_member(argc, argv);
   fprintf(stderr, "pontoond: unknown subcommand '%s'\n", argv[1]);
   return 2;
 }

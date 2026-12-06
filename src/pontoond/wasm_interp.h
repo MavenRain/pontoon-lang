@@ -77,8 +77,9 @@ WasmErr wasm_module_validate_all(WasmModule *m, uint32_t *max_ctrl_out,
 void wasm_module_info(const WasmModule *m, WasmInfo *info);
 void wasm_module_free(WasmModule *m);
 
-/* Creates and frees a live instance of M with zeroed memory and init globals. */
+/* Creates, wipes, and frees a live instance of M with zeroed memory and init globals. */
 WasmErr wasm_instance_new(WasmModule *m, WasmInstance **out);
+void wasm_instance_wipe(WasmInstance *inst);
 void wasm_instance_free(WasmInstance *inst);
 
 /* Reads and writes COUNT little-endian u64 words at BYTE_OFF in memory. */

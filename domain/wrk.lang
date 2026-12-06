@@ -97,3 +97,8 @@ def otSendKeysW : (a0 a1 a2 a3 a4 a5 a6 a7 bx0 bx1 bx2 bx3 bx4 bx5 bx6 bx7 by0 b
 def mpcCertAllW : (r : Nat) -> (o0 o1 o2 o3 o4 o5 o6 o7 : Word) -> (m : Members) -> (c : Sigs) -> Amount :=
   fun (r : Nat) (o0 o1 o2 o3 o4 o5 o6 o7 : Word) (m : Members) (c : Sigs) =>
     sumAmt (mpcCertAll m (heightOf r) (fe o0 o1 o2 o3 o4 o5 o6 o7) c)
+-- S15c (Q-S1-4 (a), Q-S15c-2 (a), OI-33): expand 8 host seed Words via ChaCha20
+-- sdExpand (stream tag 1, counter ctr) inside the module (9 Word -> Verdict CcSt, 17 out words).
+def seedWordsW : (sd0 sd1 sd2 sd3 sd4 sd5 sd6 sd7 ctr : Word) -> Verdict CcSt :=
+  fun (sd0 sd1 sd2 sd3 sd4 sd5 sd6 sd7 ctr : Word) =>
+    accept CcSt (sdExpand (seed8 sd0 sd1 sd2 sd3 sd4 sd5 sd6 sd7) 1w ctr)

@@ -13,7 +13,7 @@ These files make the language and its Wasm target:
   `src/main.c`
 - the target files: `src/wasm.c` and its opcode list `src/wasmop.h`
 - the host runner: `src/pontoond/` (`wasm_interp.h`, `wasm_interp.c`,
-  `replay.h`, `replay.c`, `main.c`)
+  `replay.h`, `replay.c`, `member.h`, `member.c`, `main.c`)
 - the domain and its embed tool: `domain/` and `gen/`
 - the examples: `examples/`
 - the tests: `test/parse/`, `test/check/`, `test/eval/`, `test/ir/`,
@@ -228,6 +228,7 @@ build/pontoond call [--limit N] [--stats] MODULE.wasm ENTRY [ARGS...] [at:B:W,..
 build/pontoond call [--limit N] [--stats] MODULE.wasm -
 build/pontoond replay [--json] [--limit N] [--stats] [--step] MODULE.wasm LOG.txt
 build/pontoond check MODULE.wasm
+build/pontoond member MODULE.wasm PLAN --id I --n N --bind HOST:PORT [--peer J=HOST:PORT]... [--timeout-ms T] [--trace FILE] [--limit N]
 ```
 
 - `call` runs one entry or batch lines from stdin in the `test/run-wasm.mjs`
@@ -263,6 +264,21 @@ build/pontoond check MODULE.wasm
   the 37-opcode subset of `src/wasmop.h`, fixed `min == max` memory and no
   imports (exit 0 with `ok ...`, exit 1 on a refused module, exit 2 on
   usage or IO error).
+- `member` (S15c, PLAN Q-S1-3 (a), Q-S1-4 (a), Q-S15c-1 (a) to Q-S15c-3 (a),
+  OI-33 CLOSED) runs one committee member (`2 <= N <= 5`, `0 <= I < N`,
+  timeout `T` in `1..600000` ms, default `30000`). Without `--peer`, it binds
+  (port `0` allowed), prints `port P`, and reads `N - 1` lines `J HOST:PORT`
+  plus `go` on stdin. Member `I` dials `J < I` and accepts `J > I` with a
+  bidirectional `HELLO` handshake and big-endian frames (`u32 BE` body length
+  capped at 16 MiB, `u8` kind `HELLO`/`DATA`/`ABORT`/`DONE`, `u32 BE` round,
+  `u64 BE` words). It always reads 32 bytes from OS `getentropy` (`seed 0..7`,
+  allowed only as `call` inputs, wiped on exit, never expanded, hashed or
+  printed by `pontoond`), runs the protocol-agnostic 12-opcode text plan VM
+  (`set`, `copy`, `xor`, `idx2`, `pick`, `call`, `check`, `eq`, `send`, `recv`,
+  `out`, `halt`) in-process on the loaded module, and writes raw sent frames to
+  `--trace FILE` when set. Exit 0 after the `DONE` barrier prints buffered
+  `out w..` lines; exit 1 sends `ABORT` to every live peer first; exit 2
+  reports usage, IO, load or plan errors.
 - Runtime limits (Q-S11-2 (a)): default step limit `50000000000` (`--limit 0`
   disables it), call depth 256, value stack 65536 slots, locals stack 262144
   words, control depth 4096 and memory 16384 pages (1 GiB).
@@ -469,8 +485,9 @@ how to replace the sample domain.
 | `t4 bristol: fa1 8/8, format refusals 6/6, quote-leg 120/120, quote 72/72, tally 120/120` | `build/t4tool check DIR` (`test/t4tool.c`, standalone C99, zero crypto) validates `test/t4/fa1.bristol` (8/8 full adder), 6 malformed Bristol refusals, manifest stats parity, and 312 clear-vs-Bristol 64/128-bit edge and stress vectors across `quote-leg`, `quote`, and `tally` |
 | `t4 export: 3 circuits, 3 json, 3 sha256, 3 kit, 4 eval, 16 refusals` | `langc [--kit] t4 [-o DIR] NAME domain/domain.lang` exports `quote` (30,788 AND / 122,146 gates), `quote-leg` (15,489 AND / 61,266 gates), and `tally` (M=16 weighted, 2,128 AND / 6,557 gates) matching `test/t4/{quote,quote-leg,tally}.json` and `test/t4/sha256.txt`, with `--kit` parity, 4 end-to-end `langc --kit eval domain/t1.lang` `swapT1`/`quoteT1` agreement and perturbation-reject checks, dynamic `bps`/`tMin` exports, and 16 usage/IO/drift refusals |
 | `wrk oracle: selftest ok, stageA 42/42 (14 cheat), stageB 31/31 (8 cheat)` | `build/wrktool oracle DIR` (`test/wrktool.c`, standalone C99, zero crypto) checks ChaCha20 RFC 8439 + `GF(2^128)` parity, full n-party WRK Stage A (`fa1` 8/8, `tally`/`quote-leg`/`quote` `n=2,3,5` + 14 cheating/honest twin rows including R5 echo equivocation) and Stage B (real KOS15 + `GF(2^128)` + cross-party `X` + WRK17 HaAND/LaAND + `2^-40` bucketing on `fa1`/`tally` `n=2,3,5` and `quote-leg`/`quote` `n=2,3` + 8 cheating/honest twin rows) |
-| `wrk pontoond parity: 67417 rows, 0 mismatches` | `langc --kit build domain/wrk.lang` writes deterministic trap-free `wrk.wasm` (18 entries, `wasm-validate`, `notraptool` and `pontoond check` pass); `build/pontoond call wrk.wasm -` agrees bit-for-bit with `build/wrktool gen-batch` across primitives (`gfMulW`, `macCheckW`, `ccHashStepW`, `hashRow3W`/`hashRow5W`, `kosCheckAccW`/`kosVerifyW`, `laAndSend5W`/`laAndRecv5W`), range/zeroing checks, full `fa1` 8/8 (`n=2,3,4,5`) + cheats (including `evalRow5W` reject), full `tally` (`n=3,5`) + cheat, 64 sampled `quote` AND gates (`n=3,5`; 1,920 rows), and 10 OI-36 `mpcCertAllW` Schnorr rows |
+| `wrk pontoond parity: 67421 rows, 0 mismatches` | `langc --kit build domain/wrk.lang` writes deterministic trap-free `wrk.wasm` (19 entries including `seedWordsW`, `wasm-validate`, `notraptool` and `pontoond check` pass); `build/pontoond call wrk.wasm -` agrees bit-for-bit with `build/wrktool gen-batch` across primitives (`gfMulW`, `macCheckW`, `ccHashStepW`, `hashRow3W`/`hashRow5W`, `kosCheckAccW`/`kosVerifyW`, `laAndSend5W`/`laAndRecv5W`, `seedWordsW`), range/zeroing checks, full `fa1` 8/8 (`n=2,3,4,5`) + cheats (including `evalRow5W` reject), full `tally` (`n=3,5`) + cheat, 64 sampled `quote` AND gates (`n=3,5`; 1,920 rows), and 10 OI-36 `mpcCertAllW` Schnorr rows |
 | `wrk baseot: 4/4 BN254 Chou-Orlandi OTs ok, 1/1 half-A distinct, 7/7 bad inputs refused` | 3-round BN254 G1 Chou-Orlandi base OT (`otMulW`, `otRecvMsgW`, `otRecvKeyW`, `otSendKeysW`) on `build/pontoond` passes 4/4 key parity checks, `B = ((r+1)/2)*A` y-parity distinctness (`K0 != K1`), and 7 bad-input refusals (2 off-curve, `B = A` infinity, `b = 0` key/msg, `c = 2`, `k = r`) |
+| `pontoond member: fa1 n=2 8/8, fa1 n=3 8/8, tally n=3 2/2, cheat 3/3, faults 7/7, non-repeat+peer+vm 4/4, cli-err 8/8` | live loopback TCP runs of `build/pontoond member` driven by `build/memberrun` (`test/memberrun.c`) and `build/wrktool plan` across `fa1` (`n=2,3` 8/8), `tally` (`n=3` `out 1` and `out 0`), 3 cheating-peer `ABORT` propagation rows (`bad-row`, `bad-out-mac`, `bad-echo` R5 pairwise garbler echo check; all `n` exit 1), 7 transport/framing fault refusals (`peer-closed`, `timeout`, `frame-cap`, `bad-hello`, `bad-round`, `bad-done-round`, `bad-abort`), `--trace` non-repeat across all 3 parties (`getentropy` -> `seedWordsW`), `--peer` CLI mode, overlapping `xor` and stale-inbox VM checks, and 8 exact-stderr exit-2 CLI/plan error checks |
 | `builds: 1 checked` | `langc --kit build examples/functions.lang -o OUT` writes a module that `wasm-validate` accepts |
 | `ir: 37 lowered` | `langc ir` lowers each `examples/*.lang` file in the mode that `examples/kit.txt` gives the file, and gives one `func` line for each `abi` line. `examples/functions.lang` gives at least one `func` line |
 | `ir refusals: 8 checked` | `langc --kit check` accepts `test/ir/closure.lang`, `kmap.lang`, `tree.lang`, `spine.lang`, `lazy.lang`, `hop.lang`, `memhost.lang` and `entryparams.lang`, and `langc --kit ir` refuses each one with its code (exit 1). `memhost.lang` has an entry named `memory`; `entryparams.lang` has 65 `Nat` parameters (`ENTRY_PARAMS`) |
@@ -491,7 +508,7 @@ how to replace the sample domain.
 | `pontoond report: 14 golden, 5 error` | `build/pontoond replay --json` matches all 14 golden JSON files of `test/pontoond/json/expect.txt` (all 13 logs plus `--step` parity-null check) with empty stderr, plus 3 bad-log and 2 usage/missing-file exit-2 checks |
 | `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
-| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE/zero-T4/zero-WRK source, `Makefile`, `nm` symbol and no-`default:` switch checks on `pontoond`) |
+| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE/zero-T4/zero-WRK source, `Makefile`, `nm` symbol, no-`default:` switch and `getentropy`-only RNG checks on `pontoond`) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration, T2, T3 and T4 regressions) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
 | `t3 tfhe: 22 swap parity vectors (2 circuits), 39 real PBS, shares 12 ok 7 refused` | `build/t3tool` (`test/t3tool.c`, `src/crypto/tfhe.{h,c}`; never linked into `langc` or `pontoond`) verifies 22 64/128-bit swap parity vectors across `swap` and `swap-floor`, 39 real 128-bit CGGI TFHE PBS (5:2 max-noise=5, 5-way AND, CMP/MERGE/LE/LT, NOT_BIT negacyclic tail, 4x4->8 multiply 15*15=225), and (n=5, t=2) Shamir LWE threshold decryption shares over BN254 `Fr` |

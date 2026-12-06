@@ -7,7 +7,7 @@ amounts, batches that open only the net flow, t-of-n certified releases and
 t-of-n amendments. The checker refuses any program that can have a runtime
 error. It comes from lang-template with the tcc-wasm host.
 
-Status: S15b DONE (the kernel, the total Wasm writer, `Wide`, the trap row, the R1 formers `Enc` and `open`, the base types of design sec 3, the pool swap with the laws P1, P2, P3, P5 and P6, the bridge move with the laws B1 to B5, the provider shares with the laws P1, P4, P5 and P6, governance with the laws T1, G1 to G3 and G5, the machine `Word` with the BN254 fields Fr and Fp and their C oracle, G1, Poseidon2, the Schnorr signature check, the `Key` and `Sig` records, the BN254 pairing with the C builtin `pairCheckC`, the Groth16 verifier `g16Verify` with its C check and the Noir circuits, ChaCha20 on `Word` and the MPC output checks `mpcCert` and `mpcCertAll`, the refusal codes of the plan with `langc check --json` and `langc fmt`, all 10 T1 entries of `domain/t1.lang` in one Wasm module with the host form, `build/pontoond` with its C99 Wasm interpreter with zero crypto code and zero host imports, log replay across amendments under law G2 and the small-module `wasmtime` gate oracle, the T5 JSON report on both `langc report` and `pontoond replay --json`, the T2 Noir relation exporter `langc t2` for all 6 circuits with DL Core cross-checks, the T3 TFHE circuit exporter and static depth checker `langc t3` with bound 40 plus `build/t3tool` Radix-4 parity, real 128-bit TFHE PBS and threshold decryption-share checks, the T4 Bristol Fashion circuit exporter `langc t4` for `quote`, `quote-leg`, and `tally` plus `build/t4tool` strict format validation and 64/128-bit differential parity, and the separate WRK authenticated garbling party module `domain/wrk.lang` with Karatsuba `GF(2^128)` MACs, ChaCha20 garbling/evaluation, KOS15/LaAND steps, BN254 Chou-Orlandi base OT, OI-36 `mpcCertAll` unanimity, and `build/wrktool` C99 + `pontoond` parity).
+Status: S15c DONE (the kernel, the total Wasm writer, `Wide`, the trap row, the R1 formers `Enc` and `open`, the base types of design sec 3, the pool swap with the laws P1, P2, P3, P5 and P6, the bridge move with the laws B1 to B5, the provider shares with the laws P1, P4, P5 and P6, governance with the laws T1, G1 to G3 and G5, the machine `Word` with the BN254 fields Fr and Fp and their C oracle, G1, Poseidon2, the Schnorr signature check, the `Key` and `Sig` records, the BN254 pairing with the C builtin `pairCheckC`, the Groth16 verifier `g16Verify` with its C check and the Noir circuits, ChaCha20 on `Word` and the MPC output checks `mpcCert` and `mpcCertAll`, the refusal codes of the plan with `langc check --json` and `langc fmt`, all 10 T1 entries of `domain/t1.lang` in one Wasm module with the host form, `build/pontoond` with its C99 Wasm interpreter with zero crypto code and zero host imports, log replay across amendments under law G2 and the small-module `wasmtime` gate oracle, the T5 JSON report on both `langc report` and `pontoond replay --json`, the T2 Noir relation exporter `langc t2` for all 6 circuits with DL Core cross-checks, the T3 TFHE circuit exporter and static depth checker `langc t3` with bound 40 plus `build/t3tool` Radix-4 parity, real 128-bit TFHE PBS and threshold decryption-share checks, the T4 Bristol Fashion circuit exporter `langc t4` for `quote`, `quote-leg`, and `tally` plus `build/t4tool` strict format validation and 64/128-bit differential parity, the separate WRK authenticated garbling party module `domain/wrk.lang` with Karatsuba `GF(2^128)` MACs, ChaCha20 garbling/evaluation, KOS15/LaAND steps, BN254 Chou-Orlandi base OT, OI-36 `mpcCertAll` unanimity, `seedWordsW` ChaCha20 seed expansion, and `build/wrktool` C99 + `pontoond` parity, and `pontoond member` live multi-process TCP mesh with always-on OS `getentropy`, 16 MiB BE framing, `ABORT`/`DONE` sync, and a protocol-agnostic plan VM).
 The plan is `docs/PLAN.md`.
 
 ## When to reach for pontoon-lang (DRAFT)
@@ -57,14 +57,15 @@ The plan is `docs/PLAN.md`.
   writing `NAME.bristol` on stdout or `DIR/NAME.bristol` and `DIR/NAME.json`
   under `-o DIR`.
 - `build/langc --kit build domain/wrk.lang -o OUT` compiles the separate WRK
-  party Wasm module (18 per-row/per-step/per-OT entries and OI-36 `mpcCertAll`
-  unanimity check) executed via `build/pontoond call OUT -` with zero crypto in
-  `pontoond`.
-- `build/pontoond {call,replay,check}` runs compiled Wasm modules and replays
-  ASCII genesis and log files on its own C99 interpreter (zero crypto code,
-  zero host imports). `replay --json` prints the T5 runtime JSON report
-  with pool facts, governance facts, 4-bucket law counts and per-entry
-  verdicts.
+  party Wasm module (19 per-row/per-step/per-OT/seed entries and OI-36
+  `mpcCertAll` unanimity check) executed via `build/pontoond call OUT -` or
+  `build/pontoond member` with zero crypto in `pontoond`.
+- `build/pontoond {call,replay,check,member}` runs compiled Wasm modules,
+  replays ASCII genesis and log files, and runs live TCP committee members
+  with always-on OS `getentropy` and a protocol-agnostic plan VM on its own
+  C99 interpreter (zero crypto code, zero host imports). `replay --json` prints
+  the T5 runtime JSON report with pool facts, governance facts, 4-bucket law
+  counts and per-entry verdicts.
 
 `docs/host/README.md` section "CLI" gives the codes, the JSON keys and the
 exit status.

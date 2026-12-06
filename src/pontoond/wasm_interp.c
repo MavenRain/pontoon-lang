@@ -835,6 +835,19 @@ WasmErr wasm_instance_new(WasmModule *m, WasmInstance **out) {
   *out = inst; return WASM_OK;
 }
 
+static void wipe_words(uint64_t *p, size_t n) {
+  volatile uint64_t *vp = p; size_t i;
+  for (i = 0u; i < n; i++) vp[i] = 0u;
+}
+
+void wasm_instance_wipe(WasmInstance *inst) {
+  if (inst == NULL) return;
+  if (inst->mem != NULL) wipe_words(inst->mem, inst->mem_bytes / 8u);
+  if (inst->vstack != NULL) wipe_words(inst->vstack, WASM_VSTACK_CAP);
+  if (inst->lstack != NULL) wipe_words(inst->lstack, WASM_LSTACK_CAP);
+  wipe_words(inst->globals, WASM_GLOBALS_MAX);
+}
+
 void wasm_instance_free(WasmInstance *inst) {
   if (inst == NULL) return;
   free(inst->mem); free(inst->vstack); free(inst->lstack); free(inst->frames); free(inst);

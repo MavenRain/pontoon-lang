@@ -1858,6 +1858,25 @@ static int cmd_gen_batch(const char *circ_dir, const char *in_path, const char *
           FX_OUT77, FX_K1, FX_K1, FX_S1);
   fprintf(bs.fwant, "0 0 0\n"); bs.rows++;
 
+  /* 6. 4 seedWordsW parity vectors (S15c, RFC 8439 ChaCha20 sdExpand tag=1) */
+  for (i = 0u; i < 4u; i++) {
+    uint32_t sk[8], outw[16], ctr = i * 7u;
+    if (i == 0u) {
+      sk[0] = 0x03020100u; sk[1] = 0x07060504u; sk[2] = 0x0b0a0908u; sk[3] = 0x0f0e0d0cu;
+      sk[4] = 0x13121110u; sk[5] = 0x17161514u; sk[6] = 0x1b1a1918u; sk[7] = 0x1f1e1d1cu;
+    } else {
+      for (j = 0u; j < 8u; j++) sk[j] = (uint32_t)xorshift64(&rng);
+    }
+    cc_block(sk, ctr, 1u, 0u, 0u, outw);
+    fprintf(bs.fin, "seedWordsW");
+    for (j = 0u; j < 8u; j++) fprintf(bs.fin, " %u", sk[j]);
+    fprintf(bs.fin, " %u out:17\n", ctr);
+    fprintf(bs.fwant, "0 0");
+    for (j = 0u; j < 16u; j++) fprintf(bs.fwant, " %u", outw[j]);
+    fputc('\n', bs.fwant);
+    bs.rows++;
+  }
+
   if (ferror(bs.fin) || ferror(bs.fwant)) goto done;
   if (fclose(bs.fin) != 0) { bs.fin = NULL; goto done; }
   bs.fin = NULL;
@@ -1993,10 +2012,730 @@ static int cmd_check_ot(const char *ot_path) {
   return 0;
 }
 
+/* =========================================================================
+   10. Subcommand 4: plan (S15c pontoond member plan generator)
+   ========================================================================= */
+
+typedef enum {
+  PLAN_FAULT_NONE = 0,
+  PLAN_FAULT_BAD_ROW = 1,
+  PLAN_FAULT_BAD_OUT_MAC = 2,
+  PLAN_FAULT_BAD_ECHO = 3
+} PlanFault;
+
+static int parse_u32_arg(const char *s, uint32_t *out) {
+  const char *p = s;
+  if (s == NULL || *s < '0' || *s > '9') return 0;
+  if (!parse_u32_tok(&p, out) || *p != '\0') return 0;
+  return 1;
+}
+
+static void emit_set_u32s(FILE *f, uint32_t dst, const uint32_t *v, uint32_t cnt) {
+  uint32_t off = 0u, k;
+  while (off < cnt) {
+    uint32_t take = cnt - off;
+    if (take > 32u) take = 32u;
+    fprintf(f, "set %u", dst + off);
+    for (k = 0u; k < take; k++) fprintf(f, " %u", v[off + k]);
+    fputc('\n', f);
+    off += take;
+  }
+}
+
+static uint32_t pack_ashare_party(uint32_t *out, const AShare *s, uint32_t me, uint32_t n) {
+  uint32_t j, pos = 0u;
+  out[pos++] = (uint32_t)s->val[me];
+  if (me == 0u) {
+    for (j = 1u; j < n; j++) {
+      out[pos++] = s->M[0][j].w[0]; out[pos++] = s->M[0][j].w[1];
+      out[pos++] = s->M[0][j].w[2]; out[pos++] = s->M[0][j].w[3];
+    }
+    for (j = 1u; j < n; j++) {
+      out[pos++] = s->K[j][0].w[0]; out[pos++] = s->K[j][0].w[1];
+      out[pos++] = s->K[j][0].w[2]; out[pos++] = s->K[j][0].w[3];
+    }
+  } else {
+    out[pos++] = s->M[me][0].w[0]; out[pos++] = s->M[me][0].w[1];
+    out[pos++] = s->M[me][0].w[2]; out[pos++] = s->M[me][0].w[3];
+    for (j = 1u; j < n; j++) {
+      Blk128 b;
+      if (j == me) {
+        uint32_t k;
+        b = blk_zero();
+        for (k = 0u; k < n; k++) if (k != me) b = blk_xor(b, s->K[k][me]);
+      } else {
+        b = s->M[me][j];
+      }
+      out[pos++] = b.w[0]; out[pos++] = b.w[1]; out[pos++] = b.w[2]; out[pos++] = b.w[3];
+    }
+  }
+  return pos;
+}
+
+static void emit_gate_rtbl(FILE *f, uint32_t me, uint32_t n, uint32_t sv_w,
+                           uint32_t and_i, const Gate *gt, const FPre *fp, const AShare *lambda,
+                           uint32_t r_zero, uint32_t r_const1, uint32_t r_dpub, uint32_t r_epub,
+                           uint32_t r_de, uint32_t r_a, uint32_t r_b, uint32_t r_c,
+                           uint32_t r_lab, uint32_t r_li0, uint32_t r_li1, uint32_t r_lo,
+                           uint32_t r_tmp, uint32_t r_rtbl) {
+  uint32_t v[36];
+  pack_ashare_party(v, &fp->triples[and_i].a, me, n); emit_set_u32s(f, r_a, v, sv_w);
+  pack_ashare_party(v, &fp->triples[and_i].b, me, n); emit_set_u32s(f, r_b, v, sv_w);
+  pack_ashare_party(v, &fp->triples[and_i].c, me, n); emit_set_u32s(f, r_c, v, sv_w);
+  pack_ashare_party(v, &lambda[gt->in0], me, n); emit_set_u32s(f, r_li0, v, sv_w);
+  pack_ashare_party(v, &lambda[gt->in1], me, n); emit_set_u32s(f, r_li1, v, sv_w);
+  pack_ashare_party(v, &lambda[gt->out], me, n); emit_set_u32s(f, r_lo, v, sv_w);
+  fprintf(f, "pick %u %u %u %u %u\n", r_tmp, r_dpub + and_i, sv_w, r_zero, r_b);
+  fprintf(f, "xor %u %u %u %u\n", r_lab, r_c, r_tmp, sv_w);
+  fprintf(f, "pick %u %u %u %u %u\n", r_tmp, r_epub + and_i, sv_w, r_zero, r_a);
+  fprintf(f, "xor %u %u %u %u\n", r_lab, r_lab, r_tmp, sv_w);
+  fprintf(f, "idx2 %u %u %u\n", r_de, r_dpub + and_i, r_epub + and_i);
+  fprintf(f, "pick %u %u %u %u %u %u %u\n", r_tmp, r_de, sv_w, r_zero, r_zero, r_zero, r_const1);
+  fprintf(f, "xor %u %u %u %u\n", r_lab, r_lab, r_tmp, sv_w);
+  fprintf(f, "xor %u %u %u %u\n", r_rtbl, r_lab, r_lo, sv_w);
+  fprintf(f, "xor %u %u %u %u\n", r_rtbl + sv_w, r_rtbl, r_li0, sv_w);
+  fprintf(f, "xor %u %u %u %u\n", r_rtbl + 2u * sv_w, r_rtbl, r_li1, sv_w);
+  fprintf(f, "xor %u %u %u %u\n", r_rtbl + 3u * sv_w, r_rtbl + sv_w, r_li1, sv_w);
+  fprintf(f, "xor %u %u %u %u\n", r_rtbl + 3u * sv_w, r_rtbl + 3u * sv_w, r_const1, sv_w);
+}
+
+static void emit_r1_send(FILE *f, uint32_t me, uint32_t peer, const Circuit *c, const FPre *fp,
+                         const AShare *lambda, uint32_t r_zero, uint32_t r_ones8, uint32_t r_h,
+                         uint32_t r_hinv, uint32_t r_r1_tx) {
+  uint32_t g, and_i;
+  fprintf(f, "call ccHashStepW %u 9 r:%u+8 c:0 c:%u c:%u c:%u\n",
+          r_h, r_zero, (unsigned)DOM_MAC_HASH, me, peer);
+  fprintf(f, "check %u 0\n", r_h);
+  for (g = 0u, and_i = 0u; g < c->n_gates; g++) {
+    const Gate *gt = &c->gates[g];
+    Blk128 md, meb;
+    if (gt->op != OP_AND) continue;
+    blk_xor_to(&md, &lambda[gt->in0].M[me][peer], &fp->triples[and_i].a.M[me][peer]);
+    blk_xor_to(&meb, &lambda[gt->in1].M[me][peer], &fp->triples[and_i].b.M[me][peer]);
+    fprintf(f, "call ccHashStepW %u 9 r:%u+8 c:%u c:%u c:%u c:%u\n",
+            r_h, r_h + 1u, md.w[0], md.w[1], md.w[2], md.w[3]);
+    fprintf(f, "check %u 0\n", r_h);
+    fprintf(f, "call ccHashStepW %u 9 r:%u+8 c:%u c:%u c:%u c:%u\n",
+            r_h, r_h + 1u, meb.w[0], meb.w[1], meb.w[2], meb.w[3]);
+    fprintf(f, "check %u 0\n", r_h);
+    and_i++;
+  }
+  fprintf(f, "xor %u %u %u 8\n", r_hinv, r_h + 1u, r_ones8);
+  fprintf(f, "call ccHashStepW %u 9 r:%u+8 c:%u c:%u c:%u c:%u\n",
+          r_h, r_hinv, 2u * c->n_and, (unsigned)DOM_MAC_HASH, me, peer);
+  fprintf(f, "check %u 0\n", r_h);
+  fprintf(f, "copy %u r:%u 8\n", r_r1_tx + 2u * c->n_and, r_h + 1u);
+  fprintf(f, "send %u 1 r:%u+%u\n", peer, r_r1_tx, 2u * c->n_and + 8u);
+}
+
+static void emit_r1_recv(FILE *f, uint32_t me, uint32_t peer, const Circuit *c, const FPre *fp,
+                         const AShare *lambda, uint32_t r_zero, uint32_t r_ones8, uint32_t r_h,
+                         uint32_t r_hinv, uint32_t r_blk0, uint32_t r_blk1, uint32_t r_blkt,
+                         uint32_t r_r1_rx, uint32_t r_dpub, uint32_t r_epub) {
+  uint32_t g, and_i, n_and = c->n_and;
+  fprintf(f, "recv %u 1 %u\n", peer, 2u * n_and + 8u);
+  fprintf(f, "copy %u i:0 %u\n", r_r1_rx, 2u * n_and + 8u);
+  fprintf(f, "call ccHashStepW %u 9 r:%u+8 c:0 c:%u c:%u c:%u\n",
+          r_h, r_zero, (unsigned)DOM_MAC_HASH, peer, me);
+  fprintf(f, "check %u 0\n", r_h);
+  for (g = 0u, and_i = 0u; g < c->n_gates; g++) {
+    const Gate *gt = &c->gates[g];
+    Blk128 kd, kd1, ke, ke1;
+    if (gt->op != OP_AND) continue;
+    blk_xor_to(&kd, &lambda[gt->in0].K[peer][me], &fp->triples[and_i].a.K[peer][me]);
+    blk_xor_to(&kd1, &kd, &fp->delta[me]);
+    blk_xor_to(&ke, &lambda[gt->in1].K[peer][me], &fp->triples[and_i].b.K[peer][me]);
+    blk_xor_to(&ke1, &ke, &fp->delta[me]);
+    fprintf(f, "set %u %u %u %u %u %u %u %u %u\n", r_blk0,
+            kd.w[0], kd.w[1], kd.w[2], kd.w[3], kd1.w[0], kd1.w[1], kd1.w[2], kd1.w[3]);
+    fprintf(f, "pick %u %u 4 %u %u\n", r_blkt, r_r1_rx + and_i, r_blk0, r_blk1);
+    fprintf(f, "call ccHashStepW %u 9 r:%u+8 r:%u+4\n", r_h, r_h + 1u, r_blkt);
+    fprintf(f, "check %u 0\n", r_h);
+    fprintf(f, "set %u %u %u %u %u %u %u %u %u\n", r_blk0,
+            ke.w[0], ke.w[1], ke.w[2], ke.w[3], ke1.w[0], ke1.w[1], ke1.w[2], ke1.w[3]);
+    fprintf(f, "pick %u %u 4 %u %u\n", r_blkt, r_r1_rx + n_and + and_i, r_blk0, r_blk1);
+    fprintf(f, "call ccHashStepW %u 9 r:%u+8 r:%u+4\n", r_h, r_h + 1u, r_blkt);
+    fprintf(f, "check %u 0\n", r_h);
+    and_i++;
+  }
+  fprintf(f, "xor %u %u %u 8\n", r_hinv, r_h + 1u, r_ones8);
+  fprintf(f, "call ccHashStepW %u 9 r:%u+8 c:%u c:%u c:%u c:%u\n",
+          r_h, r_hinv, 2u * n_and, (unsigned)DOM_MAC_HASH, peer, me);
+  fprintf(f, "check %u 0\n", r_h);
+  fprintf(f, "eq %u %u 8\n", r_h + 1u, r_r1_rx + 2u * n_and);
+  fprintf(f, "xor %u %u %u %u\n", r_dpub, r_dpub, r_r1_rx, n_and);
+  fprintf(f, "xor %u %u %u %u\n", r_epub, r_epub, r_r1_rx + n_and, n_and);
+}
+
+static void emit_r3_send(FILE *f, uint32_t me, uint32_t owner, uint32_t n, uint32_t n_in,
+                         const AShare *lambda, uint32_t r_tx) {
+  uint32_t w, cnt = 0u;
+  for (w = 0u; w < n_in; w++) {
+    if (w % n != owner) continue;
+    fprintf(f, "set %u %u %u %u %u %u\n", r_tx + 5u * cnt, (unsigned)lambda[w].val[me],
+            lambda[w].M[me][owner].w[0], lambda[w].M[me][owner].w[1],
+            lambda[w].M[me][owner].w[2], lambda[w].M[me][owner].w[3]);
+    cnt++;
+  }
+  if (cnt > 0u) fprintf(f, "send %u 3 r:%u+%u\n", owner, r_tx, 5u * cnt);
+}
+
+static void emit_r3_recv(FILE *f, uint32_t me, uint32_t peer, uint32_t n, uint32_t n_in,
+                         const AShare *lambda, uint32_t r_zero, uint32_t r_uv, uint32_t r_delta,
+                         uint32_t r_call, uint32_t r_rx, uint32_t r_lam_own) {
+  uint32_t w, cnt = 0u, idx = 0u;
+  for (w = 0u; w < n_in; w++) if (w % n == me) cnt++;
+  if (cnt == 0u) return;
+  fprintf(f, "recv %u 3 %u\n", peer, 5u * cnt);
+  fprintf(f, "copy %u i:0 %u\n", r_rx, 5u * cnt);
+  for (w = 0u; w < n_in; w++) {
+    if (w % n != me) continue;
+    fprintf(f, "idx2 %u %u %u\n", r_uv, r_rx + 5u * idx, r_zero);
+    fprintf(f, "call macCheckW %u 2 r:%u r:%u+4 c:%u c:%u c:%u c:%u r:%u+4\n",
+            r_call, r_rx + 5u * idx, r_rx + 5u * idx + 1u,
+            lambda[w].K[peer][me].w[0], lambda[w].K[peer][me].w[1],
+            lambda[w].K[peer][me].w[2], lambda[w].K[peer][me].w[3], r_delta);
+    fprintf(f, "check %u 1\n", r_call + 1u);
+    fprintf(f, "xor %u %u %u 1\n", r_lam_own + w, r_lam_own + w, r_rx + 5u * idx);
+    idx++;
+  }
+}
+
+static void emit_r4_send(FILE *f, uint32_t me, uint32_t peer, uint32_t n, uint32_t n_in,
+                         PlanFault fault, uint32_t r_one, uint32_t r_tx) {
+  uint32_t w, cnt = 0u;
+  for (w = 0u; w < n_in; w++) if (w % n == me) cnt++;
+  if (cnt == 0u) return;
+  if (fault == PLAN_FAULT_BAD_ECHO && me == 0u && peer == 2u) {
+    fprintf(f, "xor %u %u %u 1\n", r_tx, r_tx, r_one);
+    fprintf(f, "send %u 4 r:%u+%u\n", peer, r_tx, cnt);
+    fprintf(f, "xor %u %u %u 1\n", r_tx, r_tx, r_one);
+    return;
+  }
+  fprintf(f, "send %u 4 r:%u+%u\n", peer, r_tx, cnt);
+}
+
+static void emit_r4_recv(FILE *f, uint32_t peer, uint32_t n, uint32_t n_in,
+                         uint32_t r_zero, uint32_t r_uv, uint32_t r_rx, uint32_t r_zhat) {
+  uint32_t w, cnt = 0u, idx = 0u;
+  for (w = 0u; w < n_in; w++) if (w % n == peer) cnt++;
+  if (cnt == 0u) return;
+  fprintf(f, "recv %u 4 %u\n", peer, cnt);
+  fprintf(f, "copy %u i:0 %u\n", r_rx, cnt);
+  for (w = 0u; w < n_in; w++) {
+    if (w % n != peer) continue;
+    fprintf(f, "idx2 %u %u %u\n", r_uv, r_rx + idx, r_zero);
+    fprintf(f, "copy %u r:%u 1\n", r_zhat + w, r_rx + idx);
+    idx++;
+  }
+}
+
+static void emit_r7_send(FILE *f, uint32_t me, uint32_t peer, uint32_t out_base, uint32_t n_out,
+                         const AShare *lambda, PlanFault fault, uint32_t r_tx) {
+  uint32_t w;
+  for (w = 0u; w < n_out; w++) {
+    Blk128 m = lambda[out_base + w].M[me][peer];
+    if (fault == PLAN_FAULT_BAD_OUT_MAC && me == 1u && peer == 0u && w == 0u) m.w[0] ^= 1u;
+    fprintf(f, "set %u %u %u %u %u %u\n", r_tx + 5u * w, (unsigned)lambda[out_base + w].val[me],
+            m.w[0], m.w[1], m.w[2], m.w[3]);
+  }
+  fprintf(f, "send %u 7 r:%u+%u\n", peer, r_tx, 5u * n_out);
+}
+
+static void emit_r7_recv(FILE *f, uint32_t me, uint32_t peer, uint32_t out_base, uint32_t n_out,
+                         const AShare *lambda, uint32_t r_zero, uint32_t r_uv, uint32_t r_delta,
+                         uint32_t r_call, uint32_t r_rx, uint32_t r_out_bits) {
+  uint32_t w;
+  fprintf(f, "recv %u 7 %u\n", peer, 5u * n_out);
+  fprintf(f, "copy %u i:0 %u\n", r_rx, 5u * n_out);
+  for (w = 0u; w < n_out; w++) {
+    const Blk128 *kv = &lambda[out_base + w].K[peer][me];
+    fprintf(f, "idx2 %u %u %u\n", r_uv, r_rx + 5u * w, r_zero);
+    fprintf(f, "call macCheckW %u 2 r:%u r:%u+4 c:%u c:%u c:%u c:%u r:%u+4\n",
+            r_call, r_rx + 5u * w, r_rx + 5u * w + 1u,
+            kv->w[0], kv->w[1], kv->w[2], kv->w[3], r_delta);
+    fprintf(f, "check %u 1\n", r_call + 1u);
+    fprintf(f, "xor %u %u %u 1\n", r_out_bits + w, r_out_bits + w, r_rx + 5u * w);
+  }
+}
+
+static void emit_next_seed_blk(FILE *f, uint32_t dst, uint32_t r_seed_out,
+                               uint32_t *seed_ctr, uint32_t *seed_slot) {
+  if (*seed_slot == 0u) {
+    fprintf(f, "call seedWordsW %u 17 s:0 s:1 s:2 s:3 s:4 s:5 s:6 s:7 c:%u\n",
+            r_seed_out, (*seed_ctr)++);
+    fprintf(f, "check %u 0\n", r_seed_out);
+  }
+  fprintf(f, "copy %u r:%u 4\n", dst, r_seed_out + 1u + 4u * (*seed_slot));
+  *seed_slot = (*seed_slot + 1u) & 3u;
+}
+
+static int cmd_plan(int argc, char **argv) {
+  Circuit c;
+  FPre fp;
+  AShare *lambda = NULL;
+  uint8_t *in_bits = NULL, *out_want = NULL, *scratch = NULL;
+  uint32_t n, me = 0u, in_idx = 0u, g, w, and_i, a, b, j, ctag, out_base;
+  int want_only = 0, use5;
+  PlanFault fault = PLAN_FAULT_NONE;
+  uint64_t fpre_seed, in_rng;
+  uint32_t sv_w, row_w, garble_out, eval_out, max_g, reg = 0u;
+  uint32_t r_zero, r_one, r_ones8, r_delta, r_const1;
+  uint32_t r_h, r_hinv, r_dig_rx, r_blk0, r_blk1, r_blkt, r_seed_out, r_call_out;
+  uint32_t r_l1a, r_l1b, r_tv, r_a, r_b, r_c, r_lab, r_li0, r_li1, r_lo, r_tmp;
+  uint32_t r_rtbl, r_rpick, r_gpick, r_uv, r_de, r_zacc, r_lacc, r_echo_p0, r_out_bits;
+  uint32_t r_dpub, r_epub, r_r1_tx, r_r1_rx, r_zhat, r_lam_own, r_r3_tx, r_r3_rx;
+  uint32_t r_r4_tx, r_r4_rx, r_r7_tx, r_r7_rx;
+  uint32_t r_l0 = 0u, r_r2_tx = 0u, r_r5_tx = 0u, r_r6_rx = 0u;
+  uint32_t r_r2_rx = 0u, r_leval = 0u, r_r6_tx = 0u;
+  uint32_t seed_ctr = 0u, seed_slot = 0u, nblks;
+  const char *garble_fn, *eval_fn;
+  FILE *f = stdout;
+  int rc = 1;
+
+  memset(&c, 0, sizeof c);
+  memset(&fp, 0, sizeof fp);
+  if (argc < 5 || argc > 7) {
+    fprintf(stderr, "usage: %s plan CIRC N I|want [IN_IDX] [none|bad-row|bad-out-mac|bad-echo]\n", argv[0]);
+    return 2;
+  }
+  if (!parse_u32_arg(argv[3], &n) || n < 2u || n > MAX_N) {
+    fprintf(stderr, "FAIL plan bad N='%s'\n", argv[3]); return 2;
+  }
+  if (strcmp(argv[4], "want") == 0) {
+    want_only = 1;
+  } else {
+    if (!parse_u32_arg(argv[4], &me) || me >= n) {
+      fprintf(stderr, "FAIL plan bad I='%s'\n", argv[4]); return 2;
+    }
+  }
+  if (argc >= 6 && !parse_u32_arg(argv[5], &in_idx)) {
+    fprintf(stderr, "FAIL plan bad IN_IDX='%s'\n", argv[5]); return 2;
+  }
+  if (argc >= 7) {
+    if (strcmp(argv[6], "none") == 0) fault = PLAN_FAULT_NONE;
+    else if (strcmp(argv[6], "bad-row") == 0) fault = PLAN_FAULT_BAD_ROW;
+    else if (strcmp(argv[6], "bad-out-mac") == 0) fault = PLAN_FAULT_BAD_OUT_MAC;
+    else if (strcmp(argv[6], "bad-echo") == 0) fault = PLAN_FAULT_BAD_ECHO;
+    else { fprintf(stderr, "FAIL plan bad fault '%s'\n", argv[6]); return 2; }
+  }
+  if ((fault == PLAN_FAULT_BAD_ROW || fault == PLAN_FAULT_BAD_OUT_MAC) && (want_only || me != 1u)) {
+    fprintf(stderr, "FAIL plan fault '%s' requires I=1\n", argv[6]); return 2;
+  }
+  if (fault == PLAN_FAULT_BAD_ECHO && (want_only || me != 0u || n < 3u)) {
+    fprintf(stderr, "FAIL plan fault 'bad-echo' requires I=0 and N>=3\n"); return 2;
+  }
+  if (!parse_bristol_file(argv[2], &c) || c.n_and == 0u || c.n_out == 0u) {
+    fprintf(stderr, "FAIL plan parse %s\n", argv[2]);
+    goto done;
+  }
+
+  in_bits = (uint8_t *)calloc(c.n_in ? c.n_in : 1u, 1u);
+  out_want = (uint8_t *)calloc(c.n_out, 1u);
+  scratch = (uint8_t *)calloc(c.n_wires, 1u);
+  if (!in_bits || !out_want || !scratch) { fprintf(stderr, "FAIL plan oom\n"); goto done; }
+  if (c.n_in <= 8u) {
+    for (w = 0u; w < c.n_in; w++) in_bits[w] = (uint8_t)((in_idx >> w) & 1u);
+  } else if (c.n_in == 1104u && in_idx == 1u) {
+    /* Zero votes against nonzero threshold (1) -> exercises out 0 on tally. */
+    in_bits[1040] = 1u;
+  } else {
+    in_rng = 0x515c000012345678ULL ^ ((uint64_t)in_idx * 0x9e3779b97f4a7c15ULL);
+    for (w = 0u; w < c.n_in; w++) in_bits[w] = (uint8_t)(xorshift64(&in_rng) & 1u);
+  }
+  eval_bristol(&c, in_bits, out_want, scratch);
+  if (want_only) {
+    fputs("out", f);
+    for (w = 0u; w < c.n_out; w++) fprintf(f, " %u", (unsigned)out_want[w]);
+    fputc('\n', f);
+    rc = 0;
+    goto done;
+  }
+
+  fpre_seed = 0x515cf00000000001ULL ^ ((uint64_t)n << 32) ^
+              ((uint64_t)in_idx * 0x100000001b3ULL) ^ c.hash;
+  if (!wrk_fpre_real(&fp, n, c.n_in, c.n_and, fpre_seed, FPRE_FAULT_NONE)) {
+    fprintf(stderr, "FAIL plan fpre\n");
+    goto done;
+  }
+  lambda = (AShare *)malloc((size_t)c.n_wires * sizeof(AShare));
+  if (!lambda) { fprintf(stderr, "FAIL plan oom lambda\n"); goto done; }
+  for (w = 0u; w < c.n_in; w++) lambda[w] = fp.in_masks[w];
+  for (g = 0u, and_i = 0u; g < c.n_gates; g++) {
+    const Gate *gt = &c.gates[g];
+    if (gt->op == OP_AND) lambda[gt->out] = fp.and_masks[and_i++];
+    else if (gt->op == OP_XOR) ashare_xor(&lambda[gt->out], &lambda[gt->in0], &lambda[gt->in1], n);
+    else lambda[gt->out] = lambda[gt->in0];
+  }
+
+  ctag = (uint32_t)(c.hash & 0xffffffffu);
+  out_base = c.n_wires - c.n_out;
+  use5 = (n >= 4u);
+  max_g = use5 ? 4u : 2u;
+  garble_fn = use5 ? "garbleRow5W" : "garbleRow3W";
+  eval_fn = use5 ? "evalRow5W" : "evalRow3W";
+  garble_out = use5 ? 22u : 14u;
+  eval_out = use5 ? 19u : 11u;
+  sv_w = (me == 0u) ? (1u + 8u * (n - 1u)) : (1u + 4u * n);
+  row_w = 1u + 4u * n;
+
+  /* Deterministic flat register allocation */
+  r_zero = reg; reg += 36u;
+  r_one = reg; reg += 1u;
+  r_ones8 = reg; reg += 8u;
+  r_delta = reg; reg += 4u;
+  r_const1 = reg; reg += sv_w;
+  r_h = reg; reg += 9u;
+  r_hinv = reg; reg += 8u;
+  r_dig_rx = reg; reg += 8u;
+  r_blk0 = reg; reg += 4u;
+  r_blk1 = reg; reg += 4u;
+  r_blkt = reg; reg += 4u;
+  r_seed_out = reg; reg += 17u;
+  r_call_out = reg; reg += 24u;
+  r_l1a = reg; reg += 4u;
+  r_l1b = reg; reg += 4u;
+  r_tv = reg; reg += 4u;
+  r_a = reg; reg += sv_w;
+  r_b = reg; reg += sv_w;
+  r_c = reg; reg += sv_w;
+  r_lab = reg; reg += sv_w;
+  r_li0 = reg; reg += sv_w;
+  r_li1 = reg; reg += sv_w;
+  r_lo = reg; reg += sv_w;
+  r_tmp = reg; reg += sv_w;
+  r_rtbl = reg; reg += 4u * sv_w;
+  r_rpick = reg; reg += sv_w;
+  r_gpick = reg; reg += row_w;
+  r_uv = reg; reg += 1u;
+  r_de = reg; reg += 1u;
+  r_zacc = reg; reg += 1u;
+  r_lacc = reg; reg += 4u * (n - 1u);
+  r_echo_p0 = reg; reg += 8u;
+  r_out_bits = reg; reg += c.n_out;
+  r_dpub = reg; reg += c.n_and;
+  r_epub = reg; reg += c.n_and;
+  r_r1_tx = reg; reg += 2u * c.n_and + 8u;
+  r_r1_rx = reg; reg += 2u * c.n_and + 8u;
+  r_zhat = reg; reg += c.n_wires;
+  r_lam_own = reg; reg += c.n_in;
+  r_r3_tx = reg; reg += 5u * c.n_in;
+  r_r3_rx = reg; reg += 5u * c.n_in;
+  r_r4_tx = reg; reg += c.n_in;
+  r_r4_rx = reg; reg += c.n_in;
+  r_r7_tx = reg; reg += 5u * c.n_out;
+  r_r7_rx = reg; reg += 5u * c.n_out;
+  if (me == 0u) {
+    r_r2_rx = reg; reg += (n - 1u) * 4u * c.n_and * row_w;
+    r_leval = reg; reg += (n - 1u) * 4u * c.n_wires;
+    r_r6_tx = reg; reg += 5u * c.n_out;
+  } else {
+    r_l0 = reg; reg += 4u * c.n_wires;
+    r_r2_tx = reg; reg += 4u * c.n_and * row_w;
+    r_r5_tx = reg; reg += 8u + 4u * c.n_in;
+    r_r6_rx = reg; reg += 5u * c.n_out;
+  }
+
+  fprintf(f, "plan 1 %u\n", reg);
+  fprintf(f, "set %u 1\n", r_one);
+  fprintf(f, "set %u 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295 4294967295\n", r_ones8);
+  fprintf(f, "set %u %u %u %u %u\n", r_delta,
+          fp.delta[me].w[0], fp.delta[me].w[1], fp.delta[me].w[2], fp.delta[me].w[3]);
+  if (me == 0u) {
+    fprintf(f, "set %u 1\n", r_const1);
+  } else {
+    fprintf(f, "set %u %u %u %u %u\n", r_const1 + 1u + 4u * me,
+            fp.delta[me].w[0], fp.delta[me].w[1], fp.delta[me].w[2], fp.delta[me].w[3]);
+  }
+
+  /* R1: Beaver opening of (d_g, e_g) with ChaCha20 MAC-batch verification */
+  {
+    uint32_t *db = (uint32_t *)malloc((size_t)c.n_and * sizeof(uint32_t));
+    uint32_t *eb = (uint32_t *)malloc((size_t)c.n_and * sizeof(uint32_t));
+    if (!db || !eb) { free(db); free(eb); goto done; }
+    for (g = 0u, and_i = 0u; g < c.n_gates; g++) {
+      const Gate *gt = &c.gates[g];
+      if (gt->op != OP_AND) continue;
+      db[and_i] = (uint32_t)(lambda[gt->in0].val[me] ^ fp.triples[and_i].a.val[me]);
+      eb[and_i] = (uint32_t)(lambda[gt->in1].val[me] ^ fp.triples[and_i].b.val[me]);
+      and_i++;
+    }
+    emit_set_u32s(f, r_dpub, db, c.n_and);
+    emit_set_u32s(f, r_epub, eb, c.n_and);
+    fprintf(f, "copy %u r:%u %u\n", r_r1_tx, r_dpub, c.n_and);
+    fprintf(f, "copy %u r:%u %u\n", r_r1_tx + c.n_and, r_epub, c.n_and);
+    free(db); free(eb);
+  }
+  for (a = 0u; a < n; a++) {
+    for (b = a + 1u; b < n; b++) {
+      if (me == a) {
+        emit_r1_send(f, me, b, &c, &fp, lambda, r_zero, r_ones8, r_h, r_hinv, r_r1_tx);
+        emit_r1_recv(f, me, b, &c, &fp, lambda, r_zero, r_ones8, r_h, r_hinv, r_blk0, r_blk1, r_blkt, r_r1_rx, r_dpub, r_epub);
+      } else if (me == b) {
+        emit_r1_recv(f, me, a, &c, &fp, lambda, r_zero, r_ones8, r_h, r_hinv, r_blk0, r_blk1, r_blkt, r_r1_rx, r_dpub, r_epub);
+        emit_r1_send(f, me, a, &c, &fp, lambda, r_zero, r_ones8, r_h, r_hinv, r_r1_tx);
+      }
+    }
+  }
+
+  /* R2: Garbling (P1..P_{n-1} derive fresh L0 from getentropy via seedWordsW, garble, send to P0) */
+  if (me >= 1u) {
+    for (w = 0u; w < c.n_in; w++) emit_next_seed_blk(f, r_l0 + 4u * w, r_seed_out, &seed_ctr, &seed_slot);
+    for (g = 0u, and_i = 0u; g < c.n_gates; g++) {
+      const Gate *gt = &c.gates[g];
+      if (gt->op == OP_XOR) {
+        fprintf(f, "xor %u %u %u 4\n", r_l0 + 4u * gt->out, r_l0 + 4u * gt->in0, r_l0 + 4u * gt->in1);
+      } else if (gt->op == OP_INV) {
+        fprintf(f, "xor %u %u %u 4\n", r_l0 + 4u * gt->out, r_l0 + 4u * gt->in0, r_delta);
+      } else {
+        uint32_t uv;
+        emit_next_seed_blk(f, r_l0 + 4u * gt->out, r_seed_out, &seed_ctr, &seed_slot);
+        emit_gate_rtbl(f, me, n, sv_w, and_i, gt, &fp, lambda, r_zero, r_const1, r_dpub, r_epub,
+                       r_de, r_a, r_b, r_c, r_lab, r_li0, r_li1, r_lo, r_tmp, r_rtbl);
+        fprintf(f, "xor %u %u %u 4\n", r_l1a, r_l0 + 4u * gt->in0, r_delta);
+        fprintf(f, "xor %u %u %u 4\n", r_l1b, r_l0 + 4u * gt->in1, r_delta);
+        for (uv = 0u; uv < 4u; uv++) {
+          uint32_t rs = r_rtbl + uv * sv_w;
+          uint32_t la = (uv & 2u) ? r_l1a : (r_l0 + 4u * gt->in0);
+          uint32_t lb = (uv & 1u) ? r_l1b : (r_l0 + 4u * gt->in1);
+          uint32_t dst_row = r_r2_tx + (4u * and_i + uv) * row_w;
+          fprintf(f, "pick %u %u 4 %u %u\n", r_blkt, rs, r_zero, r_delta);
+          fprintf(f, "xor %u %u %u 4\n", r_tv, r_l0 + 4u * gt->out, r_blkt);
+          fprintf(f, "xor %u %u %u 4\n", r_tv, r_tv, rs + 1u + 4u * me);
+          fprintf(f, "call %s %u %u r:%u+4 r:%u+4 c:%u c:%u c:%u c:%u c:%u r:%u r:%u+4",
+                  garble_fn, r_call_out, garble_out, la, lb, g, uv, me, n, ctag, rs, rs + 1u);
+          for (j = 1u; j <= max_g; j++) {
+            if (j >= n) fprintf(f, " r:%u+4", r_zero);
+            else if (j == me) fprintf(f, " r:%u+4", r_tv);
+            else fprintf(f, " r:%u+4", rs + 1u + 4u * j);
+          }
+          fputc('\n', f);
+          fprintf(f, "check %u 0\n", r_call_out);
+          fprintf(f, "copy %u r:%u %u\n", dst_row, r_call_out + 1u, row_w);
+          if (fault == PLAN_FAULT_BAD_ROW && me == 1u && and_i == 0u) {
+            fprintf(f, "xor %u %u %u 1\n", dst_row, dst_row, r_one);
+          }
+        }
+        and_i++;
+      }
+    }
+  }
+  for (j = 1u; j < n; j++) {
+    uint32_t r2_words = 4u * c.n_and * row_w;
+    if (me == j) {
+      fprintf(f, "send 0 2 r:%u+%u\n", r_r2_tx, r2_words);
+    } else if (me == 0u) {
+      fprintf(f, "recv %u 2 %u\n", j, r2_words);
+      fprintf(f, "copy %u i:0 %u\n", r_r2_rx + (j - 1u) * r2_words, r2_words);
+    }
+  }
+
+  /* R3: Input mask unmasking + MAC checks */
+  for (w = 0u; w < c.n_in; w++) {
+    if (w % n == me) fprintf(f, "set %u %u\n", r_lam_own + w, (unsigned)lambda[w].val[me]);
+  }
+  for (a = 0u; a < n; a++) {
+    for (b = a + 1u; b < n; b++) {
+      if (me == a) {
+        emit_r3_send(f, me, b, n, c.n_in, lambda, r_r3_tx);
+        emit_r3_recv(f, me, b, n, c.n_in, lambda, r_zero, r_uv, r_delta, r_call_out, r_r3_rx, r_lam_own);
+      } else if (me == b) {
+        emit_r3_recv(f, me, a, n, c.n_in, lambda, r_zero, r_uv, r_delta, r_call_out, r_r3_rx, r_lam_own);
+        emit_r3_send(f, me, a, n, c.n_in, lambda, r_r3_tx);
+      }
+    }
+  }
+
+  /* R4: Broadcast zhat_in */
+  {
+    uint32_t cnt = 0u;
+    for (w = 0u; w < c.n_in; w++) {
+      if (w % n != me) continue;
+      fprintf(f, "set %u %u\n", r_blk0, (unsigned)in_bits[w]);
+      fprintf(f, "xor %u %u %u 1\n", r_zhat + w, r_lam_own + w, r_blk0);
+      fprintf(f, "copy %u r:%u 1\n", r_r4_tx + cnt, r_zhat + w);
+      cnt++;
+    }
+  }
+  for (a = 0u; a < n; a++) {
+    for (b = a + 1u; b < n; b++) {
+      if (me == a) {
+        emit_r4_send(f, me, b, n, c.n_in, fault, r_one, r_r4_tx);
+        emit_r4_recv(f, b, n, c.n_in, r_zero, r_uv, r_r4_rx, r_zhat);
+      } else if (me == b) {
+        emit_r4_recv(f, a, n, c.n_in, r_zero, r_uv, r_r4_rx, r_zhat);
+        emit_r4_send(f, me, a, n, c.n_in, fault, r_one, r_r4_tx);
+      }
+    }
+  }
+
+  /* R5: Pairwise echo hash over zhat_in + active input labels from garblers to P0 */
+  fprintf(f, "call ccHashStepW %u 9 r:%u+8 c:0 c:%u c:%u c:0\n",
+          r_h, r_zero, (unsigned)DOM_ECHO_HASH, ctag);
+  fprintf(f, "check %u 0\n", r_h);
+  nblks = 0u;
+  for (w = 0u; w + 4u <= c.n_in; w += 4u) {
+    fprintf(f, "call ccHashStepW %u 9 r:%u+8 r:%u+4\n", r_h, r_h + 1u, r_zhat + w);
+    fprintf(f, "check %u 0\n", r_h);
+    nblks++;
+  }
+  {
+    uint32_t rem = c.n_in - w, k;
+    fprintf(f, "set %u 0 0 0 0\n", r_blk0);
+    for (k = 0u; k < rem; k++) fprintf(f, "copy %u r:%u 1\n", r_blk0 + k, r_zhat + w + k);
+    fprintf(f, "set %u 128\n", r_blk0 + rem);
+    fprintf(f, "call ccHashStepW %u 9 r:%u+8 r:%u+4\n", r_h, r_h + 1u, r_blk0);
+    fprintf(f, "check %u 0\n", r_h);
+    nblks++;
+  }
+  fprintf(f, "xor %u %u %u 8\n", r_hinv, r_h + 1u, r_ones8);
+  fprintf(f, "call ccHashStepW %u 9 r:%u+8 c:%u c:%u c:%u c:0\n",
+          r_h, r_hinv, nblks, (unsigned)DOM_ECHO_HASH, ctag);
+  fprintf(f, "check %u 0\n", r_h);
+  fprintf(f, "copy %u r:%u 8\n", r_echo_p0, r_h + 1u);
+  for (a = 1u; a < n; a++) {
+    for (b = a + 1u; b < n; b++) {
+      if (me == a) {
+        fprintf(f, "send %u 5 r:%u+8\n", b, r_echo_p0);
+        fprintf(f, "recv %u 5 8\n", b);
+        fprintf(f, "copy %u i:0 8\n", r_dig_rx);
+        fprintf(f, "eq %u %u 8\n", r_echo_p0, r_dig_rx);
+      } else if (me == b) {
+        fprintf(f, "recv %u 5 8\n", a);
+        fprintf(f, "copy %u i:0 8\n", r_dig_rx);
+        fprintf(f, "eq %u %u 8\n", r_echo_p0, r_dig_rx);
+        fprintf(f, "send %u 5 r:%u+8\n", a, r_echo_p0);
+      }
+    }
+  }
+  if (me >= 1u) {
+    fprintf(f, "copy %u r:%u 8\n", r_r5_tx, r_echo_p0);
+    for (w = 0u; w < c.n_in; w++) {
+      fprintf(f, "xor %u %u %u 4\n", r_l1a, r_l0 + 4u * w, r_delta);
+      fprintf(f, "pick %u %u 4 %u %u\n", r_r5_tx + 8u + 4u * w, r_zhat + w, r_l0 + 4u * w, r_l1a);
+    }
+  }
+  for (j = 1u; j < n; j++) {
+    uint32_t r5_words = 8u + 4u * c.n_in;
+    if (me == j) {
+      fprintf(f, "send 0 5 r:%u+%u\n", r_r5_tx, r5_words);
+    } else if (me == 0u) {
+      fprintf(f, "recv %u 5 %u\n", j, r5_words);
+      fprintf(f, "copy %u i:0 8\n", r_dig_rx);
+      fprintf(f, "eq %u %u 8\n", r_echo_p0, r_dig_rx);
+      fprintf(f, "copy %u i:8 %u\n", r_leval + (j - 1u) * 4u * c.n_wires, 4u * c.n_in);
+    }
+  }
+
+  /* Local evaluation by P0 */
+  if (me == 0u) {
+    for (g = 0u, and_i = 0u; g < c.n_gates; g++) {
+      const Gate *gt = &c.gates[g];
+      if (gt->op == OP_XOR) {
+        fprintf(f, "xor %u %u %u 1\n", r_zhat + gt->out, r_zhat + gt->in0, r_zhat + gt->in1);
+        for (j = 1u; j < n; j++) {
+          uint32_t lb = r_leval + (j - 1u) * 4u * c.n_wires;
+          fprintf(f, "xor %u %u %u 4\n", lb + 4u * gt->out, lb + 4u * gt->in0, lb + 4u * gt->in1);
+        }
+      } else if (gt->op == OP_INV) {
+        fprintf(f, "xor %u %u %u 1\n", r_zhat + gt->out, r_zhat + gt->in0, r_one);
+        for (j = 1u; j < n; j++) {
+          uint32_t lb = r_leval + (j - 1u) * 4u * c.n_wires;
+          fprintf(f, "copy %u r:%u 4\n", lb + 4u * gt->out, lb + 4u * gt->in0);
+        }
+      } else {
+        uint32_t gi;
+        emit_gate_rtbl(f, me, n, sv_w, and_i, gt, &fp, lambda, r_zero, r_const1, r_dpub, r_epub,
+                       r_de, r_a, r_b, r_c, r_lab, r_li0, r_li1, r_lo, r_tmp, r_rtbl);
+        fprintf(f, "idx2 %u %u %u\n", r_uv, r_zhat + gt->in0, r_zhat + gt->in1);
+        fprintf(f, "pick %u %u %u %u %u %u %u\n", r_rpick, r_uv, sv_w,
+                r_rtbl, r_rtbl + sv_w, r_rtbl + 2u * sv_w, r_rtbl + 3u * sv_w);
+        fprintf(f, "copy %u r:%u 1\n", r_zacc, r_rpick);
+        fprintf(f, "copy %u r:%u %u\n", r_lacc, r_rpick + 1u, 4u * (n - 1u));
+        for (gi = 1u; gi < n; gi++) {
+          uint32_t gbase = r_r2_rx + (gi - 1u) * 4u * c.n_and * row_w + 4u * and_i * row_w;
+          uint32_t lb = r_leval + (gi - 1u) * 4u * c.n_wires;
+          uint32_t ki0 = r_rpick + 1u + 4u * (n - 1u) + 4u * (gi - 1u);
+          fprintf(f, "pick %u %u %u %u %u %u %u\n", r_gpick, r_uv, row_w,
+                  gbase, gbase + row_w, gbase + 2u * row_w, gbase + 3u * row_w);
+          fprintf(f, "call %s %u %u r:%u+4 r:%u+4 c:%u r:%u c:%u c:%u c:%u r:%u r:%u+4",
+                  eval_fn, r_call_out, eval_out, lb + 4u * gt->in0, lb + 4u * gt->in1,
+                  g, r_uv, gi, n, ctag, r_gpick, r_gpick + 1u);
+          for (j = 1u; j <= max_g; j++) {
+            if (j < n) fprintf(f, " r:%u+4", r_gpick + 1u + 4u * j);
+            else fprintf(f, " r:%u+4", r_zero);
+          }
+          fprintf(f, " r:%u+4 r:%u+4\n", ki0, r_delta);
+          fprintf(f, "check %u 0\n", r_call_out);
+          fprintf(f, "check %u 1\n", r_call_out + 1u);
+          fprintf(f, "xor %u %u %u 1\n", r_zacc, r_zacc, r_call_out + 2u);
+          fprintf(f, "xor %u %u %u %u\n", r_lacc, r_lacc, r_call_out + 3u, 4u * (n - 1u));
+        }
+        fprintf(f, "copy %u r:%u 1\n", r_zhat + gt->out, r_zacc);
+        for (gi = 1u; gi < n; gi++) {
+          uint32_t lb = r_leval + (gi - 1u) * 4u * c.n_wires;
+          fprintf(f, "copy %u r:%u 4\n", lb + 4u * gt->out, r_lacc + 4u * (gi - 1u));
+        }
+        and_i++;
+      }
+    }
+  }
+
+  /* R6: P0 sends authenticated output labels to each garbler */
+  for (j = 1u; j < n; j++) {
+    if (me == 0u) {
+      uint32_t lb = r_leval + (j - 1u) * 4u * c.n_wires;
+      for (w = 0u; w < c.n_out; w++) {
+        fprintf(f, "copy %u r:%u 1\n", r_r6_tx + 5u * w, r_zhat + out_base + w);
+        fprintf(f, "copy %u r:%u 4\n", r_r6_tx + 5u * w + 1u, lb + 4u * (out_base + w));
+      }
+      fprintf(f, "send %u 6 r:%u+%u\n", j, r_r6_tx, 5u * c.n_out);
+    } else if (me == j) {
+      fprintf(f, "recv 0 6 %u\n", 5u * c.n_out);
+      fprintf(f, "copy %u i:0 %u\n", r_r6_rx, 5u * c.n_out);
+      for (w = 0u; w < c.n_out; w++) {
+        fprintf(f, "idx2 %u %u %u\n", r_uv, r_r6_rx + 5u * w, r_zero);
+        fprintf(f, "call macCheckW %u 2 r:%u r:%u+4 r:%u+4 r:%u+4\n",
+                r_call_out, r_r6_rx + 5u * w, r_r6_rx + 5u * w + 1u,
+                r_l0 + 4u * (out_base + w), r_delta);
+        fprintf(f, "check %u 1\n", r_call_out + 1u);
+        fprintf(f, "copy %u r:%u 1\n", r_zhat + out_base + w, r_r6_rx + 5u * w);
+      }
+    }
+  }
+
+  /* R7: All parties open output wire masks, verify MACs, reconstruct output */
+  for (w = 0u; w < c.n_out; w++) {
+    fprintf(f, "set %u %u\n", r_blk0, (unsigned)lambda[out_base + w].val[me]);
+    fprintf(f, "xor %u %u %u 1\n", r_out_bits + w, r_zhat + out_base + w, r_blk0);
+  }
+  for (a = 0u; a < n; a++) {
+    for (b = a + 1u; b < n; b++) {
+      if (me == a) {
+        emit_r7_send(f, me, b, out_base, c.n_out, lambda, fault, r_r7_tx);
+        emit_r7_recv(f, me, b, out_base, c.n_out, lambda, r_zero, r_uv, r_delta, r_call_out, r_r7_rx, r_out_bits);
+      } else if (me == b) {
+        emit_r7_recv(f, me, a, out_base, c.n_out, lambda, r_zero, r_uv, r_delta, r_call_out, r_r7_rx, r_out_bits);
+        emit_r7_send(f, me, a, out_base, c.n_out, lambda, fault, r_r7_tx);
+      }
+    }
+  }
+
+  fprintf(f, "out r:%u+%u\n", r_out_bits, c.n_out);
+  fputs("halt\n", f);
+  if (fflush(f) == 0 && !ferror(f)) rc = 0;
+
+done:
+  free(lambda); free(in_bits); free(out_want); free(scratch);
+  fpre_free(&fp); c_free(&c);
+  return rc;
+}
+
 int main(int argc, char **argv) {
   if (argc == 3 && strcmp(argv[1], "oracle") == 0) return cmd_oracle(argv[2]);
   if (argc == 5 && strcmp(argv[1], "gen-batch") == 0) return cmd_gen_batch(argv[2], argv[3], argv[4]);
   if (argc == 3 && strcmp(argv[1], "check-ot") == 0) return cmd_check_ot(argv[2]);
-  fprintf(stderr, "usage: %s oracle CIRC_DIR | gen-batch CIRC_DIR IN WANT | check-ot OT_OUT\n", argv[0]);
+  if (argc >= 2 && strcmp(argv[1], "plan") == 0) return cmd_plan(argc, argv);
+  fprintf(stderr, "usage: %s oracle CIRC_DIR | gen-batch CIRC_DIR IN WANT | check-ot OT_OUT | plan CIRC N I|want [IN_IDX] [FAULT]\n", argv[0]);
   return 2;
 }

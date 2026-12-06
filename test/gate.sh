@@ -849,6 +849,211 @@ else
       fi
     fi
   fi
+  # S15c (Q-S1-3 (a), Q-S1-4 (a), Q-S15c-1 (a) to Q-S15c-3 (a), OI-33):
+  # live multi-process pontoond member TCP mesh, OS getentropy seedWordsW,
+  # protocol-agnostic plan VM, ABORT propagation, fault refusals, non-repeat.
+  mem_fa2=0; mem_fa3=0; mem_tally=0; mem_cheat=0; mem_fault=0; mem_nr=0; mem_err=0
+  for mk in 0 1 2 3 4 5 6 7; do
+    mwant=$(build/wrktool plan test/t4/fa1.bristol 2 want "$mk")
+    if build/wrktool plan test/t4/fa1.bristol 2 0 "$mk" >"$tmp/m2-0.plan" \
+       && build/wrktool plan test/t4/fa1.bristol 2 1 "$mk" >"$tmp/m2-1.plan"; then
+      hst=0
+      mout=$(build/memberrun run build/pontoond "$tmp/wrk.wasm" 10000 30 "$tmp/m2-0.plan" "$tmp/m2-1.plan" 2>"$tmp/err") || hst=$?
+      if [ "$hst" -eq 0 ] \
+         && printf '%s\n' "$mout" | rg -q "^member 0 exit=0 out=$mwant err=-$" \
+         && printf '%s\n' "$mout" | rg -q "^member 1 exit=0 out=$mwant err=-$"; then
+        mem_fa2=$((mem_fa2 + 1))
+      else
+        echo "FAIL pontoond member fa1 n=2 in=$mk: exit $hst: $mout ($(head -n 1 "$tmp/err"))"
+        fail=$((fail + 1))
+      fi
+    else
+      echo "FAIL wrktool plan fa1 n=2 in=$mk"
+      fail=$((fail + 1))
+    fi
+  done
+  for mk in 0 1 2 3 4 5 6 7; do
+    mwant=$(build/wrktool plan test/t4/fa1.bristol 3 want "$mk")
+    if build/wrktool plan test/t4/fa1.bristol 3 0 "$mk" >"$tmp/m3-0.plan" \
+       && build/wrktool plan test/t4/fa1.bristol 3 1 "$mk" >"$tmp/m3-1.plan" \
+       && build/wrktool plan test/t4/fa1.bristol 3 2 "$mk" >"$tmp/m3-2.plan"; then
+      hst=0
+      mout=$(build/memberrun run build/pontoond "$tmp/wrk.wasm" 10000 30 "$tmp/m3-0.plan" "$tmp/m3-1.plan" "$tmp/m3-2.plan" 2>"$tmp/err") || hst=$?
+      if [ "$hst" -eq 0 ] \
+         && printf '%s\n' "$mout" | rg -q "^member 0 exit=0 out=$mwant err=-$" \
+         && printf '%s\n' "$mout" | rg -q "^member 1 exit=0 out=$mwant err=-$" \
+         && printf '%s\n' "$mout" | rg -q "^member 2 exit=0 out=$mwant err=-$"; then
+        mem_fa3=$((mem_fa3 + 1))
+      else
+        echo "FAIL pontoond member fa1 n=3 in=$mk: exit $hst: $mout ($(head -n 1 "$tmp/err"))"
+        fail=$((fail + 1))
+      fi
+    else
+      echo "FAIL wrktool plan fa1 n=3 in=$mk"
+      fail=$((fail + 1))
+    fi
+  done
+  for mk in 0 1; do
+    mwant=$(build/wrktool plan "$tmp/t4-dir/tally.bristol" 3 want "$mk")
+    if build/wrktool plan "$tmp/t4-dir/tally.bristol" 3 0 "$mk" >"$tmp/mt-0.plan" \
+       && build/wrktool plan "$tmp/t4-dir/tally.bristol" 3 1 "$mk" >"$tmp/mt-1.plan" \
+       && build/wrktool plan "$tmp/t4-dir/tally.bristol" 3 2 "$mk" >"$tmp/mt-2.plan"; then
+      hst=0
+      mout=$(build/memberrun run build/pontoond "$tmp/wrk.wasm" 60000 180 "$tmp/mt-0.plan" "$tmp/mt-1.plan" "$tmp/mt-2.plan" 2>"$tmp/err") || hst=$?
+      if [ "$hst" -eq 0 ] \
+         && printf '%s\n' "$mout" | rg -q "^member 0 exit=0 out=$mwant err=-$" \
+         && printf '%s\n' "$mout" | rg -q "^member 1 exit=0 out=$mwant err=-$" \
+         && printf '%s\n' "$mout" | rg -q "^member 2 exit=0 out=$mwant err=-$"; then
+        mem_tally=$((mem_tally + 1))
+      else
+        echo "FAIL pontoond member tally n=3 in=$mk: exit $hst: $mout ($(head -n 1 "$tmp/err"))"
+        fail=$((fail + 1))
+      fi
+    else
+      echo "FAIL wrktool plan tally n=3 in=$mk"
+      fail=$((fail + 1))
+    fi
+  done
+  for cf in bad-row bad-out-mac; do
+    if build/wrktool plan test/t4/fa1.bristol 3 0 5 >"$tmp/mc-0.plan" \
+       && build/wrktool plan test/t4/fa1.bristol 3 1 5 "$cf" >"$tmp/mc-1.plan" \
+       && build/wrktool plan test/t4/fa1.bristol 3 2 5 >"$tmp/mc-2.plan"; then
+      hst=0
+      mout=$(build/memberrun run build/pontoond "$tmp/wrk.wasm" 5000 30 "$tmp/mc-0.plan" "$tmp/mc-1.plan" "$tmp/mc-2.plan" 2>"$tmp/err") || hst=$?
+      if [ "$hst" -eq 1 ] \
+         && printf '%s\n' "$mout" | rg -q '^member 0 exit=1 out=- err=pontoond: refused: check-failed$' \
+         && printf '%s\n' "$mout" | rg -q '^member 1 exit=1 out=- err=pontoond: refused: peer-abort$' \
+         && printf '%s\n' "$mout" | rg -q '^member 2 exit=1 out=- err=pontoond: refused: peer-abort$'; then
+        mem_cheat=$((mem_cheat + 1))
+      else
+        echo "FAIL pontoond member cheat $cf: exit $hst: $mout"
+        fail=$((fail + 1))
+      fi
+    else
+      echo "FAIL wrktool plan cheat $cf"
+      fail=$((fail + 1))
+    fi
+  done
+  if build/wrktool plan test/t4/fa1.bristol 3 0 5 bad-echo >"$tmp/mce-0.plan" \
+     && build/wrktool plan test/t4/fa1.bristol 3 1 5 >"$tmp/mce-1.plan" \
+     && build/wrktool plan test/t4/fa1.bristol 3 2 5 >"$tmp/mce-2.plan"; then
+    hst=0
+    mout=$(build/memberrun run build/pontoond "$tmp/wrk.wasm" 5000 30 "$tmp/mce-0.plan" "$tmp/mce-1.plan" "$tmp/mce-2.plan" 2>"$tmp/err") || hst=$?
+    if [ "$hst" -eq 1 ] \
+       && printf '%s\n' "$mout" | rg -q '^member 0 exit=1 out=- err=pontoond: refused: peer-abort$' \
+       && printf '%s\n' "$mout" | rg -q '^member 1 exit=1 out=- err=pontoond: refused: peer-abort$' \
+       && printf '%s\n' "$mout" | rg -q '^member 2 exit=1 out=- err=pontoond: refused: check-failed$'; then
+      mem_cheat=$((mem_cheat + 1))
+    else
+      echo "FAIL pontoond member cheat bad-echo: exit $hst: $mout"
+      fail=$((fail + 1))
+    fi
+  else
+    echo "FAIL wrktool plan cheat bad-echo"
+    fail=$((fail + 1))
+  fi
+  if build/wrktool plan test/t4/fa1.bristol 3 0 5 >"$tmp/mnr-0.plan" \
+     && build/wrktool plan test/t4/fa1.bristol 3 1 5 >"$tmp/mnr-1.plan" \
+     && build/wrktool plan test/t4/fa1.bristol 3 2 5 >"$tmp/mnr-2.plan"; then
+    hst1=0; hst2=0
+    mo1=$(build/memberrun run build/pontoond "$tmp/wrk.wasm" 10000 30 --trace "$tmp/mtr1" "$tmp/mnr-0.plan" "$tmp/mnr-1.plan" "$tmp/mnr-2.plan" 2>"$tmp/err") || hst1=$?
+    mo2=$(build/memberrun run build/pontoond "$tmp/wrk.wasm" 10000 30 --trace "$tmp/mtr2" "$tmp/mnr-0.plan" "$tmp/mnr-1.plan" "$tmp/mnr-2.plan" 2>>"$tmp/err") || hst2=$?
+    tr_ok=1
+    for ti in 0 1 2; do
+      cst=0
+      if [ ! -s "$tmp/mtr1.$ti.trace" ] || [ ! -s "$tmp/mtr2.$ti.trace" ]; then
+        tr_ok=0
+      else
+        cmp -s "$tmp/mtr1.$ti.trace" "$tmp/mtr2.$ti.trace" || cst=$?
+        if [ "$cst" -ne 1 ]; then tr_ok=0; fi
+      fi
+    done
+    if [ "$hst1" -eq 0 ] && [ "$hst2" -eq 0 ] && [ "$mo1" = "$mo2" ] && [ "$tr_ok" -eq 1 ]; then
+      mem_nr=$((mem_nr + 1))
+    else
+      echo "FAIL pontoond member non-repeat: hst1=$hst1 hst2=$hst2 tr_ok=$tr_ok"
+      fail=$((fail + 1))
+    fi
+  else
+    echo "FAIL wrktool plan non-repeat"
+    fail=$((fail + 1))
+  fi
+  printf 'plan 1 4\nrecv 1 1 1\nhalt\n' >"$tmp/mfault.plan"
+  for mf in close:peer-closed timeout:timeout cap:frame-cap bad-hello:bad-hello bad-round:bad-round bad-done-round:bad-round bad-abort:bad-frame; do
+    mf_mode=${mf%:*}
+    mf_why=${mf#*:}
+    hst=0
+    mout=$(build/memberrun fault "$mf_mode" build/pontoond "$tmp/wrk.wasm" "$tmp/mfault.plan" 400 2>"$tmp/err") || hst=$?
+    if [ "$hst" -eq 1 ] && [ "$mout" = "fault $mf_mode exit=1 err=pontoond: refused: $mf_why" ]; then
+      mem_fault=$((mem_fault + 1))
+    else
+      echo "FAIL pontoond member fault $mf_mode: exit $hst: $mout"
+      fail=$((fail + 1))
+    fi
+  done
+  printf 'plan 1 4\ncall noSuchExport 0 1 c:0\nhalt\n' >"$tmp/mbad1.plan"
+  printf 'plan 1 4\nset 0 1\n' >"$tmp/mbad2.plan"
+  printf 'plan 1 4\nsend 1 1 s:0\nhalt\n' >"$tmp/mbad3.plan"
+  awk 'BEGIN { print "plan 1 4"; for (i = 0; i < 1025; i++) print "out r:0"; print "halt" }' >"$tmp/mbad4.plan"
+  check_member_err() {
+    want_pat=$1
+    shift
+    hst=0
+    build/pontoond "$@" </dev/null >"$tmp/m.out" 2>"$tmp/m.err" || hst=$?
+    if [ "$hst" -eq 2 ] && [ ! -s "$tmp/m.out" ] && rg -q "$want_pat" "$tmp/m.err"; then
+      mem_err=$((mem_err + 1))
+    else
+      echo "FAIL pontoond member cli-err ($want_pat): exit=$hst out=$(head -n 1 "$tmp/m.out") err=$(head -n 1 "$tmp/m.err")"
+      fail=$((fail + 1))
+    fi
+  }
+  check_member_err '^usage: pontoond member ' member
+  check_member_err '^usage: pontoond member ' member "$tmp/wrk.wasm" "$tmp/mfault.plan" --id 0 --n 6 --bind 127.0.0.1:0
+  check_member_err '^usage: pontoond member ' member "$tmp/wrk.wasm" "$tmp/mfault.plan" --id 0 --n 2 --bind 127.0.0.1:0 --limit 100 --limit 0
+  check_member_err '^usage: pontoond member ' member "$tmp/wrk.wasm" "$tmp/mfault.plan" --id 0 --n 2 --bind 127.0.0.1:0 --peer 1=127.0.0.1:9000
+  check_member_err 'bad call' member "$tmp/wrk.wasm" "$tmp/mbad1.plan" --id 0 --n 2 --bind 127.0.0.1:0
+  check_member_err 'missing header or halt' member "$tmp/wrk.wasm" "$tmp/mbad2.plan" --id 0 --n 2 --bind 127.0.0.1:0
+  check_member_err 'bad send operand' member "$tmp/wrk.wasm" "$tmp/mbad3.plan" --id 0 --n 2 --bind 127.0.0.1:0
+  check_member_err 'too many out lines' member "$tmp/wrk.wasm" "$tmp/mbad4.plan" --id 0 --n 2 --bind 127.0.0.1:0
+  if build/wrktool plan test/t4/fa1.bristol 2 0 7 >"$tmp/mcp-0.plan" \
+     && build/wrktool plan test/t4/fa1.bristol 2 1 7 >"$tmp/mcp-1.plan"; then
+    hst=0
+    mout=$(build/memberrun cli-peer build/pontoond "$tmp/wrk.wasm" 10000 "$tmp/mcp-0.plan" "$tmp/mcp-1.plan" 2>"$tmp/err") || hst=$?
+    mwant=$(build/wrktool plan test/t4/fa1.bristol 2 want 7)
+    if [ "$hst" -eq 0 ] && [ "$mout" = "cli-peer exit0=0 exit1=0 out0=$mwant out1=$mwant err0=- err1=-" ]; then
+      mem_nr=$((mem_nr + 1))
+    else
+      echo "FAIL pontoond member cli-peer: exit $hst: $mout"
+      fail=$((fail + 1))
+    fi
+  else
+    echo "FAIL wrktool plan cli-peer"
+    fail=$((fail + 1))
+  fi
+  printf 'plan 1 4\nset 0 10 99 30 40\nxor 1 0 2 2\nout r:1+2\nhalt\n' >"$tmp/mxor.plan"
+  hst=0
+  mout=$(build/memberrun run build/pontoond "$tmp/wrk.wasm" 5000 30 "$tmp/mxor.plan" "$tmp/mxor.plan" 2>"$tmp/err") || hst=$?
+  if [ "$hst" -eq 0 ] \
+     && printf '%s\n' "$mout" | rg -q '^member 0 exit=0 out=out 20 75 err=-$' \
+     && printf '%s\n' "$mout" | rg -q '^member 1 exit=0 out=out 20 75 err=-$'; then
+    mem_nr=$((mem_nr + 1))
+  else
+    echo "FAIL pontoond member xor-overlap: exit $hst: $mout"
+    fail=$((fail + 1))
+  fi
+  printf 'plan 1 4\ncopy 0 i:0 4\nout r:0+4\nhalt\n' >"$tmp/mstale.plan"
+  hst=0
+  mout=$(build/memberrun run build/pontoond "$tmp/wrk.wasm" 5000 30 "$tmp/mstale.plan" "$tmp/mstale.plan" 2>"$tmp/err") || hst=$?
+  if [ "$hst" -eq 1 ] \
+     && printf '%s\n' "$mout" | rg -q '^member 0 exit=1 out=- err=pontoond: refused: (bad-len|peer-abort)$' \
+     && printf '%s\n' "$mout" | rg -q '^member 1 exit=1 out=- err=pontoond: refused: (bad-len|peer-abort)$' \
+     && printf '%s\n' "$mout" | rg -q 'bad-len$'; then
+    mem_nr=$((mem_nr + 1))
+  else
+    echo "FAIL pontoond member stale-inbox: exit $hst: $mout"
+    fail=$((fail + 1))
+  fi
+  echo "pontoond member: fa1 n=2 $mem_fa2/8, fa1 n=3 $mem_fa3/8, tally n=3 $mem_tally/2, cheat $mem_cheat/3, faults $mem_fault/7, non-repeat+peer+vm $mem_nr/4, cli-err $mem_err/8"
 fi
 
 # eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval $evfile NAME ARGS`

@@ -1,14 +1,15 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S15b (`docs/PLAN.md` section 12). `langc` checks and
+pontoon-lang is at S15c (`docs/PLAN.md` section 12). `langc` checks and
 evaluates the domain types and the operations of `design/DESIGN.md`, lowers
-the 10 T1 entries of `domain/t1.lang` to `t1.wasm` and the 18 WRK party entries
+the 10 T1 entries of `domain/t1.lang` to `t1.wasm` and the 19 WRK party entries
 of `domain/wrk.lang` to `wrk.wasm`, emits the T5 static JSON report (`langc
 report`), exports the 6 T2 Noir relation circuits (`langc t2`), exports
 depth-checked T3 Radix-4 TFHE swap circuits (`langc t3`) and exports T4 Bristol
 Fashion circuits (`langc t4`). `pontoond` is the TinyCC C99 host
-(`src/pontoond/`) with its own Wasm interpreter, log replay and T5 runtime JSON
-report (`pontoond replay --json`; zero crypto code, zero host imports).
+(`src/pontoond/`) with its own Wasm interpreter, log replay, T5 runtime JSON
+report (`pontoond replay --json`), and committee TCP member mode (`pontoond
+member`; zero crypto code, zero host imports, `getentropy` only).
 
 ## When to use it
 
@@ -56,10 +57,10 @@ sibling languages for other jobs.
   authenticated garbling, checked against DL quote/governance definitions
   (`NAME.bristol` on stdout, or `DIR/NAME.bristol` and `DIR/NAME.json` under
   `-o DIR`; exit 0/1/2).
-- `build/pontoond {call,replay,check}`: C99 Wasm interpreter and log replay
-  host (zero crypto code, zero host imports). `replay --json` emits the T5
-  runtime JSON report (pool facts, governance facts, law counts, per-entry
-  verdicts; exit 0/1/2).
+- `build/pontoond {call,replay,check,member}`: C99 Wasm interpreter, log replay
+  host, and TCP committee member runner (zero crypto code, zero host imports,
+  `getentropy` only). `replay --json` emits the T5 runtime JSON report (pool
+  facts, governance facts, law counts, per-entry verdicts; exit 0/1/2).
 - `docs/host/README.md` section "CLI" gives the codes and the JSON keys.
 
 ## Tools for agents (planned)

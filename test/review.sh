@@ -93,4 +93,17 @@ if rg -q '\bdefault[[:space:]]*:' src/pontoond; then
   echo 'FAIL review: default arm found in src/pontoond switch' >&2
   exit 1
 fi
+# S15c (Q-S15c-2 (a), OI-33): getentropy is the only randomness source in src/pontoond.
+if rg -q '\b(rand_r|srand|srandom|srandomdev|initstate|setstate|[dejlmn]rand48|srand48|seed48|lcong48|arc4random[A-Za-z0-9_]*|getrandom|SecRandomCopyBytes|CCRandomGenerateBytes)\b|\b(rand|random)[[:space:]]*\(|/dev/u?random' src/pontoond; then
+  echo 'FAIL review: banned randomness source found in src/pontoond' >&2
+  exit 1
+fi
+if printf '%s\n' "$syms" | rg -q ' _?(rand|rand_r|srand|random|srandom|srandomdev|initstate|setstate|[dejlmn]rand48|srand48|seed48|lcong48|arc4random[A-Za-z0-9_]*|getrandom|SecRandomCopyBytes|CCRandomGenerateBytes)(@[^[:space:]]*|\$[^[:space:]]*)?$'; then
+  echo 'FAIL review: banned randomness symbol found in build/pontoond' >&2
+  exit 1
+fi
+if ! printf '%s\n' "$syms" | rg -q ' _?getentropy(@[^[:space:]]*|\$[^[:space:]]*)?$'; then
+  echo 'FAIL review: getentropy symbol missing from build/pontoond' >&2
+  exit 1
+fi
 echo 'review regressions: passed'
