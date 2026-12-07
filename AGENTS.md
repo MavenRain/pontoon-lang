@@ -1,9 +1,10 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S14b (`docs/PLAN.md` section 12; S14b2 is next). `langc`
+pontoon-lang is at S14b2 (`docs/PLAN.md` section 12; S16 is next). `langc`
 checks and evaluates the domain types and the operations of `design/DESIGN.md`,
-lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm` and the 19 WRK party
-entries of `domain/wrk.lang` to `wrk.wasm`, emits the T5 static JSON report
+lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm`, the 19 WRK party
+entries of `domain/wrk.lang` to `wrk.wasm` and the 8 sealed-settlement entries
+of `domain/seal.lang` to `seal.wasm`, emits the T5 static JSON report
 (`langc report`), exports the 6 T2 Noir relation circuits (`langc t2`), exports
 depth-checked T3 Radix-4 TFHE circuits (`langc t3`: `swap`, `swap-floor`,
 `swap-seal`, `swap-floor-seal`, `mask`) and exports T4 Bristol Fashion circuits
@@ -34,6 +35,16 @@ sibling languages for other jobs.
 - A question that is not ruled stays open in `docs/PLAN.md` section 1.2.
 - Do not put a wallet address, a facilitator URL or a deploy secret in the
   repo.
+- `build/sealworker` (`test/sealworker.c`) is the native member worker of the
+  sealed settlement. Keep it out of `langc` and `pontoond`: `test/review.sh`
+  fails when `sealworker` is named in `src/pontoond/` or linked into
+  `pontoond`, or when `sealworker`, crypto or TFHE code is linked into `langc`.
+- S14b2 did not change `domain/domain.lang`, `domain/t1.lang`,
+  `domain/wrk.lang`, `test/t3tool.c` or `test/cryptotool.c`. `t1.wasm` and
+  `wrk.wasm` stay byte-identical and `domain_law_defs` stays 69. The gate
+  pins the sha256 of `wrk.wasm` and of `seal.wasm`: a change to
+  `domain/wrk.lang` or `domain/seal.lang` must update the pin in
+  `test/gate.sh`.
 
 ## Tools for agents
 
@@ -63,6 +74,10 @@ sibling languages for other jobs.
   host, and TCP committee member runner (zero crypto code, zero host imports,
   `getentropy` only). `replay --json` emits the T5 runtime JSON report (pool
   facts, governance facts, law counts, per-entry verdicts; exit 0/1/2).
+- `build/sealworker {eval,gen-batch,plan}` (`test/sealworker.c`): native C99
+  member worker of the sealed settlement (real T3 PBS of `mask`, parity rows
+  for `seal.wasm`, member plans; exit 0/1/2). A test tool, never linked into
+  `langc` or `pontoond`.
 - `docs/host/README.md` section "CLI" gives the codes and the JSON keys.
 
 ## Tools for agents (planned)

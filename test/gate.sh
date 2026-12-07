@@ -1223,6 +1223,218 @@ else
   echo "pontoond member: fa1 n=2 $mem_fa2/8, fa1 n=3 $mem_fa3/8, tally n=3 $mem_tally/2, cheat $mem_cheat/3, faults $mem_fault/7, non-repeat+peer+vm $mem_nr/4, cli-err $mem_err/8"
 fi
 
+# S14b2 (Q-S14b2-1 (a) to Q-S14b2-4 (a), OI-37): sealed-reserve committee
+# module domain/seal.lang -> seal.wasm (kit check, exact 8-entry ABI with 0
+# helpers, deterministic bytes, sha256 pin, wasm-validate, no trap paths,
+# pontoond check; the frozen wrk.wasm keeps its sha256 and the frozen t1.wasm
+# pin is the OPEN-7 row below), standalone C99 oracle build/sealworker (never
+# linked into langc or pontoond), pontoond Wasm batch parity on all 8 entries
+# (134 rows), live pontoond member runs (n = 5 with a t = 2 certificate and
+# n = 3), 5 sealCertW replay rows on the live certificate, 4 cheat rows, 12
+# CLI refusals and the real TFHE walk of the mask DAG (144 PBS).
+seal_ok=0
+hst=0; hout=$(build/langc --kit check domain/seal.lang 2>&1) || hst=$?
+if [ "$hst" -eq 0 ] && [ "$hout" = "ok" ]; then
+  seal_ok=$((seal_ok + 1))
+else
+  echo "FAIL seal.lang kit check: exit $hst: $(printf '%s\n' "$hout" | head -n 1)"
+  fail=$((fail + 1))
+fi
+hst=0; hout=$(build/langc --kit abi domain/seal.lang 2>&1) || hst=$?
+if [ "$hst" -eq 0 ] && [ "$(echo $hout)" = "sealShareW sealCombineW sealPolyW sealPackW sealFlowW sealMsgW sealSigW sealCertW" ]; then
+  seal_ok=$((seal_ok + 1))
+else
+  echo "FAIL seal.lang kit abi: exit $hst: $(echo $hout)"
+  fail=$((fail + 1))
+fi
+wrk_sha=$(shasum -a 256 "$tmp/wrk.wasm" 2>/dev/null | awk '{print $1}')
+if [ "$wrk_sha" = "f0539783e18bbd7731c2a4a8c7a1ba0c426a8b0e82cc07e5a26336e34addc627" ]; then
+  seal_ok=$((seal_ok + 1))
+else
+  echo "FAIL wrk sha256 drift: got $wrk_sha"
+  fail=$((fail + 1))
+fi
+if ! build/langc --kit build domain/seal.lang -o "$tmp/seal.wasm" 2>"$tmp/err" \
+   || ! build/langc --kit build domain/seal.lang -o "$tmp/seal2.wasm" 2>>"$tmp/err" \
+   || ! cmp -s "$tmp/seal.wasm" "$tmp/seal2.wasm"; then
+  echo "FAIL seal.wasm build or determinism: $(head -n 1 "$tmp/err")"
+  fail=$((fail + 1))
+else
+  seal_ok=$((seal_ok + 1))
+  seal_sha=$(shasum -a 256 "$tmp/seal.wasm" | awk '{print $1}')
+  if [ "$seal_sha" = "8f6ef397d4f28edd263b373cf5398c8f130dd91ab5445b76d0a34bd3dbf8c943" ]; then
+    seal_ok=$((seal_ok + 1))
+  else
+    echo "FAIL seal sha256 drift: got $seal_sha"
+    fail=$((fail + 1))
+  fi
+  if wasm-validate "$tmp/seal.wasm" 2>"$tmp/err"; then
+    seal_ok=$((seal_ok + 1))
+  else
+    echo "FAIL seal.wasm wasm-validate: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  fi
+  hst=0; hout=$(build/notraptool "$tmp/seal.wasm" 2>&1) || hst=$?
+  if [ "$hst" -eq 0 ] && [ -z "$hout" ]; then
+    seal_ok=$((seal_ok + 1))
+  else
+    echo "FAIL seal.wasm notrap: exit $hst: $(printf '%s\n' "$hout" | head -n 1 | cut -c 1-160)"
+    fail=$((fail + 1))
+  fi
+  hst=0; hout=$(build/pontoond check "$tmp/seal.wasm" 2>&1) || hst=$?
+  case "$hst:$hout" in
+    "0:ok "*) seal_ok=$((seal_ok + 1)) ;;
+    *) echo "FAIL seal.wasm pontoond check: exit $hst: $hout"; fail=$((fail + 1)) ;;
+  esac
+  echo "seal wasm: $seal_ok/8 checks (kit check, abi 8 entries, wrk sha256, 2 equal builds, sha256, wasm-validate, notrap, pontoond check)"
+  # Batch parity: build/sealworker writes the calls and the native results.
+  hst=0; hout=$(build/sealworker gen-batch "$tmp/seal.in" "$tmp/seal.want" 2>"$tmp/err") || hst=$?
+  if [ "$hst" -ne 0 ] || [ -n "$hout" ]; then
+    echo "FAIL sealworker gen-batch: exit $hst: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  else
+    hst=0
+    build/pontoond call "$tmp/seal.wasm" - <"$tmp/seal.in" >"$tmp/seal.got" 2>"$tmp/err" || hst=$?
+    if [ "$hst" -ne 0 ] || ! cmp -s "$tmp/seal.want" "$tmp/seal.got"; then
+      echo "FAIL seal pontoond batch parity: exit $hst ($(head -n 1 "$tmp/err"))"
+      paste -d '|' "$tmp/seal.want" "$tmp/seal.got" | awk -F '|' '$1 != $2 { print NR ": want=" $1 " got=" $2; exit }'
+      fail=$((fail + 1))
+    else
+      seal_rows=$(wc -l <"$tmp/seal.want" | tr -d ' ')
+      if [ "$seal_rows" -eq 134 ]; then
+        echo "seal pontoond parity: $seal_rows rows, 0 mismatches"
+      else
+        echo "FAIL seal pontoond batch parity: $seal_rows rows (want 134)"
+        fail=$((fail + 1))
+      fi
+    fi
+  fi
+  # Live pontoond member runs. Each plan is a separate build/sealworker call
+  # (fixed keys, thus the plans of one n agree). A fault goes in the plan of
+  # member 1; member 0 must refuse and each peer must see the ABORT.
+  sm_live5=0; sm_replay=0; sm_live3=0; sm_cheat=0; sm_cli=0
+  for sa in "plan 2 0" "plan 6 0" "plan 5 5" "plan 5 1 bogus" "plan 5 want bad-sig" "plan 5 0 bad-sig" "nope" "" "plan 5" "plan 5 1x" "gen-batch only-one" "eval extra"; do
+    hst=0
+    build/sealworker $sa >"$tmp/seal-cli.out" 2>"$tmp/err" || hst=$?
+    if [ "$hst" -eq 2 ] && [ ! -s "$tmp/seal-cli.out" ]; then
+      sm_cli=$((sm_cli + 1))
+    else
+      echo "FAIL sealworker cli-err ($sa): exit $hst"
+      fail=$((fail + 1))
+    fi
+  done
+  sp_ok=1
+  hst=0; s5want=$(build/sealworker plan 5 want 2>"$tmp/err") || hst=$?
+  if [ "$hst" -ne 0 ] || [ -z "$s5want" ]; then sp_ok=0; fi
+  for mi in 0 1 2 3 4; do
+    build/sealworker plan 5 "$mi" >"$tmp/s5-$mi.plan" 2>>"$tmp/err" || sp_ok=0
+  done
+  hst=0; s3want=$(build/sealworker plan 3 want 2>>"$tmp/err") || hst=$?
+  if [ "$hst" -ne 0 ] || [ -z "$s3want" ]; then sp_ok=0; fi
+  for mi in 0 1 2; do
+    build/sealworker plan 3 "$mi" >"$tmp/s3-$mi.plan" 2>>"$tmp/err" || sp_ok=0
+  done
+  for cf in bad-digest bad-partial bad-sig; do
+    build/sealworker plan 5 1 "$cf" >"$tmp/s5c-$cf.plan" 2>>"$tmp/err" || sp_ok=0
+  done
+  build/sealworker plan 3 1 bad-partial >"$tmp/s3c-bad-partial.plan" 2>>"$tmp/err" || sp_ok=0
+  if [ "$sp_ok" -ne 1 ]; then
+    echo "FAIL sealworker plan: $(head -n 1 "$tmp/err")"
+    fail=$((fail + 1))
+  else
+    hst=0
+    mout=$(build/memberrun run build/pontoond "$tmp/seal.wasm" 60000 180 "$tmp/s5-0.plan" "$tmp/s5-1.plan" "$tmp/s5-2.plan" "$tmp/s5-3.plan" "$tmp/s5-4.plan" 2>"$tmp/err") || hst=$?
+    sm_n=0
+    for mi in 0 1 2 3 4; do
+      mline=$(printf '%s\n' "$mout" | awk -v idx="$mi" '$1 == "member" && $2 == idx')
+      if [ "$mline" = "member $mi exit=0 out=$s5want err=-" ]; then sm_n=$((sm_n + 1)); fi
+    done
+    if [ "$hst" -ne 0 ] || [ "$sm_n" -ne 5 ]; then
+      echo "FAIL seal member live n=5: exit $hst: matched $sm_n/5 ($(head -n 1 "$tmp/err"))"
+      fail=$((fail + 1))
+    else
+      sm_live5=1
+      # Replay rows (Q-S14b2-4 (a)): sealCertW on the LIVE certificate of
+      # member 0. Words of `out`: m, 6 AssetFlow, 8 msg, then 40 for each
+      # signer (16 pk, 24 R and s). Rows: accept t=2 with 2 sigs, refuse 1
+      # sig, refuse t=1, refuse ok=0 out=0, refuse out + 1.
+      printf '%s\n' "$mout" | awk '
+        $1 == "member" && $2 == 0 {
+          sub(/^member 0 exit=0 out=out /, "")
+          sub(/ err=-$/, "")
+          n = split($0, w, " ")
+          out_amt = w[7]
+          mem = ""
+          for (j = 0; j < 5; j++) {
+            base = 16 + 40 * j
+            for (k = 0; k < 16; k++) mem = mem ((j == 0 && k == 0) ? "" : ",") w[base + k]
+          }
+          sig1 = ""
+          for (k = 0; k < 40; k++) sig1 = sig1 (k == 0 ? "" : ",") w[16 + k]
+          sig2 = sig1
+          for (k = 0; k < 40; k++) sig2 = sig2 "," w[56 + k]
+          printf "sealCertW 2 1 15 1 2 10 100 7 9 3 4 50 1 %s at:192:5,%s at:2248:2,%s out:2\n", out_amt, mem, sig2
+          printf "sealCertW 2 1 15 1 2 10 100 7 9 3 4 50 1 %s at:192:5,%s at:2248:1,%s out:2\n", out_amt, mem, sig1
+          printf "sealCertW 1 1 15 1 2 10 100 7 9 3 4 50 1 %s at:192:5,%s at:2248:1,%s out:2\n", out_amt, mem, sig1
+          printf "sealCertW 2 1 15 1 2 10 100 7 9 3 4 50 0 0 at:192:5,%s at:2248:2,%s out:2\n", mem, sig2
+          printf "sealCertW 2 1 15 1 2 10 100 7 9 3 4 50 1 %d at:192:5,%s at:2248:2,%s out:2\n", out_amt + 1, mem, sig2
+        }' >"$tmp/seal-replay.in"
+      printf '0 0 1\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n' >"$tmp/seal-replay.want"
+      hst=0
+      build/pontoond call "$tmp/seal.wasm" - <"$tmp/seal-replay.in" >"$tmp/seal-replay.got" 2>"$tmp/err" || hst=$?
+      if [ "$hst" -eq 0 ] && cmp -s "$tmp/seal-replay.want" "$tmp/seal-replay.got"; then
+        sm_replay=5
+      else
+        echo "FAIL seal member cert replay: exit $hst: $(tr '\n' ';' <"$tmp/seal-replay.got") ($(head -n 1 "$tmp/err"))"
+        fail=$((fail + 1))
+      fi
+    fi
+    hst=0
+    mout=$(build/memberrun run build/pontoond "$tmp/seal.wasm" 30000 120 "$tmp/s3-0.plan" "$tmp/s3-1.plan" "$tmp/s3-2.plan" 2>"$tmp/err") || hst=$?
+    sm_n=0
+    for mi in 0 1 2; do
+      mline=$(printf '%s\n' "$mout" | awk -v idx="$mi" '$1 == "member" && $2 == idx')
+      if [ "$mline" = "member $mi exit=0 out=$s3want err=-" ]; then sm_n=$((sm_n + 1)); fi
+    done
+    if [ "$hst" -eq 0 ] && [ "$sm_n" -eq 3 ]; then
+      sm_live3=1
+    else
+      echo "FAIL seal member live n=3: exit $hst: matched $sm_n/3 ($(head -n 1 "$tmp/err"))"
+      fail=$((fail + 1))
+    fi
+    # n = 5: bad-partial is refused by sealPolyW. n = 3: by sealCombineW.
+    for cf in 5:bad-digest 5:bad-partial 5:bad-sig 3:bad-partial; do
+      cn=${cf%:*}
+      cw=${cf#*:}
+      hst=0
+      if [ "$cn" -eq 5 ]; then
+        mout=$(build/memberrun run build/pontoond "$tmp/seal.wasm" 30000 120 "$tmp/s5-0.plan" "$tmp/s5c-$cw.plan" "$tmp/s5-2.plan" "$tmp/s5-3.plan" "$tmp/s5-4.plan" 2>"$tmp/err") || hst=$?
+      else
+        mout=$(build/memberrun run build/pontoond "$tmp/seal.wasm" 30000 120 "$tmp/s3-0.plan" "$tmp/s3c-$cw.plan" "$tmp/s3-2.plan" 2>"$tmp/err") || hst=$?
+      fi
+      pa=$(printf '%s\n' "$mout" | rg -c '^member [1-4] exit=1 out=- err=pontoond: refused: peer-abort$' || true)
+      if [ "$hst" -eq 1 ] \
+         && printf '%s\n' "$mout" | rg -q '^member 0 exit=1 out=- err=pontoond: refused: check-failed$' \
+         && [ "${pa:-0}" -eq $((cn - 1)) ]; then
+        sm_cheat=$((sm_cheat + 1))
+      else
+        echo "FAIL seal member cheat n=$cn $cw: exit $hst: $mout"
+        fail=$((fail + 1))
+      fi
+    done
+  fi
+  echo "seal member: live n=5 $sm_live5/1, cert replay $sm_replay/5, live n=3 $sm_live3/1, cheat $sm_cheat/4, cli-err $sm_cli/12"
+fi
+# Real CGGI TFHE: the 7 DAG accessors walk the mask DAG (432 nodes, 144 PBS),
+# an 8-block mux64 sample (24 PBS) and the 5x32 Shamir partials.
+hst=0; hout=$(build/sealworker eval 2>"$tmp/err") || hst=$?
+if [ "$hst" -eq 0 ] && [ "$hout" = "sealworker eval: mask 432 nodes, 144 real PBS, mux64 24 real PBS, shares 5x32 ok, m=37 ok" ]; then
+  echo "$hout"
+else
+  echo "FAIL sealworker eval: exit $hst: $hout ($(head -n 1 "$tmp/err"))"
+  fail=$((fail + 1))
+fi
+
 # eval_refused STATUS CODE NAME [ARGS]: `langc --kit eval $evfile NAME ARGS`
 # must exit STATUS and print `langc: CODE: NAME: ...` on stderr.
 evfile=examples/entries.lang

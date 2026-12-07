@@ -1,0 +1,198 @@
+-- S14b2 sealed-reserve committee module (Q-S14b2-1 (a), Q-S14b2-2 (a), Q-S14b2-3 (a), Q-S14b2-4 (a)).
+-- Separate Wasm module (`build/langc --kit build domain/seal.lang -o build/seal.wasm`)
+-- keeping `domain/domain.lang`, `domain/t1.lang` and `domain/wrk.lang` frozen. Every
+-- entry returns `Amount` or `Verdict A` within ENTRY_PARAMS_MAX (64) and IR_OUT_WORDS_MAX
+-- (24) for `pontoond call seal.wasm -` batch execution with zero crypto in `pontoond`.
+def sumAmt : Sum Unit Unit -> Amount :=
+  fun (s : Sum Unit Unit) =>
+    elim (fun (k : Sum Unit Unit) => Amount) (fun (u : Unit) => amountOf 0) (fun (u : Unit) => amountOf 1) s
+def wIn15 : Word -> Sum Unit Unit :=
+  fun (x : Word) => sAnd (wLt 0w x) (wLt x 6w)
+def wNeq : Word -> Word -> Sum Unit Unit :=
+  fun (a b : Word) => sNot (wEq a b)
+def wFeM : Word -> Fe :=
+  fun (x : Word) =>
+    (fun (r1 : Fe) =>
+      (fun (r2 : Fe) =>
+        either (fun (u : Unit) =>
+          either (fun (v : Unit) =>
+            either (fun (w : Unit) =>
+              either (fun (z : Unit) => feAdd frMod (feAdd frMod r2 r2) r1)
+                (fun (z : Unit) => feAdd frMod r2 r2) (wEq x 4w))
+              (fun (w : Unit) => feAdd frMod r2 r1) (wEq x 3w))
+            (fun (v : Unit) => r2) (wEq x 2w))
+          (fun (u : Unit) => r1) (wEq x 1w))
+        (feAdd frMod r1 r1))
+      (modR1 frMod)
+-- Montgomery inverses inv(k) * R mod r for k in {2, 3, 4} in BN254 Fr.
+def inv2M : Fe := fe 0x1ffffffew 0x783c14d8w 0x0c8d1eddw 0xaf982f6fw 0xfcfd4f45w 0x8f5f7492w 0x3d9cbfacw 0x1f37631aw
+def inv3M : Fe := fe 0x15555554w 0xfad2b890w 0x5db369e8w 0x75101f9fw 0x53538a2ew 0xb4ea4db7w 0xd3bdd51dw 0x14cf9766w
+def inv4M : Fe := fe 0x0fffffffw 0xbc1e0a6cw 0x86468f6ew 0xd7cc17b7w 0x7e7ea7a2w 0x47afba49w 0x1ece5fd6w 0x0f9bb18dw
+def invPos : Word -> Fe :=
+  fun (d : Word) =>
+    either (fun (u : Unit) =>
+      either (fun (v : Unit) =>
+        either (fun (w : Unit) => inv4M) (fun (w : Unit) => inv3M) (wEq d 3w))
+        (fun (v : Unit) => inv2M) (wEq d 2w))
+      (fun (u : Unit) => modR1 frMod) (wEq d 1w)
+def invDiff : Word -> Word -> Fe :=
+  fun (a b : Word) =>
+    either (fun (u : Unit) => feSub frMod feZero (invPos (wSub b a)))
+      (fun (u : Unit) => invPos (wSub a b)) (wLt b a)
+def wordBitAmt : Unit -> Word -> Word -> Amount -> Amount :=
+  fun (u : Unit) (v mask : Word) (val : Amount) =>
+    either (fun (z : Unit) => amountOf 0) (fun (z : Unit) => val) (wEq (wAnd v mask) mask)
+def word4Amt : Unit -> Word -> Amount :=
+  fun (u : Unit) (v : Word) =>
+    amAddMod (amAddMod (wordBitAmt unit v 1w (amountOf 1)) (wordBitAmt unit v 2w (amountOf 2)))
+      (amAddMod (wordBitAmt unit v 4w (amountOf 4)) (wordBitAmt unit v 8w (amountOf 8)))
+def phaseHi : Word -> Word -> Fe -> Word :=
+  fun (bLo bHi : Word) (sec : Fe) =>
+    (fun (neg : Fe) =>
+      either
+        (fun (u : Unit) =>
+          (fun (s : Prod Word Word) => wSub (wSub bHi (fe1 sec)) (second s)) (feSbb bLo (fe0 sec) 0w))
+        (fun (u : Unit) =>
+          (fun (a : Prod Word Word) => wAdd (wAdd bHi (fe1 neg)) (second a)) (feAdc bLo (fe0 neg) 0w))
+        (feLt neg sec))
+      (feSub frMod feZero sec)
+def step4 : Unit -> Amount -> Nat -> Amount :=
+  fun (u : Unit) (acc : Amount) (b : Nat) =>
+    (fun (d : Amount) => amAddMod (amAddMod d d) (amountOf b)) (amAddMod acc acc)
+def blkOk4 : Unit -> Nat -> Nat -> Nat -> Nat -> Sum Unit Unit :=
+  fun (u : Unit) (a b c d : Nat) =>
+    sAnd (sAnd (amLe (amountOf a) (amountOf 3)) (amLe (amountOf b) (amountOf 3)))
+      (sAnd (amLe (amountOf c) (amountOf 3)) (amLe (amountOf d) (amountOf 3)))
+def sealDigest : Unit -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Fe :=
+  fun (u : Unit) (at dm tk ht am to nf ddm dtk fl ok out : Nat) =>
+    dgSealSettle (heightOf at)
+      (attestationOf (domainOf dm) (tokenOf tk) (heightOf ht) (amountOf am)
+        (commitmentOf to) (nullifierOf nf) (domainOf ddm) (tokenOf dtk) (amountOf fl))
+      (dgSealOutput (amBit (amountOf ok)) (amountOf out))
+def sealOkOut : Unit -> Nat -> Nat -> Sum Unit Unit :=
+  fun (u : Unit) (ok out : Nat) =>
+    sAnd (amLe (amountOf ok) (amountOf 1)) (sOr (amBit (amountOf ok)) (amEq (amountOf out) (amountOf 0)))
+
+-- 1. Share relation stub shStubT (32 Word -> Amount, 2 out words).
+def sealShareW : (h0 h1 h2 h3 h4 h5 h6 h7 i0 i1 i2 i3 i4 i5 i6 i7 c0 c1 c2 c3 c4 c5 c6 c7 w0 w1 w2 w3 w4 w5 w6 w7 : Word) -> Amount :=
+  fun (h0 h1 h2 h3 h4 h5 h6 h7 i0 i1 i2 i3 i4 i5 i6 i7 c0 c1 c2 c3 c4 c5 c6 c7 w0 w1 w2 w3 w4 w5 w6 w7 : Word) =>
+    (fun (hid idx cm w : Fe) =>
+      sumAmt (sAnd (sAnd (feLt hid (modM frMod)) (feLt idx (modM frMod)))
+        (sAnd (sAnd (feLt cm (modM frMod)) (feLt w (modM frMod))) (shStubT hid idx cm w))))
+      (fe h0 h1 h2 h3 h4 h5 h6 h7) (fe i0 i1 i2 i3 i4 i5 i6 i7)
+      (fe c0 c1 c2 c3 c4 c5 c6 c7) (fe w0 w1 w2 w3 w4 w5 w6 w7)
+
+-- 2. Threshold Lagrange combine at 0 in Fr, signed lift, phase, decode 0..15 (29 Word -> Verdict Amount, 2 out words).
+def sealCombineW : (y00 y01 y02 y03 y04 y05 y06 y07 y10 y11 y12 y13 y14 y15 y16 y17 y20 y21 y22 y23 y24 y25 y26 y27 x0 x1 x2 bLo bHi : Word) -> Verdict Amount :=
+  fun (y00 y01 y02 y03 y04 y05 y06 y07 y10 y11 y12 y13 y14 y15 y16 y17 y20 y21 y22 y23 y24 y25 y26 y27 x0 x1 x2 bLo bHi : Word) =>
+    (fun (y0 y1 y2 : Fe) =>
+      vdCheck Amount
+        (sAnd (sAnd (sAnd (wIn15 x0) (wIn15 x1)) (sAnd (wIn15 x2) (wNeq x0 x1)))
+          (sAnd (sAnd (wNeq x0 x2) (wNeq x1 x2))
+            (sAnd (feLt y0 (modM frMod)) (sAnd (feLt y1 (modM frMod)) (feLt y2 (modM frMod))))))
+        badWitness
+        ((fun (X0 X1 X2 : Fe) =>
+          (fun (a b c : Fe) =>
+            (fun (w0 w1 w2 : Fe) =>
+              (fun (num invD : Fe) =>
+                (fun (dec : Word) =>
+                  vdCheck Amount (wLt dec 16w) badWitness (accept Amount (word4Amt unit dec)))
+                  (wShr (wAdd (phaseHi bLo bHi (feMulC frMod num invD)) 0x04000000w) 27w))
+                (feAdd frMod (feSub frMod (feMulC frMod y0 w0) (feMulC frMod y1 w1)) (feMulC frMod y2 w2))
+                (feMulC frMod (feMulC frMod (invDiff x0 x1) (invDiff x0 x2)) (invDiff x1 x2)))
+              (feMulC frMod (feMulC frMod X1 X2) c)
+              (feMulC frMod (feMulC frMod X0 X2) b)
+              (feMulC frMod (feMulC frMod X0 X1) a))
+            (feSub frMod X0 X1) (feSub frMod X0 X2) (feSub frMod X1 X2))
+          (wFeM x0) (wFeM x1) (wFeM x2)))
+      (fe y00 y01 y02 y03 y04 y05 y06 y07) (fe y10 y11 y12 y13 y14 y15 y16 y17) (fe y20 y21 y22 y23 y24 y25 y26 y27)
+
+-- 3. Spare-partial degree-2 polynomial consistency check in Fr (36 Word -> Amount, 2 out words).
+def sealPolyW : (y00 y01 y02 y03 y04 y05 y06 y07 y10 y11 y12 y13 y14 y15 y16 y17 y20 y21 y22 y23 y24 y25 y26 y27 y30 y31 y32 y33 y34 y35 y36 y37 x0 x1 x2 x3 : Word) -> Amount :=
+  fun (y00 y01 y02 y03 y04 y05 y06 y07 y10 y11 y12 y13 y14 y15 y16 y17 y20 y21 y22 y23 y24 y25 y26 y27 y30 y31 y32 y33 y34 y35 y36 y37 x0 x1 x2 x3 : Word) =>
+    (fun (y0 y1 y2 y3 : Fe) =>
+      sumAmt
+        (sAnd
+          (sAnd (sAnd (sAnd (wIn15 x0) (wIn15 x1)) (sAnd (wIn15 x2) (wIn15 x3)))
+            (sAnd (sAnd (wNeq x0 x1) (wNeq x0 x2)) (sAnd (wNeq x0 x3) (sAnd (wNeq x1 x2) (sAnd (wNeq x1 x3) (wNeq x2 x3))))))
+          (sAnd
+            (sAnd (sAnd (feLt y0 (modM frMod)) (feLt y1 (modM frMod))) (sAnd (feLt y2 (modM frMod)) (feLt y3 (modM frMod))))
+            ((fun (X0 X1 X2 X3 : Fe) =>
+              (fun (a b c z0 z1 z2 : Fe) =>
+                (fun (w0 w1 w2 D : Fe) =>
+                  feEq
+                    (feAdd frMod (feSub frMod (feMulC frMod y0 w0) (feMulC frMod y1 w1)) (feMulC frMod y2 w2))
+                    (feMulC frMod y3 D))
+                  (feMulC frMod (feMulC frMod z1 z2) c)
+                  (feMulC frMod (feMulC frMod z0 z2) b)
+                  (feMulC frMod (feMulC frMod z0 z1) a)
+                  (feMulC frMod (feMulC frMod a b) c))
+                (feSub frMod X0 X1) (feSub frMod X0 X2) (feSub frMod X1 X2)
+                (feSub frMod X3 X0) (feSub frMod X3 X1) (feSub frMod X3 X2))
+              (wFeM x0) (wFeM x1) (wFeM x2) (wFeM x3)))))
+      (fe y00 y01 y02 y03 y04 y05 y06 y07) (fe y10 y11 y12 y13 y14 y15 y16 y17)
+      (fe y20 y21 y22 y23 y24 y25 y26 y27) (fe y30 y31 y32 y33 y34 y35 y36 y37)
+
+-- 4. Pack 32 radix-4 blocks (0..3) into a 64-bit masked Amount (32 Nat -> Verdict Amount, 2 out words).
+def sealPackW : (b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 b17 b18 b19 b20 b21 b22 b23 b24 b25 b26 b27 b28 b29 b30 b31 : Nat) -> Verdict Amount :=
+  fun (b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 b17 b18 b19 b20 b21 b22 b23 b24 b25 b26 b27 b28 b29 b30 b31 : Nat) =>
+    vdCheck Amount
+      (sAnd
+        (sAnd (sAnd (blkOk4 unit b0 b1 b2 b3) (blkOk4 unit b4 b5 b6 b7))
+          (sAnd (blkOk4 unit b8 b9 b10 b11) (blkOk4 unit b12 b13 b14 b15)))
+        (sAnd (sAnd (blkOk4 unit b16 b17 b18 b19) (blkOk4 unit b20 b21 b22 b23))
+          (sAnd (blkOk4 unit b24 b25 b26 b27) (blkOk4 unit b28 b29 b30 b31))))
+      badWitness
+      (accept Amount
+        (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit
+        (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit
+        (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit
+        (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (step4 unit (amountOf b31)
+          b30) b29) b28) b27) b26) b25) b24) b23)
+          b22) b21) b20) b19) b18) b17) b16) b15)
+          b14) b13) b12) b11) b10) b9) b8) b7)
+          b6) b5) b4) b3) b2) b1) b0))
+
+-- 5. Public settlement checks (slpMatch, OI-17 slmDueTest, unmask mod 2^64, AssetFlow; 18 Nat -> Verdict AssetFlow, 7 out words).
+def sealFlowW : (psDm psTk pdDm pdTk atDm atTk atDstDm atDstTk atAmt at due ok m r0 r1 r2 r3 r4 : Nat) -> Verdict AssetFlow :=
+  fun (psDm psTk pdDm pdTk atDm atTk atDstDm atDstTk atAmt at due ok m r0 r1 r2 r3 r4 : Nat) =>
+    vdCheck AssetFlow
+      (sAnd (sAnd (dmEq (domainOf psDm) (domainOf atDm)) (tkEq (tokenOf psTk) (tokenOf atTk)))
+        (sAnd (dmEq (domainOf pdDm) (domainOf atDstDm)) (tkEq (tokenOf pdTk) (tokenOf atDstTk))))
+      badWitness
+      (vdCheck AssetFlow (slmDueTest (heightOf due) (heightOf at)) stale
+        (vdCheck AssetFlow (amLe (amountOf ok) (amountOf 1)) badWitness
+          ((fun (unmasked : Amount) =>
+            elim (fun (k : Sum Unit Unit) => Verdict AssetFlow)
+              (fun (u : Unit) =>
+                accept AssetFlow (assetFlowOf (domainOf psDm) (tokenOf psTk) (amountOf 0) (domainOf pdDm) (tokenOf pdTk) (amountOf 0)))
+              (fun (u : Unit) =>
+                accept AssetFlow (assetFlowOf (domainOf psDm) (tokenOf psTk) (amountOf atAmt) (domainOf pdDm) (tokenOf pdTk) unmasked))
+              (amBit (amountOf ok)))
+            (amSubMod (amountOf m)
+              (amAddMod (amountOf r0) (amAddMod (amountOf r1) (amAddMod (amountOf r2) (amAddMod (amountOf r3) (amountOf r4)))))))))
+
+-- 6. Certified settlement message: mpcMsg run (dgSealSettle at att (dgSealOutput ok out)) (13 Nat -> Verdict Fe, 9 out words).
+def sealMsgW : (run at dm tk ht am to nf ddm dtk fl ok out : Nat) -> Verdict Fe :=
+  fun (run at dm tk ht am to nf ddm dtk fl ok out : Nat) =>
+    vdCheck Fe (sealOkOut unit ok out) badWitness
+      (accept Fe (mpcMsg (heightOf run) (sealDigest unit at dm tk ht am to nf ddm dtk fl ok out)))
+
+-- 7. Single-signer Schnorr check over BN254 G1 + poseidon2 (48 Word -> Amount, 2 out words).
+def sealSigW : (px0 px1 px2 px3 px4 px5 px6 px7 py0 py1 py2 py3 py4 py5 py6 py7 rx0 rx1 rx2 rx3 rx4 rx5 rx6 rx7 ry0 ry1 ry2 ry3 ry4 ry5 ry6 ry7 s0 s1 s2 s3 s4 s5 s6 s7 m0 m1 m2 m3 m4 m5 m6 m7 : Word) -> Amount :=
+  fun (px0 px1 px2 px3 px4 px5 px6 px7 py0 py1 py2 py3 py4 py5 py6 py7 rx0 rx1 rx2 rx3 rx4 rx5 rx6 rx7 ry0 ry1 ry2 ry3 ry4 ry5 ry6 ry7 s0 s1 s2 s3 s4 s5 s6 s7 m0 m1 m2 m3 m4 m5 m6 m7 : Word) =>
+    (fun (msg : Fe) =>
+      sumAmt (sAnd (feLt msg (modM frMod))
+        (schnorrCheck
+          (pt1 (fe px0 px1 px2 px3 px4 px5 px6 px7) (fe py0 py1 py2 py3 py4 py5 py6 py7))
+          (pt1 (fe rx0 rx1 rx2 rx3 rx4 rx5 rx6 rx7) (fe ry0 ry1 ry2 ry3 ry4 ry5 ry6 ry7))
+          (fe s0 s1 s2 s3 s4 s5 s6 s7) msg)))
+      (fe m0 m1 m2 m3 m4 m5 m6 m7)
+
+-- 8. Threshold certificate check for replay (14 Nat + Members + Sigs -> Amount, 2 out words).
+def sealCertW : (t run at dm tk ht am to nf ddm dtk fl ok out : Nat) -> (m : Members) -> (c : Sigs) -> Amount :=
+  fun (t run at dm tk ht am to nf ddm dtk fl ok out : Nat) (m : Members) (c : Sigs) =>
+    sumAmt
+      (sAnd (htLe tMin (heightOf t))
+        (sAnd (sealOkOut unit ok out)
+          (mpcCert m (heightOf t) (heightOf run) (sealDigest unit at dm tk ht am to nf ddm dtk fl ok out) c)))

@@ -11,11 +11,12 @@ SRC = src/main.c $(FRONT) $(TARGET)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 NOTRAP_TOOL = test/notraptool.c
-# The crypto layer (S8b, S14): C oracles of test/cryptotool.c and test/t3tool.c.
-# langc, t4tool, wrktool and pontoond do not link it; only build/cryptotool and build/t3tool do.
+# The crypto layer (S8b, S14, S14b2): C oracles of test/cryptotool.c, test/t3tool.c and test/sealworker.c.
+# langc, t4tool, wrktool and pontoond do not link it; only build/cryptotool, build/t3tool and build/sealworker do.
 CRYPTO = src/crypto/u256.c src/crypto/bn254.c src/crypto/keccak.c src/crypto/poseidon.c
 CRYPTO_TOOL = test/cryptotool.c $(CRYPTO)
 T3_TOOL = test/t3tool.c src/front/t3.c src/front/base.c src/crypto/tfhe.c src/crypto/bn254.c src/crypto/u256.c src/crypto/keccak.c
+SEAL_WORKER = test/sealworker.c src/front/t3.c src/front/base.c src/crypto/tfhe.c $(CRYPTO)
 T4_TOOL = test/t4tool.c
 WRK_TOOL = test/wrktool.c
 MEMBER_RUN = test/memberrun.c
@@ -26,7 +27,7 @@ HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/pontoond/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/t4tool build/wrktool build/memberrun build/pontoond build/pontoond-test
+build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/pontoond build/pontoond-test
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -55,6 +56,10 @@ build/t3tool: $(T3_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/t3tool $(T3_TOOL) -lm
 
+build/sealworker: $(SEAL_WORKER) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/sealworker $(SEAL_WORKER) -lm
+
 build/t4tool: $(T4_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/t4tool $(T4_TOOL)
@@ -82,13 +87,14 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)
 	$(CC) $(CLANG_FLAGS) $(CRYPTO_TOOL)
 	$(CC) $(CLANG_FLAGS) $(T3_TOOL)
+	$(CC) $(CLANG_FLAGS) $(SEAL_WORKER)
 	$(CC) $(CLANG_FLAGS) $(T4_TOOL)
 	$(CC) $(CLANG_FLAGS) $(WRK_TOOL)
 	$(CC) $(CLANG_FLAGS) $(MEMBER_RUN)
 	$(CC) $(CLANG_FLAGS) $(PONTOOND)
 	$(CC) $(CLANG_FLAGS) test/pontoond/host.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/t4tool build/wrktool build/memberrun build/pontoond build/pontoond-test check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/pontoond build/pontoond-test check-clang
 	build/pontoond-test
 	sh test/gate.sh
 	sh test/review.sh

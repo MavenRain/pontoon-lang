@@ -66,6 +66,32 @@ T3Dag *t3_dag_build(const char *name, uint64_t bps, uint32_t depth_bound, Diag *
 void t3_dag_stats(const T3Dag *dag, T3Stats *stats);
 int t3_dag_eval(const T3Dag *dag, const T3SwapIn *in, T3SwapOut *out);
 int t3_dag_eval_mask(const T3Dag *dag, uint64_t c, uint64_t r, uint64_t *m_out);
+
+/* Read-only DAG accessors (S14b2, Q-S14b2-1 (a)). A and B are the input node
+   ids of node IDX, or -1 when the node does not use that input. IMM is the
+   constant of a TRIVIAL node, the factor of a SCALE node and the T3LutId of
+   a PBS node, else 0. A NULL DAG or an IDX that is not less than
+   t3_dag_node_count reads as the trivial zero node (T3_OP_TRIVIAL,
+   A = B = -1, IMM = 0). The two mask functions copy the node ids of the
+   T3_AMOUNT_BLOCKS input blocks (C and R) and output blocks (M) of the
+   `mask` circuit. They return 1 ok, 0 on a NULL argument or a DAG that is
+   not the `mask` circuit. */
+typedef enum {
+  T3_OP_TRIVIAL = 0,
+  T3_OP_IN = 1,
+  T3_OP_ADD = 2,
+  T3_OP_SCALE = 3,
+  T3_OP_PBS = 4
+} T3NodeOp;
+
+uint32_t t3_dag_node_count(const T3Dag *dag);
+T3NodeOp t3_dag_node_op(const T3Dag *dag, uint32_t idx);
+int32_t t3_dag_node_a(const T3Dag *dag, uint32_t idx);
+int32_t t3_dag_node_b(const T3Dag *dag, uint32_t idx);
+uint8_t t3_dag_node_imm(const T3Dag *dag, uint32_t idx);
+int t3_dag_mask_inputs(const T3Dag *dag, int32_t c_nodes[T3_AMOUNT_BLOCKS],
+                       int32_t r_nodes[T3_AMOUNT_BLOCKS]);
+int t3_dag_mask_outputs(const T3Dag *dag, int32_t m_nodes[T3_AMOUNT_BLOCKS]);
 void t3_dag_free(T3Dag *dag);
 
 #endif

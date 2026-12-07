@@ -766,6 +766,52 @@ int t3_dag_eval_mask(const T3Dag *dag, uint64_t c, uint64_t r, uint64_t *m_out) 
   return 1;
 }
 
+/* Read-only accessors (contract in t3.h). */
+uint32_t t3_dag_node_count(const T3Dag *dag) {
+  return dag != NULL ? dag->n : 0u;
+}
+
+T3NodeOp t3_dag_node_op(const T3Dag *dag, uint32_t idx) {
+  if (dag == NULL || idx >= dag->n) return T3_OP_TRIVIAL;
+  switch (dag->nodes[idx].op) {
+    case RN_TRIVIAL: return T3_OP_TRIVIAL;
+    case RN_IN:      return T3_OP_IN;
+    case RN_ADD:     return T3_OP_ADD;
+    case RN_SCALE:   return T3_OP_SCALE;
+    case RN_PBS:     return T3_OP_PBS;
+  }
+  return T3_OP_TRIVIAL;
+}
+
+int32_t t3_dag_node_a(const T3Dag *dag, uint32_t idx) {
+  if (dag == NULL || idx >= dag->n) return -1;
+  return dag->nodes[idx].a;
+}
+
+int32_t t3_dag_node_b(const T3Dag *dag, uint32_t idx) {
+  if (dag == NULL || idx >= dag->n) return -1;
+  return dag->nodes[idx].b;
+}
+
+uint8_t t3_dag_node_imm(const T3Dag *dag, uint32_t idx) {
+  if (dag == NULL || idx >= dag->n) return 0u;
+  return dag->nodes[idx].imm;
+}
+
+int t3_dag_mask_inputs(const T3Dag *dag, int32_t c_nodes[T3_AMOUNT_BLOCKS],
+                       int32_t r_nodes[T3_AMOUNT_BLOCKS]) {
+  if (dag == NULL || dag->circ != T3_CIRC_MASK || c_nodes == NULL || r_nodes == NULL) return 0;
+  memcpy(c_nodes, dag->asset, sizeof dag->asset);
+  memcpy(r_nodes, dag->mask_r, sizeof dag->mask_r);
+  return 1;
+}
+
+int t3_dag_mask_outputs(const T3Dag *dag, int32_t m_nodes[T3_AMOUNT_BLOCKS]) {
+  if (dag == NULL || dag->circ != T3_CIRC_MASK || m_nodes == NULL) return 0;
+  memcpy(m_nodes, dag->out_mask, sizeof dag->out_mask);
+  return 1;
+}
+
 void t3_dag_free(T3Dag *dag) { if (dag != NULL) { free(dag->nodes); free(dag); } }
 
 /* Text IR (.t3), JSON manifest (.json), and serialized directory writes. */

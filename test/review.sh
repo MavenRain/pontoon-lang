@@ -73,19 +73,19 @@ case "$(cat "$tmp/err")" in
   'langc: EVAL_ARGS:'*) ;;
   *) exit 1 ;;
 esac
-# S11/S14/S14b/S15/S15b (Q-S0-25 (b), Q-S1-1 (a)): pontoond must have zero crypto/TFHE/T4/WRK
-# code, zero crypto/TFHE/T4/WRK link inputs, zero crypto/TFHE/T4/WRK symbols and zero default arms.
-if rg -q -i 'crypto|u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|t3_dag_eval_mask|maskDec|sealSettle|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool' src/pontoond; then
+# S11/S14/S14b/S14b2/S15/S15b (Q-S0-25 (b), Q-S1-1 (a)): pontoond must have zero crypto/TFHE/T4/WRK/sealworker
+# code, zero such link inputs, zero such symbols and zero default arms.
+if rg -q -i 'crypto|u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|t3_dag_eval_mask|maskDec|sealSettle|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool|sealworker|seal_worker' src/pontoond; then
   echo 'FAIL review: crypto, TFHE, T4 or WRK reference found in src/pontoond' >&2
   exit 1
 fi
-if awk '/^[[:space:]]*#/ { next } /^[[:space:]]*PONTOOND[A-Za-z0-9_]*[[:space:]]*[:+?]?=/ { print; next } /^build\/pontoond[[:space:]]*:/ { in_p=1; print; next } in_p && /^\t/ { print; next } { in_p=0 }' Makefile | rg -q -i 'crypto|src/crypto|tfhe|t3_tool|t4_tool|wrk_tool|t3\.c|t4\.c|wrk\.c|wrktool'; then
+if awk '/^[[:space:]]*#/ { next } /^[[:space:]]*PONTOOND[A-Za-z0-9_]*[[:space:]]*[:+?]?=/ { print; next } /^build\/pontoond[[:space:]]*:/ { in_p=1; print; next } in_p && /^\t/ { print; next } { in_p=0 }' Makefile | rg -q -i 'crypto|src/crypto|tfhe|t3_tool|t4_tool|wrk_tool|t3\.c|t4\.c|wrk\.c|wrktool|sealworker|seal_worker'; then
   echo 'FAIL review: Makefile links crypto, TFHE, T4 or WRK into pontoond' >&2
   exit 1
 fi
 syms=$(nm build/pontoond | awk '!(NF >= 3 && $2 == "a")')
 test -n "$syms"
-if printf '%s\n' "$syms" | rg -q -i 'u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|crypto|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|t3_dag_eval_mask|maskDec|sealSettle|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool'; then
+if printf '%s\n' "$syms" | rg -q -i 'u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|crypto|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|t3_dag_eval_mask|maskDec|sealSettle|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool|sealworker|seal_worker'; then
   echo 'FAIL review: crypto, TFHE, T4 or WRK symbol found in build/pontoond' >&2
   exit 1
 fi
@@ -104,6 +104,26 @@ if printf '%s\n' "$syms" | rg -q ' _?(rand|rand_r|srand|random|srandom|srandomde
 fi
 if ! printf '%s\n' "$syms" | rg -q ' _?getentropy(@[^[:space:]]*|\$[^[:space:]]*)?$'; then
   echo 'FAIL review: getentropy symbol missing from build/pontoond' >&2
+  exit 1
+fi
+# S14b2 (Q-S14b2-1 (a)): build/sealworker stays isolated. The pontoond rows above
+# ban its names. langc must have zero sealworker, TFHE and crypto link inputs and
+# zero such symbols. The link lines must be found (a renamed variable is a FAIL).
+lmk=$(awk '/^[[:space:]]*#/ { next } /^(SRC|FRONT|TARGET)[[:space:]]*[:+?]?=/ { print; next } /^build\/langc[[:space:]]*:/ { in_l=1; print; next } in_l && /^\t/ { print; next } { in_l=0 }' Makefile)
+if ! printf '%s\n' "$lmk" | rg -q '^SRC[[:space:]]*=.*src/main\.c' \
+   || ! printf '%s\n' "$lmk" | rg -q '^build/langc[[:space:]]*:' \
+   || ! printf '%s\n' "$lmk" | rg -q '^\t.*-o build/langc '; then
+  echo 'FAIL review: langc link lines not found in Makefile' >&2
+  exit 1
+fi
+if printf '%s\n' "$lmk" | rg -q -i 'sealworker|seal_worker|crypto|tfhe|poseidon'; then
+  echo 'FAIL review: Makefile links sealworker, TFHE or crypto into langc' >&2
+  exit 1
+fi
+lsyms=$(nm build/langc | awk '!(NF >= 3 && $2 == "a")')
+test -n "$lsyms"
+if printf '%s\n' "$lsyms" | rg -q -i 'sealworker|seal_worker|tfhe_|poseidon_'; then
+  echo 'FAIL review: sealworker, TFHE or Poseidon symbol found in build/langc' >&2
   exit 1
 fi
 # S14b (Q-S1-8 (a), Q-S4-2 (a), OI-18): guest unmask stays sealed; open has no stray non-law caller.
