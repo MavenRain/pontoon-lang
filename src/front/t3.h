@@ -20,7 +20,10 @@ enum {
 
 typedef enum {
   T3_CIRC_SWAP = 0,
-  T3_CIRC_SWAP_FLOOR = 1
+  T3_CIRC_SWAP_FLOOR = 1,
+  T3_CIRC_SWAP_SEAL = 2,
+  T3_CIRC_SWAP_FLOOR_SEAL = 3,
+  T3_CIRC_MASK = 4
 } T3CircuitId;
 
 typedef enum {
@@ -43,6 +46,7 @@ typedef struct {
 
 typedef struct {
   uint8_t t0_prOk, t1_cap, t2_feeLo, t3_feeHi, t4_sum, t5_prodLo, t6_prodHi, t7_floor, accept;
+  uint64_t out_asset, out_credit;
 } T3SwapOut;
 
 typedef struct T3Dag T3Dag;
@@ -61,6 +65,7 @@ int t3_export(Arena *arena, const Machine *m, const char *name, uint32_t depth_b
 T3Dag *t3_dag_build(const char *name, uint64_t bps, uint32_t depth_bound, Diag *diag);
 void t3_dag_stats(const T3Dag *dag, T3Stats *stats);
 int t3_dag_eval(const T3Dag *dag, const T3SwapIn *in, T3SwapOut *out);
+int t3_dag_eval_mask(const T3Dag *dag, uint64_t c, uint64_t r, uint64_t *m_out);
 void t3_dag_free(T3Dag *dag);
 
 #endif

@@ -2045,6 +2045,39 @@ def ctCheck : Members -> Height -> Statement -> Certificate -> Sum Unit Unit :=
 def mpcMsg : Height -> Fe -> Fe := fun (r : Height) (o : Fe) => hsMsg (natFe 15) (natFe (heightNat r)) o
 def mpcCert : Members -> Height -> Height -> Fe -> Sigs -> Sum Unit Unit :=
   fun (m : Members) (t : Height) (r : Height) (o : Fe) (c : Sigs) => htLe t (ctCount m (mpcMsg r o) c)
+-- Masked threshold decryption (S14b, OI-18, Q-S15-2 (a), Q-S14b-2 (a)).
+-- Wrapping 64-bit Amount add and sub (mod 2^64), matching T3 mask (add64).
+-- maskDec maps a sealed Amount and a committee mask r (from Seed / sdExpand,
+-- law M3) to a Masked pair holding enc((x + r) mod 2^64) and r; unmask
+-- subtracts r mod 2^64 inside Sealed (guests cannot unseal Amount). Law C1
+-- (maskDecOk) proves open homomorphism down to mod-2^64 cancellation (refl
+-- on closed amounts, checked by differential test at the T3/T4 boundary).
+def amAddMod : Amount -> Amount -> Amount :=
+  fun (a b : Amount) =>
+    option (amountOf (natSub (natSub (amountNat a) 1) (natSub 18446744073709551615 (amountNat b))))
+      (fun (s : Amount) => s) (amAdd a b)
+def amSubMod : Amount -> Amount -> Amount :=
+  fun (a b : Amount) =>
+    elim (fun (k : Sum Unit Unit) => Amount)
+      (fun (u : Unit) => amountOf (natSub 18446744073709551615 (natSub (natSub (amountNat b) (amountNat a)) 1)))
+      (fun (u : Unit) => amountOf (natSub (amountNat a) (amountNat b)))
+      (amLe b a)
+family Masked := maskedOf (mkVal : Sealed Amount) (mkMask : Amount)
+def maskDec : Sealed Amount -> Amount -> Masked :=
+  fun (c : Sealed Amount) (r : Amount) =>
+    maskedOf (encMap Amount Amount (fun (x : Amount) => amAddMod x r) c) r
+def unmask : Masked -> Sealed Amount :=
+  fun (m : Masked) =>
+    encMap Amount Amount (fun (v : Amount) => amSubMod v (mkMask m)) (mkVal m)
+law def maskDecOk : (c : Sealed Amount) -> (r : Amount) ->
+  Path Amount (amSubMod (amAddMod (open Amount c) r) r) (open Amount c) ->
+  Path Amount (open Amount (unmask (maskDec c r))) (open Amount c) :=
+  fun (c : Sealed Amount) (r : Amount) =>
+    elim (fun (s : Sealed Amount) =>
+      Path Amount (amSubMod (amAddMod (open Amount s) r) r) (open Amount s) ->
+      Path Amount (open Amount (unmask (maskDec s r))) (open Amount s))
+      (fun (x : Amount) (h : Path Amount (amSubMod (amAddMod x r) r) x) => h)
+      c
 -- The static tests (Q-S0-19 (a), Q-S0-9 (a)). A price is in cents: from 1
 -- ($0.01) to 20 ($0.20). tMin is the floor of the threshold: 2.
 def pcOne : Amount -> Sum Unit Unit := fun (a : Amount) => sAnd (amLe (amountOf 1) a) (amLe a (amountOf 20))
@@ -2357,6 +2390,201 @@ def mpcCertAll : Members -> Height -> Fe -> Sigs -> Sum Unit Unit :=
   fun (m : Members) (r : Height) (o : Fe) (c : Sigs) =>
     sAnd (feLt o (modM frMod))
       ((fun (n : Height) => sAnd (htLe tMin n) (htEq n (ctCount m (mpcMsg r o) c))) (mbDistinct m))
+-- S14b (OI-17, Q-S1-8 (a), Q-S1-9 (a), Q-S14b-2 (a)): sealed reserves,
+-- sealed move state, and batch settlement. Verdicts stay sealed; failed
+-- steps leave sealed state unchanged by branchless select (sealSel);
+-- Reason never opens. Settlement opens ONLY after mpcCert (Q-S1-8 (a)):
+-- one outcome bit per move, the release amount when accepted, and the
+-- asset-side net flow (Q-S1-9 (a)); credit reserves stay Sealed Amount.
+-- OI-17: slmDueOk requires slmAt < slmDue so a move cannot refund before
+-- the batch settles and opens its outcome bit (preserving B5).
+def amBit : Amount -> Sum Unit Unit :=
+  fun (b : Amount) => sNot (amEq b (amountOf 0))
+def amSel : Amount -> Amount -> Amount -> Amount :=
+  fun (b : Amount) (on0 : Amount) (on1 : Amount) =>
+    elim (fun (k : Sum Unit Unit) => Amount) (fun (u : Unit) => on0) (fun (u : Unit) => on1) (amBit b)
+def sealSel : Sealed Amount -> Sealed Amount -> Sealed Amount -> Sealed Amount :=
+  fun (b : Sealed Amount) (on0 : Sealed Amount) (on1 : Sealed Amount) =>
+    encBind Amount Amount b (fun (f : Amount) =>
+      encBind Amount Amount on0 (fun (v0 : Amount) =>
+        encMap Amount Amount (fun (v1 : Amount) => amSel f v0 v1) on1))
+family SealPool := sealPoolOf (slpDomain : Domain) (slpToken : Token) (slpAsset : Sealed Amount) (slpCredit : Sealed Amount) (slpShares : Shares)
+def sealPoolStep : SealPool -> Sealed Amount -> Sealed Amount -> Sealed Amount -> SealPool :=
+  fun (p : SealPool) (acc : Sealed Amount) (na : Sealed Amount) (nc : Sealed Amount) =>
+    sealPoolOf (slpDomain p) (slpToken p) (sealSel acc (slpAsset p) na) (sealSel acc (slpCredit p) nc) (slpShares p)
+def slmDueTest : Height -> Height -> Sum Unit Unit :=
+  fun (due : Height) (at : Height) => sNot (htLe due at)
+family SealMove := sealMoveOf (slmAtt : Attestation) (slmQuoted : Sealed Amount) (slmOut : Sealed Amount) (slmDue : Height) (slmAt : Height) (slmDueOk : Path (Sum Unit Unit) (slmDueTest slmDue slmAt) (inr unit))
+def sealEnter : Move -> Height -> Verdict SealMove :=
+  fun (m : Move) (at : Height) =>
+    vdCheck SealMove (qtT1 m) badState
+      (vdWith SealMove (slmDueTest (mvDue m) at) stale
+        (fun (h : Path (Sum Unit Unit) (slmDueTest (mvDue m) at) (inr unit)) =>
+          accept SealMove (sealMoveOf (mvAtt m) (seal Amount (amountOf 0)) (seal Amount (amountOf 0)) (mvDue m) at h)))
+def sealMoveStep : SealMove -> Sealed Amount -> Sealed Amount -> SealMove :=
+  fun (m : SealMove) (acc : Sealed Amount) (out : Sealed Amount) =>
+    sealMoveOf (slmAtt m)
+      (sealSel acc (slmQuoted m) (seal Amount (amountOf 1)))
+      (sealSel acc (slmOut m) out)
+      (slmDue m) (slmAt m) (slmDueOk m)
+family SealOutcome := sealOutcomeOf (sloMove : Move) (sloAccepted : Sum Unit Unit) (sloRelease : Option Release)
+family AssetFlow := assetFlowOf (safSrcDomain : Domain) (safSrcToken : Token) (safSrcIn : Amount) (safDstDomain : Domain) (safDstToken : Token) (safDstOut : Amount)
+family SealSettle := sealSettleOf (slsAt : Height) (slsSrc : SealPool) (slsDst : SealPool) (slsFlow : AssetFlow) (slsOutcome : SealOutcome)
+-- The output digest commits to the public outcome and the actual release amount.
+-- A refused move has no release, so its canonical amount is zero.
+def dgSealOutput : Sum Unit Unit -> Amount -> Fe :=
+  fun (ok : Sum Unit Unit) (out : Amount) => hsMsg (natFe 17) (dgSum ok) (dgAm out)
+def dgSealSettle : Height -> Attestation -> Fe -> Fe :=
+  fun (at : Height) (a : Attestation) (o : Fe) =>
+    dgStep (dgStep (dgStep (dgStep (dgStep
+      (hsMsg (natFe 16) (dgHt at) (dgNf (atNull a)))
+      (dgDm (atDomain a)) (dgTk (atToken a)))
+      (dgHt (atHeight a)) (dgAm (atAmount a)))
+      (dgCmt (atTo a)) (dgDm (atDstDomain a)))
+      (dgTk (atDstToken a)) (dgAm (atFloor a)))
+      (feToMont frMod o) feZero
+def slpMatch : SealPool -> SealPool -> Attestation -> Sum Unit Unit :=
+  fun (ps : SealPool) (pd : SealPool) (a : Attestation) =>
+    sAnd (sAnd (dmEq (slpDomain ps) (atDomain a)) (tkEq (slpToken ps) (atToken a)))
+      (sAnd (dmEq (slpDomain pd) (atDstDomain a)) (tkEq (slpToken pd) (atDstToken a)))
+def sealSettleVal : SealPool -> SealPool -> SealMove -> Sum Unit Unit -> Amount -> SealSettle :=
+  fun (ps : SealPool) (pd : SealPool) (m : SealMove) (ok : Sum Unit Unit) (out : Amount) =>
+    elim (fun (k : Sum Unit Unit) => SealSettle)
+      (fun (u : Unit) =>
+        sealSettleOf (slmAt m) ps pd
+          (assetFlowOf (slpDomain ps) (slpToken ps) (amountOf 0) (slpDomain pd) (slpToken pd) (amountOf 0))
+          (sealOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo none))
+      (fun (u : Unit) =>
+        sealSettleOf (slmAt m) ps pd
+          (assetFlowOf (slpDomain ps) (slpToken ps) (atAmount (slmAtt m)) (slpDomain pd) (slpToken pd) out)
+          (sealOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes (some (rlRel (slmAtt m) out))))
+      ok
+def sealGuard : Sum Unit Unit -> Reason -> (Unit -> Verdict SealSettle) -> Verdict SealSettle :=
+  fun (ok : Sum Unit Unit) (why : Reason) (next : Unit -> Verdict SealSettle) =>
+    elim (fun (k : Sum Unit Unit) => Verdict SealSettle)
+      (fun (u : Unit) => reject SealSettle why) (fun (u : Unit) => next unit) ok
+def sealReleaseAmount : Sum Unit Unit -> (Unit -> Amount) -> Amount :=
+  fun (ok : Sum Unit Unit) (out : Unit -> Amount) =>
+    elim (fun (k : Sum Unit Unit) => Amount) (fun (u : Unit) => amountOf 0) out ok
+def sealSettleFinish : Fe -> SealPool -> SealPool -> SealMove -> Sum Unit Unit -> (Unit -> Amount) -> Verdict SealSettle :=
+  fun (o : Fe) (ps : SealPool) (pd : SealPool) (m : SealMove) (ok : Sum Unit Unit) (releaseAmount : Unit -> Amount) =>
+    (fun (out : Amount) =>
+      vdCheck SealSettle (feEq o (dgSealOutput ok out)) badCert
+        (accept SealSettle (sealSettleVal ps pd m ok out)))
+      (sealReleaseAmount ok releaseAmount)
+def sealSettle : Params -> Height -> Fe -> Sigs -> SealPool -> SealPool -> SealMove -> Verdict SealSettle :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (m : SealMove) =>
+    sealGuard (mpcCert (pmMembers p) (pmT p) run (dgSealSettle (slmAt m) (slmAtt m) o) sigs) badCert
+      (fun (u : Unit) => sealGuard (slpMatch ps pd (slmAtt m)) badWitness
+        (fun (v : Unit) => sealSettleFinish o ps pd m
+          (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m))))
+-- Laws of sealed select, OI-17 refund deadline, and sealed settlement
+-- (plain Path defs so domain_law_defs stays at 69 per Q-S14b-2 (a)).
+def sCode : Sum Unit Unit -> Type 0 :=
+  fun (s : Sum Unit Unit) => elim (fun (t : Sum Unit Unit) => Type 0) (fun (u : Unit) => Unit) (fun (u : Unit) => Empty) s
+def sNoConf : Path (Sum Unit Unit) (inl unit) (inr unit) -> Empty :=
+  fun (h : Path (Sum Unit Unit) (inl unit) (inr unit)) => transport Unit Empty (cong sCode h) unit
+def sNotYes : (x : Sum Unit Unit) -> Path (Sum Unit Unit) (sNot x) (inr unit) -> Path (Sum Unit Unit) x (inl unit) :=
+  fun (x : Sum Unit Unit) =>
+    elim (fun (k : Sum Unit Unit) => Path (Sum Unit Unit) (sNot k) (inr unit) -> Path (Sum Unit Unit) k (inl unit))
+      (fun (u : Unit) => elim (fun (t : Unit) => Path (Sum Unit Unit) (sNot (inl t)) (inr unit) -> Path (Sum Unit Unit) (inl t) (inl unit)) (fun (h : Path (Sum Unit Unit) (inr unit) (inr unit)) => refl) u)
+      (fun (u : Unit) (h : Path (Sum Unit Unit) (inl unit) (inr unit)) => emptyElim (Path (Sum Unit Unit) (inr u) (inl unit)) (sNoConf h))
+      x
+def sealDueNoRefund : (m : SealMove) -> Path (Verdict MoveEnd) (refund (moveOf (slmAtt m) mvAttested (slmDue m)) (slmAt m)) (reject MoveEnd notDue) :=
+  fun (m : SealMove) =>
+    vdBad MoveEnd (htLe (slmDue m) (slmAt m)) notDue (accept MoveEnd (refunded (rfRel (slmAtt m))))
+      (sNotYes (htLe (slmDue m) (slmAt m)) (slmDueOk m))
+def sealSel0 : (on0 : Sealed Amount) -> (on1 : Sealed Amount) -> Path (Sealed Amount) (sealSel (seal Amount (amountOf 0)) on0 on1) on0 :=
+  fun (on0 : Sealed Amount) (on1 : Sealed Amount) =>
+    elim (fun (a : Sealed Amount) => Path (Sealed Amount) (sealSel (seal Amount (amountOf 0)) a on1) a)
+      (fun (v0 : Amount) =>
+        elim (fun (b : Sealed Amount) => Path (Sealed Amount) (sealSel (seal Amount (amountOf 0)) (seal Amount v0) b) (seal Amount v0))
+          (fun (v1 : Amount) => refl) on1)
+      on0
+def sealSel1 : (on0 : Sealed Amount) -> (on1 : Sealed Amount) -> Path (Sealed Amount) (sealSel (seal Amount (amountOf 1)) on0 on1) on1 :=
+  fun (on0 : Sealed Amount) (on1 : Sealed Amount) =>
+    elim (fun (a : Sealed Amount) => Path (Sealed Amount) (sealSel (seal Amount (amountOf 1)) a on1) on1)
+      (fun (v0 : Amount) =>
+        elim (fun (b : Sealed Amount) => Path (Sealed Amount) (sealSel (seal Amount (amountOf 1)) (seal Amount v0) b) b)
+          (fun (v1 : Amount) => refl) on1)
+      on0
+def sealPoolRej : (p : SealPool) -> (na : Sealed Amount) -> (nc : Sealed Amount) -> Path SealPool (sealPoolStep p (seal Amount (amountOf 0)) na nc) p :=
+  fun (p : SealPool) (na : Sealed Amount) (nc : Sealed Amount) =>
+    elim (fun (t : SealPool) => Path SealPool (sealPoolStep t (seal Amount (amountOf 0)) na nc) t)
+      (fun (d : Domain) (k : Token) (a : Sealed Amount) (c : Sealed Amount) (sh : Shares) =>
+        trans SealPool
+          (sealPoolOf d k (sealSel (seal Amount (amountOf 0)) a na) (sealSel (seal Amount (amountOf 0)) c nc) sh)
+          (sealPoolOf d k a (sealSel (seal Amount (amountOf 0)) c nc) sh)
+          (sealPoolOf d k a c sh)
+          (cong (fun (x : Sealed Amount) => sealPoolOf d k x (sealSel (seal Amount (amountOf 0)) c nc) sh) (sealSel0 a na))
+          (cong (fun (y : Sealed Amount) => sealPoolOf d k a y sh) (sealSel0 c nc)))
+      p
+def sealMoveRej : (m : SealMove) -> (out : Sealed Amount) -> Path SealMove (sealMoveStep m (seal Amount (amountOf 0)) out) m :=
+  fun (m : SealMove) (out : Sealed Amount) =>
+    elim (fun (t : SealMove) => Path SealMove (sealMoveStep t (seal Amount (amountOf 0)) out) t)
+      (fun (att : Attestation) (q : Sealed Amount) (o : Sealed Amount) (due : Height) (at : Height) (ok : Path (Sum Unit Unit) (slmDueTest due at) (inr unit)) =>
+        trans SealMove
+          (sealMoveOf att (sealSel (seal Amount (amountOf 0)) q (seal Amount (amountOf 1))) (sealSel (seal Amount (amountOf 0)) o out) due at ok)
+          (sealMoveOf att q (sealSel (seal Amount (amountOf 0)) o out) due at ok)
+          (sealMoveOf att q o due at ok)
+          (cong (fun (x : Sealed Amount) => sealMoveOf att x (sealSel (seal Amount (amountOf 0)) o out) due at ok) (sealSel0 q (seal Amount (amountOf 1))))
+          (cong (fun (y : Sealed Amount) => sealMoveOf att q y due at ok) (sealSel0 o out)))
+      m
+def sealGuardEq : (ok : Sum Unit Unit) -> (why : Reason) -> (next : Unit -> Verdict SealSettle) -> Path (Verdict SealSettle) (vdCheck SealSettle ok why (next unit)) (sealGuard ok why next) :=
+  fun (ok : Sum Unit Unit) (why : Reason) (next : Unit -> Verdict SealSettle) =>
+    elim (fun (k : Sum Unit Unit) => Path (Verdict SealSettle) (vdCheck SealSettle k why (next unit)) (sealGuard k why next))
+      (fun (u : Unit) => refl) (fun (u : Unit) => refl) ok
+def sealGuardAccept : (ok : Sum Unit Unit) -> (why : Reason) -> (next : Unit -> Verdict SealSettle) -> (r : SealSettle) -> Path (Verdict SealSettle) (sealGuard ok why next) (accept SealSettle r) -> Path (Verdict SealSettle) (next unit) (accept SealSettle r) :=
+  fun (ok : Sum Unit Unit) (why : Reason) (next : Unit -> Verdict SealSettle) (r : SealSettle) (h : Path (Verdict SealSettle) (sealGuard ok why next) (accept SealSettle r)) =>
+    vdInvV SealSettle ok why (next unit) r
+      (trans (Verdict SealSettle) (vdCheck SealSettle ok why (next unit)) (sealGuard ok why next) (accept SealSettle r)
+        (sealGuardEq ok why next) h)
+def sealSettleCert : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (m : SealMove) -> (r : SealSettle) -> Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r) -> Path (Sum Unit Unit) (mpcCert (pmMembers p) (pmT p) run (dgSealSettle (slmAt m) (slmAtt m) o) sigs) (inr unit) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (m : SealMove) (r : SealSettle) (h : Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r)) =>
+    (fun (ok : Sum Unit Unit) (next : Unit -> Verdict SealSettle) (hp : Path (Verdict SealSettle) (sealGuard ok badCert next) (accept SealSettle r)) =>
+      vdInvF SealSettle ok badCert (next unit) r
+        (trans (Verdict SealSettle) (vdCheck SealSettle ok badCert (next unit)) (sealGuard ok badCert next) (accept SealSettle r)
+          (sealGuardEq ok badCert next) hp))
+      (mpcCert (pmMembers p) (pmT p) run (dgSealSettle (slmAt m) (slmAtt m) o) sigs)
+      (fun (u : Unit) => sealGuard (slpMatch ps pd (slmAtt m)) badWitness (fun (v : Unit) => sealSettleFinish o ps pd m (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m))))
+      h
+def sealSettleAccepted : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (m : SealMove) -> (r : SealSettle) -> Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r) -> Path SealSettle (sealSettleVal ps pd m (amBit (open Amount (slmQuoted m))) (sealReleaseAmount (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m)))) r :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (m : SealMove) (r : SealSettle) (h : Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r)) =>
+    (fun (ok : Sum Unit Unit) (out : Unit -> Amount)
+         (hp : Path (Verdict SealSettle) (sealSettleFinish o ps pd m ok out) (accept SealSettle r)) =>
+      vdAcc SealSettle (sealSettleVal ps pd m ok (sealReleaseAmount ok out)) r
+        (vdInvV SealSettle (feEq o (dgSealOutput ok (sealReleaseAmount ok out))) badCert
+          (accept SealSettle (sealSettleVal ps pd m ok (sealReleaseAmount ok out))) r hp))
+      (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m))
+      ((fun (next : Unit -> Verdict SealSettle)
+            (hp : Path (Verdict SealSettle) (sealGuard (mpcCert (pmMembers p) (pmT p) run (dgSealSettle (slmAt m) (slmAtt m) o) sigs) badCert
+              (fun (u : Unit) => sealGuard (slpMatch ps pd (slmAtt m)) badWitness next)) (accept SealSettle r)) =>
+          sealGuardAccept (slpMatch ps pd (slmAtt m)) badWitness next r
+            (sealGuardAccept (mpcCert (pmMembers p) (pmT p) run (dgSealSettle (slmAt m) (slmAtt m) o) sigs) badCert
+              (fun (u : Unit) => sealGuard (slpMatch ps pd (slmAtt m)) badWitness next) r hp))
+        (fun (v : Unit) => sealSettleFinish o ps pd m (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m))) h)
+def sealSettleSrc : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (m : SealMove) -> (r : SealSettle) -> Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r) -> Path (Sealed Amount) (slpCredit (slsSrc r)) (slpCredit ps) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (m : SealMove) (r : SealSettle) (h : Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r)) =>
+    (fun (ok : Sum Unit Unit) (out : Amount)
+         (hp : Path SealSettle (sealSettleVal ps pd m ok out) r) =>
+       trans (Sealed Amount) (slpCredit (slsSrc r)) (slpCredit (slsSrc (sealSettleVal ps pd m ok out))) (slpCredit ps)
+         (sym (cong (fun (x : SealSettle) => slpCredit (slsSrc x)) hp))
+         (elim (fun (k : Sum Unit Unit) => Path (Sealed Amount) (slpCredit (slsSrc (sealSettleVal ps pd m k out))) (slpCredit ps))
+           (fun (u : Unit) => refl) (fun (u : Unit) => refl) ok))
+      (amBit (open Amount (slmQuoted m)))
+      (sealReleaseAmount (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m)))
+      (sealSettleAccepted p run o sigs ps pd m r h)
+def sealSettleDst : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (m : SealMove) -> (r : SealSettle) -> Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r) -> Path (Sealed Amount) (slpCredit (slsDst r)) (slpCredit pd) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (m : SealMove) (r : SealSettle) (h : Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r)) =>
+    (fun (ok : Sum Unit Unit) (out : Amount)
+         (hp : Path SealSettle (sealSettleVal ps pd m ok out) r) =>
+       trans (Sealed Amount) (slpCredit (slsDst r)) (slpCredit (slsDst (sealSettleVal ps pd m ok out))) (slpCredit pd)
+         (sym (cong (fun (x : SealSettle) => slpCredit (slsDst x)) hp))
+         (elim (fun (k : Sum Unit Unit) => Path (Sealed Amount) (slpCredit (slsDst (sealSettleVal ps pd m k out))) (slpCredit pd))
+           (fun (u : Unit) => refl) (fun (u : Unit) => refl) ok))
+      (amBit (open Amount (slmQuoted m)))
+      (sealReleaseAmount (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m)))
+      (sealSettleAccepted p run o sigs ps pd m r h)
 -- S15b (Q-S1-2 (a), Q-S15b-1 (a), Q-S15b-2 (a)): WRK authenticated garbling
 -- primitives on Word (ChaCha20 ccBlockOf H/PRG, Karatsuba GF(2^128) MAC mul
 -- mod x^128 + x^7 + x^2 + x + 1, per-row garble/eval, KOS15/LaAND steps and

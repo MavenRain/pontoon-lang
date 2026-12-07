@@ -1,15 +1,16 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S15c (`docs/PLAN.md` section 12). `langc` checks and
-evaluates the domain types and the operations of `design/DESIGN.md`, lowers
-the 10 T1 entries of `domain/t1.lang` to `t1.wasm` and the 19 WRK party entries
-of `domain/wrk.lang` to `wrk.wasm`, emits the T5 static JSON report (`langc
-report`), exports the 6 T2 Noir relation circuits (`langc t2`), exports
-depth-checked T3 Radix-4 TFHE swap circuits (`langc t3`) and exports T4 Bristol
-Fashion circuits (`langc t4`). `pontoond` is the TinyCC C99 host
-(`src/pontoond/`) with its own Wasm interpreter, log replay, T5 runtime JSON
-report (`pontoond replay --json`), and committee TCP member mode (`pontoond
-member`; zero crypto code, zero host imports, `getentropy` only).
+pontoon-lang is at S14b (`docs/PLAN.md` section 12; S14b2 is next). `langc`
+checks and evaluates the domain types and the operations of `design/DESIGN.md`,
+lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm` and the 19 WRK party
+entries of `domain/wrk.lang` to `wrk.wasm`, emits the T5 static JSON report
+(`langc report`), exports the 6 T2 Noir relation circuits (`langc t2`), exports
+depth-checked T3 Radix-4 TFHE circuits (`langc t3`: `swap`, `swap-floor`,
+`swap-seal`, `swap-floor-seal`, `mask`) and exports T4 Bristol Fashion circuits
+(`langc t4`). `pontoond` is the TinyCC C99 host (`src/pontoond/`) with its own
+Wasm interpreter, log replay, T5 runtime JSON report (`pontoond replay
+--json`), and committee TCP member mode (`pontoond member`; zero crypto code,
+zero host imports, `getentropy` only).
 
 ## When to use it
 
@@ -49,9 +50,10 @@ sibling languages for other jobs.
   checked against the DL `dg*` definitions and globals (`main.nr` on stdout,
   or `DIR/main.nr` and `DIR/Nargo.toml` under `-o DIR`; exit 0/1/2).
 - `build/langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG`: exports a
-  depth-checked T3 Radix-4 TFHE circuit (`swap` or `swap-floor`, static PBS
-  depth bound 40) checked against DL swap/floor definitions (`NAME.t3` on
-  stdout, or `DIR/NAME.t3` and `DIR/NAME.json` under `-o DIR`; exit 0/1/2).
+  depth-checked T3 Radix-4 TFHE circuit (`swap`, `swap-floor`, `swap-seal`,
+  `swap-floor-seal`, or `mask`, static PBS depth bound 40) checked against DL
+  swap/floor/sealed-select/mask definitions (`NAME.t3` on stdout, or
+  `DIR/NAME.t3` and `DIR/NAME.json` under `-o DIR`; exit 0/1/2).
 - `build/langc [--kit] t4 [-o DIR] NAME PROG`: exports a pure `{AND, XOR,
   INV}` Bristol Fashion circuit (`quote`, `quote-leg`, or `tally`) for WRK
   authenticated garbling, checked against DL quote/governance definitions

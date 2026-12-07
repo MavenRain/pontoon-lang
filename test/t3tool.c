@@ -1,11 +1,13 @@
-/* S14 T3 verification harness (`build/t3tool`):
-   1. Full 64/128-bit Radix-4 DAG differential parity (swap + swap-floor, 22
-      vectors) against clear C reference + static depth/noise refusal checks.
-   2. Real 128-bit CGGI TFHE ciphertext verification of core T3 Radix-4 LUTs
-      at max_val=15, max_noise=5 (5:2 compressor, 5-way AND, CMP/MERGE/LE/LT,
-      and full 4x4->8 multiply 15 * 15 = 225).
+/* S14 + S14b T3 verification harness (`build/t3tool`):
+   1. Full 64/128-bit Radix-4 DAG differential parity (swap, swap-floor,
+      swap-seal, swap-floor-seal on 22 vectors; mask on 10 vectors) against
+      clear C reference + static depth/noise/API refusal checks.
+   2. Real 128-bit CGGI TFHE ciphertext verification of T3 Radix-4 LUTs at
+      max_val=15, max_noise=5 (5:2 compressor, 5-way AND, CMP/MERGE/LE/LT,
+      4x4->8 multiply, mux64 select LUTs, and 8-bit Sklansky mask add).
    3. (n=5, t=2) Shamir LWE threshold decryption-share check over BN254 Fr
-      (10/10 3-of-5 subsets + 5-of-5 + signed flood noise + 7 refusal rows). */
+      plus law C1 differential `unmask (maskDec c r) == open c` on real
+      encrypted blocks (with tampered-share and wrong-mask refusal rows). */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,13 +40,14 @@ static int u128_add_ok(U128 a, U128 b, U128 *out) {
 static int u128_le(U128 a, U128 b) { return a.hi < b.hi || (a.hi == b.hi && a.lo <= b.lo); }
 static int u128_lt(U128 a, U128 b) { return a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo); }
 
-static T3SwapOut ref_swap(const T3SwapIn *in, uint64_t bps, int with_floor) {
+static T3SwapOut ref_swap(const T3SwapIn *in, uint64_t bps, int with_floor, int is_seal) {
   uint64_t x = (in->side & 1u) == 0u ? in->asset : in->credit;
   uint64_t y = (in->side & 1u) == 0u ? in->credit : in->asset;
   uint64_t s1 = 0u, s4 = 0u, xe = 0u;
   U128 eb = u64_mul_w(in->e, bps), dxg = u64_mul_w(in->dx, in->g), wb, ebb;
   U128 xy = u64_mul_w(x, y), xey2, wxe, xyxe;
   T3SwapOut r;
+  memset(&r, 0, sizeof r);
   wb.lo = bps; wb.hi = 0u;
   r.t0_prOk = (uint8_t)(in->g <= bps);
   r.t1_cap = (uint8_t)(u64_add_ok(x, in->dx, &s1) && s1 <= in->cap);
@@ -59,10 +62,19 @@ static T3SwapOut ref_swap(const T3SwapIn *in, uint64_t bps, int with_floor) {
   r.t7_floor = with_floor ? (uint8_t)(in->floor_v <= in->dy) : 1u;
   r.accept = (uint8_t)(r.t0_prOk && r.t1_cap && r.t2_feeLo && r.t3_feeHi &&
                        r.t4_sum && r.t5_prodLo && r.t6_prodHi && r.t7_floor);
+  if (is_seal) {
+    if (r.accept) {
+      r.out_asset = (in->side & 1u) == 0u ? s1 : in->y2;
+      r.out_credit = (in->side & 1u) == 0u ? in->y2 : s1;
+    } else {
+      r.out_asset = in->asset;
+      r.out_credit = in->credit;
+    }
+  }
   return r;
 }
 
-static int run_dag_parity(unsigned *vec_out) {
+static int run_dag_parity(unsigned *vec_out, unsigned *mask_out) {
   static const struct { const char *label; T3SwapIn in; } VECS[] = {
     {"golden_accept",       {5000, 100, 30, 60, 0, 20, 10, 15, 45, 15}},
     {"side1_accept",        {5000, 100, 60, 30, 1, 20, 10, 15, 45, 10}},
@@ -89,44 +101,116 @@ static int run_dag_parity(unsigned *vec_out) {
                              0, 100000000000000ULL, 99700000000000ULL,
                              181322178776029ULL, 1818677821223971ULL, 180000000000000ULL}}
   };
+  static const struct { const char *label; uint64_t c, r; } MASK_VECS[] = {
+    {"zero_zero", 0ULL, 0ULL},
+    {"small_sum", 100ULL, 50ULL},
+    {"zero_max", 0ULL, ~0ULL},
+    {"max_zero", ~0ULL, 0ULL},
+    {"wrap_max_1", ~0ULL, 1ULL},
+    {"wrap_1_max", 1ULL, ~0ULL},
+    {"wrap_carry", ~0ULL - 9ULL, 25ULL},
+    {"wrap_max_max", ~0ULL, ~0ULL},
+    {"hex_mix", 0x123456789abcdef0ULL, 0xfedcba9876543210ULL},
+    {"large_reserve", 1000000000000000ULL, 0xdeadbeefcafebabeULL}
+  };
   Diag diag;
-  T3Dag *d_swap, *d_floor;
-  T3Stats s_swap, s_floor;
+  T3Dag *d_swap = NULL, *d_floor = NULL, *d_sseal = NULL, *d_fseal = NULL, *d_mask = NULL, *d_tmp = NULL;
+  T3Stats s_swap, s_floor, s_sseal, s_fseal, s_mask;
+  T3SwapOut gtmp;
+  uint64_t m_got = 0u;
   size_t i;
+  int ok = 0;
 
   diag_init(&diag);
   d_swap = t3_dag_build("swap", 10000u, 0u, &diag);
   d_floor = t3_dag_build("swap-floor", 10000u, 0u, &diag);
-  if (d_swap == NULL || d_floor == NULL) { fprintf(stderr, "FAIL t3tool: dag build\n"); return 0; }
+  d_sseal = t3_dag_build("swap-seal", 10000u, 0u, &diag);
+  d_fseal = t3_dag_build("swap-floor-seal", 10000u, 0u, &diag);
+  d_mask = t3_dag_build("mask", 0u, 0u, &diag);
+  if (d_swap == NULL || d_floor == NULL || d_sseal == NULL || d_fseal == NULL || d_mask == NULL) {
+    fprintf(stderr, "FAIL t3tool: dag build\n"); goto out;
+  }
   t3_dag_stats(d_swap, &s_swap); t3_dag_stats(d_floor, &s_floor);
+  t3_dag_stats(d_sseal, &s_sseal); t3_dag_stats(d_fseal, &s_fseal);
+  t3_dag_stats(d_mask, &s_mask);
   if (s_swap.pbs != 13583u || s_swap.pbs_depth != 33u || s_swap.max_val != 15u || s_swap.max_noise != 5u ||
-      s_floor.pbs != 13647u || s_floor.pbs_depth != 34u || s_floor.max_val != 15u || s_floor.max_noise != 5u) {
-    fprintf(stderr, "FAIL t3tool: stats swap=(%u,%u) floor=(%u,%u)\n",
-            s_swap.pbs, s_swap.pbs_depth, s_floor.pbs, s_floor.pbs_depth);
-    t3_dag_free(d_swap); t3_dag_free(d_floor); return 0;
+      s_floor.pbs != 13647u || s_floor.pbs_depth != 34u || s_floor.max_val != 15u || s_floor.max_noise != 5u ||
+      s_sseal.pbs != 13967u || s_sseal.pbs_depth != 35u || s_sseal.nodes != 34071u || s_sseal.max_val != 15u || s_sseal.max_noise != 5u ||
+      s_fseal.pbs != 14031u || s_fseal.pbs_depth != 36u || s_fseal.nodes != 34294u || s_fseal.max_val != 15u || s_fseal.max_noise != 5u ||
+      s_mask.pbs != 144u || s_mask.pbs_depth != 7u || s_mask.nodes != 432u || s_mask.max_val != 10u || s_mask.max_noise != 5u) {
+    fprintf(stderr, "FAIL t3tool: stats mismatch\n"); goto out;
   }
   diag_init(&diag);
   if (t3_dag_build("swap", 10000u, 32u, &diag) != NULL || !diag.set || strcmp(diag.code, "REFUSE_DEPTH") != 0) {
-    fprintf(stderr, "FAIL t3tool: expected REFUSE_DEPTH at bound 32\n");
-    t3_dag_free(d_swap); t3_dag_free(d_floor); return 0;
+    fprintf(stderr, "FAIL t3tool: expected REFUSE_DEPTH at bound 32\n"); goto out;
   }
   diag_init(&diag);
   if (t3_dag_build("swap-floor", 10000u, 33u, &diag) != NULL || !diag.set || strcmp(diag.code, "REFUSE_DEPTH") != 0) {
-    fprintf(stderr, "FAIL t3tool: expected REFUSE_DEPTH at bound 33\n");
-    t3_dag_free(d_swap); t3_dag_free(d_floor); return 0;
+    fprintf(stderr, "FAIL t3tool: expected REFUSE_DEPTH at bound 33\n"); goto out;
+  }
+  diag_init(&diag);
+  if (t3_dag_build("swap-seal", 10000u, 34u, &diag) != NULL || !diag.set || strcmp(diag.code, "REFUSE_DEPTH") != 0) {
+    fprintf(stderr, "FAIL t3tool: expected REFUSE_DEPTH on swap-seal bound 34\n"); goto out;
+  }
+  diag_init(&diag);
+  if ((d_tmp = t3_dag_build("swap-seal", 10000u, 35u, &diag)) == NULL) {
+    fprintf(stderr, "FAIL t3tool: expected swap-seal bound 35 ok\n"); goto out;
+  }
+  t3_dag_free(d_tmp); d_tmp = NULL;
+  diag_init(&diag);
+  if (t3_dag_build("swap-floor-seal", 10000u, 35u, &diag) != NULL || !diag.set || strcmp(diag.code, "REFUSE_DEPTH") != 0) {
+    fprintf(stderr, "FAIL t3tool: expected REFUSE_DEPTH on swap-floor-seal bound 35\n"); goto out;
+  }
+  diag_init(&diag);
+  if ((d_tmp = t3_dag_build("swap-floor-seal", 10000u, 36u, &diag)) == NULL) {
+    fprintf(stderr, "FAIL t3tool: expected swap-floor-seal bound 36 ok\n"); goto out;
+  }
+  t3_dag_free(d_tmp); d_tmp = NULL;
+  diag_init(&diag);
+  if (t3_dag_build("mask", 0u, 6u, &diag) != NULL || !diag.set || strcmp(diag.code, "REFUSE_DEPTH") != 0) {
+    fprintf(stderr, "FAIL t3tool: expected REFUSE_DEPTH on mask bound 6\n"); goto out;
+  }
+  diag_init(&diag);
+  if ((d_tmp = t3_dag_build("mask", 0u, 7u, &diag)) == NULL) {
+    fprintf(stderr, "FAIL t3tool: expected mask bound 7 ok\n"); goto out;
+  }
+  t3_dag_free(d_tmp); d_tmp = NULL;
+  diag_init(&diag);
+  if (t3_dag_build("swap-seal", 0u, 0u, &diag) != NULL || !diag.set || strcmp(diag.code, "T3_DRIFT") != 0) {
+    fprintf(stderr, "FAIL t3tool: expected T3_DRIFT on swap-seal bps=0\n"); goto out;
+  }
+  if (t3_dag_eval(d_mask, &VECS[0].in, &gtmp) != 0 ||
+      t3_dag_eval_mask(d_swap, 1u, 2u, &m_got) != 0 ||
+      t3_dag_eval_mask(d_sseal, 1u, 2u, &m_got) != 0) {
+    fprintf(stderr, "FAIL t3tool: expected cross-circuit eval refusal\n"); goto out;
   }
   for (i = 0u; i < sizeof VECS / sizeof VECS[0]; i++) {
-    T3SwapOut w1 = ref_swap(&VECS[i].in, 10000u, 0), g1;
-    T3SwapOut w2 = ref_swap(&VECS[i].in, 10000u, 1), g2;
+    T3SwapOut w1 = ref_swap(&VECS[i].in, 10000u, 0, 0), g1;
+    T3SwapOut w2 = ref_swap(&VECS[i].in, 10000u, 1, 0), g2;
+    T3SwapOut w3 = ref_swap(&VECS[i].in, 10000u, 0, 1), g3;
+    T3SwapOut w4 = ref_swap(&VECS[i].in, 10000u, 1, 1), g4;
     if (!t3_dag_eval(d_swap, &VECS[i].in, &g1) || memcmp(&w1, &g1, sizeof w1) != 0 ||
-        !t3_dag_eval(d_floor, &VECS[i].in, &g2) || memcmp(&w2, &g2, sizeof w2) != 0) {
-      fprintf(stderr, "FAIL t3tool parity on %s\n", VECS[i].label);
-      t3_dag_free(d_swap); t3_dag_free(d_floor); return 0;
+        !t3_dag_eval(d_floor, &VECS[i].in, &g2) || memcmp(&w2, &g2, sizeof w2) != 0 ||
+        !t3_dag_eval(d_sseal, &VECS[i].in, &g3) || memcmp(&w3, &g3, sizeof w3) != 0 ||
+        !t3_dag_eval(d_fseal, &VECS[i].in, &g4) || memcmp(&w4, &g4, sizeof w4) != 0) {
+      fprintf(stderr, "FAIL t3tool parity on %s\n", VECS[i].label); goto out;
     }
   }
-  t3_dag_free(d_swap); t3_dag_free(d_floor);
+  for (i = 0u; i < sizeof MASK_VECS / sizeof MASK_VECS[0]; i++) {
+    uint64_t want = MASK_VECS[i].c + MASK_VECS[i].r;
+    if (!t3_dag_eval_mask(d_mask, MASK_VECS[i].c, MASK_VECS[i].r, &m_got) ||
+        m_got != want || (uint64_t)(m_got - MASK_VECS[i].r) != MASK_VECS[i].c) {
+      fprintf(stderr, "FAIL t3tool mask parity on %s\n", MASK_VECS[i].label); goto out;
+    }
+  }
   *vec_out = (unsigned)(sizeof VECS / sizeof VECS[0]);
-  return 1;
+  *mask_out = (unsigned)(sizeof MASK_VECS / sizeof MASK_VECS[0]);
+  ok = 1;
+out:
+  t3_dag_free(d_swap); t3_dag_free(d_floor);
+  t3_dag_free(d_sseal); t3_dag_free(d_fseal);
+  t3_dag_free(d_mask); t3_dag_free(d_tmp);
+  return ok;
 }
 
 static void pair_ct(uint64_t out[TFHE_BLOCK_WORDS], const uint64_t hi[TFHE_BLOCK_WORDS],
@@ -153,6 +237,7 @@ static int run_tfhe_and_shares(unsigned *pbs_out, unsigned *share_ok_out, unsign
   uint64_t l_msg[TFHE_POLY_N], l_car[TFHE_POLY_N], l_mlo[TFHE_POLY_N], l_mhi[TFHE_POLY_N];
   uint64_t l_gp0[TFHE_POLY_N], l_gp[TFHE_POLY_N], l_gpm[TFHE_POLY_N], l_all5[TFHE_POLY_N];
   uint64_t l_cmp[TFHE_POLY_N], l_mrg[TFHE_POLY_N], l_le[TFHE_POLY_N], l_lt[TFHE_POLY_N], l_not[TFHE_POLY_N];
+  uint64_t l_sel0[TFHE_POLY_N], l_sel1[TFHE_POLY_N];
   uint64_t c3[5][TFHE_BLOCK_WORDS], c1[5][TFHE_BLOCK_WORDS], c0[4][TFHE_BLOCK_WORDS], c2[TFHE_BLOCK_WORDS];
   uint64_t acc[TFHE_BLOCK_WORDS], m_out[TFHE_BLOCK_WORDS], k_out[TFHE_BLOCK_WORDS], p[TFHE_BLOCK_WORDS];
   uint64_t prod_out[4][TFHE_BLOCK_WORDS];
@@ -168,6 +253,7 @@ static int run_tfhe_and_shares(unsigned *pbs_out, unsigned *share_ok_out, unsign
   make_t3_lut(l_gpm, T3_LUT_GP_MERGE); make_t3_lut(l_all5, T3_LUT_ALL5);
   make_t3_lut(l_cmp, T3_LUT_CMP); make_t3_lut(l_mrg, T3_LUT_MERGE);
   make_t3_lut(l_le, T3_LUT_LE); make_t3_lut(l_lt, T3_LUT_LT); make_t3_lut(l_not, T3_LUT_NOT_BIT);
+  make_t3_lut(l_sel0, T3_LUT_IF_SEL0); make_t3_lut(l_sel1, T3_LUT_IF_SEL1);
 
   for (i = 0u; i < 5u; i++) {
     tfhe_lwe_encrypt(c3[i], keys.glwe_key, TFHE_BIG_N, tfhe_encode(3u), TFHE_GLWE_NOISE, &drbg);
@@ -305,6 +391,91 @@ static int run_tfhe_and_shares(unsigned *pbs_out, unsigned *share_ok_out, unsign
     if (tfhe_share_verify_partial(&bad_p[3], 4u, shares.shares[3], shares.commits[3], ct, NULL)) goto fail; sbad++;
   }
 
+  /* 6. S14b real 128-bit TFHE mux64 block select (IF_SEL0 / IF_SEL1 / MSG) */
+  {
+    uint64_t v0[TFHE_BLOCK_WORDS], v1[TFHE_BLOCK_WORDS], mux_o[TFHE_BLOCK_WORDS];
+    /* sel = 0 keeps old = 3 (ignores new = 1) */
+    pair_ct(p, c0[0], c3[0]); tfhe_pbs(&fft, v0, p, &keys, l_sel0); pbs++;
+    pair_ct(p, c0[0], c1[0]); tfhe_pbs(&fft, v1, p, &keys, l_sel1); pbs++;
+    memcpy(acc, v0, sizeof acc); tfhe_block_add(acc, v1);
+    tfhe_pbs(&fft, mux_o, acc, &keys, l_msg); pbs++;
+    if (dec_ct(mux_o, &keys) != 3u) goto fail;
+    /* sel = 1 takes new = 1 (ignores old = 3) */
+    pair_ct(p, c1[1], c3[0]); tfhe_pbs(&fft, v0, p, &keys, l_sel0); pbs++;
+    pair_ct(p, c1[1], c1[0]); tfhe_pbs(&fft, v1, p, &keys, l_sel1); pbs++;
+    memcpy(acc, v0, sizeof acc); tfhe_block_add(acc, v1);
+    tfhe_pbs(&fft, mux_o, acc, &keys, l_msg); pbs++;
+    if (dec_ct(mux_o, &keys) != 1u) goto fail;
+  }
+
+  /* 7. S14b real 8-bit (4-block) TFHE mask Sklansky add + C1 differential on
+        (n=5, t=2) Shamir shares: unmask (maskDec c r) == open c (wraparound). */
+  {
+    const unsigned x_plain = 0xfau, r_plain = 0x19u; /* (250 + 25) mod 256 = 19 */
+    const unsigned r_sh[5] = {0x41u, 0x77u, 0x33u, 0x99u, (0x19u - (0x41u + 0x77u + 0x33u + 0x99u)) & 0xffu};
+    uint64_t cx[4][TFHE_BLOCK_WORDS], cr[4][TFHE_BLOCK_WORDS];
+    uint64_t ms[4][TFHE_BLOCK_WORDS], mgp[4][TFHE_BLOCK_WORDS], m_ct[4][TFHE_BLOCK_WORDS];
+    unsigned x_open = 0u, m_open = 0u, m_open2 = 0u, r_rec = 0u, j;
+    unsigned q1[3] = {1u, 3u, 5u}, q2[3] = {2u, 4u, 5u}, q4[4] = {1u, 2u, 3u, 4u};
+    Fe part[TFHE_SHARE_N], sp1[3], sp2[3], bad_p[4], one;
+    uint64_t phase = 0u;
+
+    for (i = 0u; i < 4u; i++) {
+      tfhe_lwe_encrypt(cx[i], keys.glwe_key, TFHE_BIG_N, tfhe_encode((x_plain >> (2u * i)) & 3u), TFHE_GLWE_NOISE, &drbg);
+      tfhe_lwe_encrypt(cr[i], keys.glwe_key, TFHE_BIG_N, tfhe_encode((r_plain >> (2u * i)) & 3u), TFHE_GLWE_NOISE, &drbg);
+      memcpy(ms[i], cx[i], sizeof ms[i]); tfhe_block_add(ms[i], cr[i]);
+    }
+    tfhe_pbs(&fft, mgp[0], ms[0], &keys, l_gp0); pbs++;
+    for (i = 1u; i < 4u; i++) { tfhe_pbs(&fft, mgp[i], ms[i], &keys, l_gp); pbs++; }
+    pair_ct(p, mgp[1], mgp[0]); tfhe_pbs(&fft, mgp[1], p, &keys, l_gpm); pbs++;
+    pair_ct(p, mgp[3], mgp[2]); tfhe_pbs(&fft, mgp[3], p, &keys, l_gpm); pbs++;
+    pair_ct(p, mgp[2], mgp[1]); tfhe_pbs(&fft, mgp[2], p, &keys, l_gpm); pbs++;
+    pair_ct(p, mgp[3], mgp[1]); tfhe_pbs(&fft, mgp[3], p, &keys, l_gpm); pbs++;
+    tfhe_pbs(&fft, m_ct[0], ms[0], &keys, l_msg); pbs++;
+    for (i = 1u; i < 4u; i++) {
+      memcpy(acc, ms[i], sizeof acc); tfhe_block_add(acc, mgp[i - 1u]);
+      tfhe_pbs(&fft, m_ct[i], acc, &keys, l_msg); pbs++;
+    }
+    if (dec_ct(mgp[3], &keys) != 1u) goto fail; /* carry-out from 250 + 25 */
+
+    for (i = 0u; i < 4u; i++) {
+      /* open c via (n=5, t=2) Shamir shares */
+      for (j = 0u; j < TFHE_SHARE_N; j++) {
+        if (!tfhe_share_partial(&part[j], j + 1u, shares.shares[j], cx[i], NULL)) goto fail;
+        if (i == 0u && !tfhe_share_verify_partial(&part[j], j + 1u, shares.shares[j], shares.commits[j], cx[i], NULL)) goto fail;
+      }
+      sp1[0] = part[0]; sp1[1] = part[2]; sp1[2] = part[4];
+      if (!tfhe_share_combine(&phase, cx[i][TFHE_BIG_N], sp1, q1, 3u)) goto fail;
+      x_open |= (tfhe_decode(phase) & 3u) << (2u * i);
+      sok++;
+
+      /* maskDec c r via (n=5, t=2) Shamir shares (two distinct quorums) */
+      for (j = 0u; j < TFHE_SHARE_N; j++) {
+        if (!tfhe_share_partial(&part[j], j + 1u, shares.shares[j], m_ct[i], NULL)) goto fail;
+        if (i == 0u && !tfhe_share_verify_partial(&part[j], j + 1u, shares.shares[j], shares.commits[j], m_ct[i], NULL)) goto fail;
+      }
+      sp1[0] = part[0]; sp1[1] = part[2]; sp1[2] = part[4];
+      sp2[0] = part[1]; sp2[1] = part[3]; sp2[2] = part[4];
+      if (!tfhe_share_combine(&phase, m_ct[i][TFHE_BIG_N], sp1, q1, 3u)) goto fail;
+      m_open |= (tfhe_decode(phase) & 3u) << (2u * i);
+      if (!tfhe_share_combine(&phase, m_ct[i][TFHE_BIG_N], sp2, q2, 3u)) goto fail;
+      m_open2 |= (tfhe_decode(phase) & 3u) << (2u * i);
+      sok++;
+
+      if (i == 0u) {
+        fe_from_u64(&one, 1u);
+        memcpy(bad_p, part, 4u * sizeof(Fe)); fe_add(&bad_p[0], &bad_p[0], &one, &BN254_FR);
+        if (tfhe_share_combine(&phase, m_ct[0][TFHE_BIG_N], bad_p, q4, 4u)) goto fail; sbad++;
+        if (tfhe_share_verify_partial(&bad_p[0], 1u, shares.shares[0], shares.commits[0], m_ct[0], NULL)) goto fail; sbad++;
+      }
+    }
+    for (j = 0u; j < 5u; j++) r_rec = (r_rec + r_sh[j]) & 0xffu;
+    if (x_open != x_plain || m_open != ((x_plain + r_plain) & 0xffu) || m_open != m_open2 ||
+        r_rec != r_plain || ((m_open - r_rec) & 0xffu) != x_open) goto fail;
+    if (((m_open - (r_rec ^ 1u)) & 0xffu) == x_open) goto fail;
+    sbad++;
+  }
+
   tfhe_keys_release(&keys);
   *pbs_out = pbs; *share_ok_out = sok; *share_bad_out = sbad;
   return 1;
@@ -314,13 +485,13 @@ fail:
 }
 
 int main(void) {
-  unsigned vecs = 0u, pbs = 0u, sok = 0u, sbad = 0u;
-  if (!run_dag_parity(&vecs)) return 1;
+  unsigned vecs = 0u, mvecs = 0u, pbs = 0u, sok = 0u, sbad = 0u;
+  if (!run_dag_parity(&vecs, &mvecs)) return 1;
   if (!run_tfhe_and_shares(&pbs, &sok, &sbad)) {
     fprintf(stderr, "FAIL t3tool: real TFHE or share check failed\n");
     return 1;
   }
-  printf("t3 tfhe: %u swap parity vectors (2 circuits), %u real PBS, shares %u ok %u refused\n",
-         vecs, pbs, sok, sbad);
+  printf("t3 tfhe: %u swap parity vectors (4 circuits), %u mask vectors, %u real PBS, shares %u ok %u refused, C1 maskDec ok\n",
+         vecs, mvecs, pbs, sok, sbad);
   return 0;
 }

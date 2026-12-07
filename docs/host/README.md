@@ -107,17 +107,18 @@ build/langc [--kit] t4 [-o DIR] NAME PROG
   with `-o DIR`). Exit 0 on success, 1 on refusal or `T2_DRIFT` (empty
   stdout, no partial files), and 2 on usage or IO error. Directory exports
   prepare both files before replacing existing regular output files.
-- `t3` checks `PROG` as a standalone domain file, validates the DL swap and
-  floor definitions (`bps`, `PoolRule.prOk`, `swCapT`..`swProdHiT`,
-  `swT1`..`swT6`, `swap`, `swTail2`..`swTail6`, and for `swap-floor`
-  `qtT9`/`qtLast`/`belowFloor`) against the T3 table (`src/front/t3.c`),
-  lowers circuit `NAME` (`swap` or `swap-floor`) to the Radix-4
-  `MESSAGE_2_CARRY_2` block DAG, enforces `max_val < 16`, `max_noise <= 5`,
-  and static `pbs_depth <= min(N, 40)` (bound `40`, Q-S14-1 (a)), and writes
-  `NAME.t3` on stdout (or `DIR/NAME.t3` and `DIR/NAME.json` with `-o DIR`).
-  Directory exports serialize writers and prepare both files before
-  replacing each output. Exit 0 on success, 1 on refusal, `REFUSE_DEPTH`,
-  or `T3_DRIFT` (empty stdout, no partial files), and 2 on usage or IO error.
+- `t3` checks `PROG` as a standalone domain file, validates the DL definitions
+  (`bps`, `PoolRule.prOk`, `swap`, plus `qtLast` for `swap-floor` /
+  `swap-floor-seal`, `sealPoolStep` for `swap-seal` / `swap-floor-seal`, and
+  `maskDec` / `unmask` for `mask`) by FNV-1a structural fingerprints
+  (`src/front/t3.c`), lowers circuit `NAME` (`swap`, `swap-floor`, `swap-seal`,
+  `swap-floor-seal`, or `mask`) to the Radix-4 `MESSAGE_2_CARRY_2` block DAG,
+  enforces `max_val < 16`, `max_noise <= 5`, and static `pbs_depth <= min(N,
+  40)` (bound `40`, Q-S14-1 (a)), and writes `NAME.t3` on stdout (or
+  `DIR/NAME.t3` and `DIR/NAME.json` with `-o DIR`). Directory exports serialize
+  writers and prepare both files before replacing each output. Exit 0 on
+  success, 1 on refusal, `REFUSE_DEPTH`, or `T3_DRIFT` (empty stdout, no
+  partial files), and 2 on usage or IO error.
 - `t4` checks `PROG` as a standalone domain file, validates the DL quote and
   governance definitions (`bps`, `PoolRule.prOk`, `swap`, `quote`, `tMin`,
   `Members` bound 16, `Ballot`, `Params.pmFloor`, `htLe`) by FNV-1a
@@ -185,7 +186,7 @@ Q-S12-2 (a)) prints one JSON line on stdout with fixed top-level keys
 
 - `diagnostics` and `progress` follow `check --json`.
 - `laws` holds the 4 Q-S0-40 bucket counts (`discharged` 16, `assumed` 5,
-  `at_target` 2, `external` 3, `total` 26), live `domain_law_defs` (68
+  `at_target` 2, `external` 3, `total` 26), live `domain_law_defs` (69
   when the domain checked, 0 on a parse error) and `buckets` (the law ID
   lists for each bucket).
 - `pool` holds live `bps` (10000), host `list_bounds` (`pools`, `holdings`,
@@ -481,7 +482,8 @@ how to replace the sample domain.
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit status 2) |
 | `evals: 330 checked` | `langc eval` gives each result in `test/eval/expect.txt` (including `test/eval/t2-oi.lang` for OI-28/OI-30 and `test/eval/t2-cap16.lang` for OI-29) |
 | `t2 export: 6 circuits, 6 toml, 6 kit, 10 refusals` | `langc [--kit] t2 [-o DIR] NAME domain/domain.lang` exports all 6 circuits structurally equal to `test/noir/t2/*/main.nr` (via `test/noir/t2-strip.pl`) and byte-equal to `Nargo.toml`, with `--kit` parity and 10 usage/IO/refusal/drift checks |
-| `t3 export: 2 circuits, 2 json, 2 kit, 18 refusals` | `langc [--kit] t3 [-o DIR] [--depth-bound N] NAME domain/domain.lang` exports `swap` (13583 PBS, depth 33) and `swap-floor` (13647 PBS, depth 34) byte-equal to `test/t3/{swap,swap-floor}.{t3,json}`, with `--kit` parity and 18 depth-refusal, bound-clamp, drift, usage and IO checks |
+| `t3 export: 5 circuits, 5 json, 5 kit, 30 refusals` | `langc [--kit] t3 [-o DIR] [--depth-bound N] NAME domain/domain.lang` exports `swap` (13583 PBS, depth 33), `swap-floor` (13647 PBS, depth 34), `swap-seal` (13967 PBS, depth 35), `swap-floor-seal` (14031 PBS, depth 36), and `mask` (144 PBS, depth 7) byte-equal to `test/t3/*.{t3,json}`, with `--kit` parity and 30 depth-refusal, bound-clamp, `bps`, drift, usage and IO checks |
+| `s14b seal: maskDec 5/5, oi17 4/4, settle 8/8, guest-open 1/1 refused (checks 2/2)` | `domain/domain.lang` S14b domain checks: `maskDec`/`unmask`/`law def maskDecOk` normal and wraparound `refl` proofs, OI-17 `sealEnter`/`sealDueNoRefund` (`slmAt < slmDue`), `sealPoolRej`/`sealMoveRej`, `sealSettle` certificate rejection, signed output acceptance, signed outcome and release mismatch rejection, and `sealSettleVal` asset-flow/release/refund rows, plus guest `REFUSE_OPEN` check |
 | `t4 bristol: fa1 8/8, format refusals 6/6, quote-leg 120/120, quote 72/72, tally 120/120` | `build/t4tool check DIR` (`test/t4tool.c`, standalone C99, zero crypto) validates `test/t4/fa1.bristol` (8/8 full adder), 6 malformed Bristol refusals, manifest stats parity, and 312 clear-vs-Bristol 64/128-bit edge and stress vectors across `quote-leg`, `quote`, and `tally` |
 | `t4 export: 3 circuits, 3 json, 3 sha256, 3 kit, 4 eval, 16 refusals` | `langc [--kit] t4 [-o DIR] NAME domain/domain.lang` exports `quote` (30,788 AND / 122,146 gates), `quote-leg` (15,489 AND / 61,266 gates), and `tally` (M=16 weighted, 2,128 AND / 6,557 gates) matching `test/t4/{quote,quote-leg,tally}.json` and `test/t4/sha256.txt`, with `--kit` parity, 4 end-to-end `langc --kit eval domain/t1.lang` `swapT1`/`quoteT1` agreement and perturbation-reject checks, dynamic `bps`/`tMin` exports, and 16 usage/IO/drift refusals |
 | `wrk oracle: selftest ok, stageA 42/42 (14 cheat), stageB 31/31 (8 cheat)` | `build/wrktool oracle DIR` (`test/wrktool.c`, standalone C99, zero crypto) checks ChaCha20 RFC 8439 + `GF(2^128)` parity, full n-party WRK Stage A (`fa1` 8/8, `tally`/`quote-leg`/`quote` `n=2,3,5` + 14 cheating/honest twin rows including R5 echo equivocation) and Stage B (real KOS15 + `GF(2^128)` + cross-party `X` + WRK17 HaAND/LaAND + `2^-40` bucketing on `fa1`/`tally` `n=2,3,5` and `quote-leg`/`quote` `n=2,3` + 8 cheating/honest twin rows) |
@@ -508,10 +510,10 @@ how to replace the sample domain.
 | `pontoond report: 14 golden, 5 error` | `build/pontoond replay --json` matches all 14 golden JSON files of `test/pontoond/json/expect.txt` (all 13 logs plus `--step` parity-null check) with empty stderr, plus 3 bad-log and 2 usage/missing-file exit-2 checks |
 | `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
-| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE/zero-T4/zero-WRK source, `Makefile`, `nm` symbol, no-`default:` switch and `getentropy`-only RNG checks on `pontoond`) |
+| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE/zero-T4/zero-WRK source, `Makefile`, `nm` symbol, no-`default:` switch, `getentropy`-only RNG checks on `pontoond`, `domain/domain.lang` `open`-caller guard, and guest `maskDec`/`unmask` `REFUSE_OPEN` check) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration, T2, T3 and T4 regressions) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
-| `t3 tfhe: 22 swap parity vectors (2 circuits), 39 real PBS, shares 12 ok 7 refused` | `build/t3tool` (`test/t3tool.c`, `src/crypto/tfhe.{h,c}`; never linked into `langc` or `pontoond`) verifies 22 64/128-bit swap parity vectors across `swap` and `swap-floor`, 39 real 128-bit CGGI TFHE PBS (5:2 max-noise=5, 5-way AND, CMP/MERGE/LE/LT, NOT_BIT negacyclic tail, 4x4->8 multiply 15*15=225), and (n=5, t=2) Shamir LWE threshold decryption shares over BN254 `Fr` |
+| `t3 tfhe: 22 swap parity vectors (4 circuits), 10 mask vectors, 57 real PBS, shares 20 ok 10 refused, C1 maskDec ok` | `build/t3tool` (`test/t3tool.c`, `src/crypto/tfhe.{h,c}`; never linked into `langc` or `pontoond`) verifies 22 64/128-bit swap parity vectors across `swap`, `swap-floor`, `swap-seal` and `swap-floor-seal`, 10 `mask` vectors, 57 real 128-bit CGGI TFHE PBS (5:2 max-noise=5, 5-way AND, CMP/MERGE/LE/LT, NOT_BIT negacyclic tail, 4x4->8 multiply 15*15=225, `mux64` select LUTs, 8-bit wraparound `mask` Sklansky add), and (n=5, t=2) Shamir LWE threshold decryption shares over BN254 `Fr` including the law C1 differential `unmask (maskDec c r) == open c` |
 
 The gate also checks the usage and IO exit codes, seven `eval` refusals and
 the absence of em-dashes and en-dashes outside `design/DESIGN.md`. It

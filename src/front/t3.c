@@ -43,6 +43,9 @@ struct T3Dag {
   int32_t g[T3_AMOUNT_BLOCKS], cap_w[T3_AMOUNT_BLOCKS], asset[T3_AMOUNT_BLOCKS];
   int32_t credit[T3_AMOUNT_BLOCKS], dx[T3_AMOUNT_BLOCKS], e[T3_AMOUNT_BLOCKS];
   int32_t dy[T3_AMOUNT_BLOCKS], y2[T3_AMOUNT_BLOCKS], floor_v[T3_AMOUNT_BLOCKS];
+  int32_t mask_r[T3_AMOUNT_BLOCKS], out_mask[T3_AMOUNT_BLOCKS];
+  int32_t out_asset[T3_AMOUNT_BLOCKS], out_credit[T3_AMOUNT_BLOCKS];
+  uint32_t out_depth;
   T3Step steps[T3_MAX_STEPS];
 };
 
@@ -50,6 +53,9 @@ static int lookup_circuit(const char *name, T3CircuitId *out) {
   if (name == NULL) return 0;
   if (strcmp(name, "swap") == 0) { if (out != NULL) *out = T3_CIRC_SWAP; return 1; }
   if (strcmp(name, "swap-floor") == 0) { if (out != NULL) *out = T3_CIRC_SWAP_FLOOR; return 1; }
+  if (strcmp(name, "swap-seal") == 0) { if (out != NULL) *out = T3_CIRC_SWAP_SEAL; return 1; }
+  if (strcmp(name, "swap-floor-seal") == 0) { if (out != NULL) *out = T3_CIRC_SWAP_FLOOR_SEAL; return 1; }
+  if (strcmp(name, "mask") == 0) { if (out != NULL) *out = T3_CIRC_MASK; return 1; }
   return 0;
 }
 
@@ -179,11 +185,24 @@ static int check_shape(const Machine *m, const Core *term, const char *name,
 }
 
 static int check_domain_t3(const Machine *m, T3CircuitId circ, uint64_t *bps_out, Diag *diag) {
-  const DefInfo *bps = find_def(m, "bps");
-  const DefInfo *swap = find_def(m, "swap");
-  const FamilyInfo *rule = find_family(m, "PoolRule");
-  const Core *body = bps == NULL ? NULL : bps->body;
-  const Core *pr_ok = NULL;
+  const DefInfo *bps, *swap;
+  const FamilyInfo *rule;
+  const Core *body, *pr_ok = NULL;
+  int has_floor = circ == T3_CIRC_SWAP_FLOOR || circ == T3_CIRC_SWAP_FLOOR_SEAL;
+  int is_seal = circ == T3_CIRC_SWAP_SEAL || circ == T3_CIRC_SWAP_FLOOR_SEAL;
+
+  if (circ == T3_CIRC_MASK) {
+    const DefInfo *md = find_def(m, "maskDec");
+    const DefInfo *um = find_def(m, "unmask");
+    if (!check_shape(m, md == NULL ? NULL : md->body, "maskDec", 0x118ee7e23b0b26d7ULL, diag) ||
+        !check_shape(m, um == NULL ? NULL : um->body, "unmask", 0x82b2f751b5eabc4dULL, diag)) return 0;
+    *bps_out = 0u;
+    return 1;
+  }
+  bps = find_def(m, "bps");
+  swap = find_def(m, "swap");
+  rule = find_family(m, "PoolRule");
+  body = bps == NULL ? NULL : bps->body;
 
   if (body == NULL || body->kind != CORE_OP || body->op != OP_CTOR ||
       strcmp(m->ctors[body->inst].name, "amountOf") != 0 ||
@@ -200,9 +219,13 @@ static int check_domain_t3(const Machine *m, T3CircuitId circ, uint64_t *bps_out
      Binder names and declaration indices do not affect the fingerprints. */
   if (!check_shape(m, pr_ok, "PoolRule.prOk", 0xfeee5df466f755e8ULL, diag) ||
       !check_shape(m, swap == NULL ? NULL : swap->body, "swap", 0x3050772a0e31f6cdULL, diag)) return 0;
-  if (circ == T3_CIRC_SWAP_FLOOR) {
+  if (has_floor) {
     const DefInfo *last = find_def(m, "qtLast");
     if (!check_shape(m, last == NULL ? NULL : last->body, "qtLast", 0x60559e13b4d53411ULL, diag)) return 0;
+  }
+  if (is_seal) {
+    const DefInfo *sp = find_def(m, "sealPoolStep");
+    if (!check_shape(m, sp == NULL ? NULL : sp->body, "sealPoolStep", 0x65277080478a8c4cULL, diag)) return 0;
   }
   *bps_out = body->args[0]->nat;
   return 1;
@@ -461,6 +484,14 @@ static uint64_t hash_dag(const T3Dag *c) {
     h = fnv1a_u64(fnv1a_u64(fnv1a_u64(h, pack), (uint64_t)(uint32_t)c->nodes[i].a),
                   (uint64_t)(uint32_t)c->nodes[i].b);
   }
+  /* Keep S14 swap / swap-floor hashes unchanged; commit output wiring on S14b circuits. */
+  if (c->circ == T3_CIRC_SWAP_SEAL || c->circ == T3_CIRC_SWAP_FLOOR_SEAL) {
+    h = fnv1a_u64(h, (uint64_t)(uint32_t)c->out_accept);
+    for (i = 0u; i < T3_AMOUNT_BLOCKS; i++) h = fnv1a_u64(h, (uint64_t)(uint32_t)c->out_asset[i]);
+    for (i = 0u; i < T3_AMOUNT_BLOCKS; i++) h = fnv1a_u64(h, (uint64_t)(uint32_t)c->out_credit[i]);
+  } else if (c->circ == T3_CIRC_MASK) {
+    for (i = 0u; i < T3_AMOUNT_BLOCKS; i++) h = fnv1a_u64(h, (uint64_t)(uint32_t)c->out_mask[i]);
+  }
   return h;
 }
 
@@ -482,12 +513,15 @@ T3Dag *t3_dag_build(const char *name, uint64_t bps, uint32_t depth_bound, Diag *
   int32_t eb[T3_WIDE_BLOCKS], dxg[T3_WIDE_BLOCKS], wb[T3_WIDE_BLOCKS], ebb[T3_WIDE_BLOCKS];
   int32_t xy[T3_WIDE_BLOCKS], xey2[T3_WIDE_BLOCKS], wxe[T3_WIDE_BLOCKS], xyxe[T3_WIDE_BLOCKS];
   int32_t co1, co4, co_xe, co_ebb, co_xyxe, pair[3], all7[7], swap_ok;
+  int32_t na[T3_AMOUNT_BLOCKS], nc[T3_AMOUNT_BLOCKS], co_m;
+  uint32_t d_a, d_c;
+  int has_floor, is_seal;
 
   if (!lookup_circuit(name, &circ)) {
     if (diag != NULL) diag_fail(diag, "USAGE", NULL, "unknown t3 circuit '%s'", name == NULL ? "" : name);
     return NULL;
   }
-  if (bps == 0u) {
+  if (circ != T3_CIRC_MASK && bps == 0u) {
     if (diag != NULL) diag_fail(diag, "T3_DRIFT", "bps", "bps must be nonzero");
     return NULL;
   }
@@ -498,14 +532,25 @@ T3Dag *t3_dag_build(const char *name, uint64_t bps, uint32_t depth_bound, Diag *
     if (diag != NULL) diag_fail(diag, "OOM", NULL, "no memory for T3 DAG");
     return NULL;
   }
-  c->circ = circ; c->bps = bps; c->eff_bound = eff; c->cap = T3_MAX_NODES;
+  c->circ = circ; c->bps = circ == T3_CIRC_MASK ? 0u : bps; c->eff_bound = eff; c->cap = T3_MAX_NODES;
   c->zero_node = rn_push(c, RN_TRIVIAL, -1, -1, 0u, 0u, 0u, 0u);
+  has_floor = circ == T3_CIRC_SWAP_FLOOR || circ == T3_CIRC_SWAP_FLOOR_SEAL;
+  is_seal = circ == T3_CIRC_SWAP_SEAL || circ == T3_CIRC_SWAP_FLOOR_SEAL;
+
+  if (circ == T3_CIRC_MASK) {
+    for (i = 0u; i < T3_AMOUNT_BLOCKS; i++) { c->asset[i] = rn_in(c, 3u); c->mask_r[i] = rn_in(c, 3u); }
+    c->side = c->zero_node; c->out_accept = c->zero_node;
+    p0 = c->n_pbs; rn_add_sklansky(c, c->asset, c->mask_r, T3_AMOUNT_BLOCKS, c->out_mask, &co_m);
+    c->out_depth = max_depth_vec(c, c->out_mask, T3_AMOUNT_BLOCKS);
+    rec_step(c, "(m:r64, ovm:b1)", "add64 c r", p0, c->out_depth);
+    goto finish;
+  }
 
   for (i = 0u; i < T3_AMOUNT_BLOCKS; i++) {
     c->g[i] = rn_in(c, 3u); c->cap_w[i] = rn_in(c, 3u); c->asset[i] = rn_in(c, 3u);
     c->credit[i] = rn_in(c, 3u); c->dx[i] = rn_in(c, 3u); c->e[i] = rn_in(c, 3u);
     c->dy[i] = rn_in(c, 3u); c->y2[i] = rn_in(c, 3u);
-    c->floor_v[i] = circ == T3_CIRC_SWAP_FLOOR ? rn_in(c, 3u) : c->zero_node;
+    c->floor_v[i] = has_floor ? rn_in(c, 3u) : c->zero_node;
     b_triv[i] = rn_trivial(c, (uint8_t)((bps >> (2u * i)) & 3u));
   }
   c->side = rn_in(c, 1u);
@@ -577,7 +622,7 @@ T3Dag *t3_dag_build(const char *name, uint64_t bps, uint32_t depth_bound, Diag *
   swap_ok = rn_and_many(c, all7, 7u);
   rec_step(c, "swap_ok:b1", "and7 t0 t1 t2 t3 t4 t5 t6", p0, c->nodes[swap_ok].pbs_depth);
 
-  if (circ == T3_CIRC_SWAP_FLOOR) {
+  if (has_floor) {
     p0 = c->n_pbs; c->t7 = rn_cmp_radix(c, c->floor_v, c->dy, T3_AMOUNT_BLOCKS, 0);
     rec_step(c, "t7:b1", "le64 floor dy", p0, c->nodes[c->t7].pbs_depth);
     p0 = c->n_pbs; pair[0] = swap_ok; pair[1] = c->t7; c->out_accept = rn_and_many(c, pair, 2u);
@@ -585,7 +630,28 @@ T3Dag *t3_dag_build(const char *name, uint64_t bps, uint32_t depth_bound, Diag *
   } else {
     c->t7 = c->zero_node; c->out_accept = swap_ok;
   }
+  c->out_depth = c->nodes[c->out_accept].pbs_depth;
 
+  if (is_seal) {
+    /* Law P3 (swPool): the full input dx enters the in-side reserve (s1 = x + dx),
+       so the fee stays in the pool; the out-side reserve becomes y2.
+       side = 0 (assetIn): asset' = s1, credit' = y2. side = 1: mirror.
+       Q-S1-8 (a): a refused step keeps the old sealed reserves via mux64. */
+    p0 = c->n_pbs; rn_mux64(c, c->side, s1, c->y2, na);
+    rec_step(c, "na:r64", "mux64 side s1 y2", p0, max_depth_vec(c, na, T3_AMOUNT_BLOCKS));
+    p0 = c->n_pbs; rn_mux64(c, c->side, c->y2, s1, nc);
+    rec_step(c, "nc:r64", "mux64 side y2 s1", p0, max_depth_vec(c, nc, T3_AMOUNT_BLOCKS));
+    p0 = c->n_pbs; rn_mux64(c, c->out_accept, c->asset, na, c->out_asset);
+    d_a = max_depth_vec(c, c->out_asset, T3_AMOUNT_BLOCKS);
+    rec_step(c, "asset2:r64", has_floor ? "mux64 accept asset na" : "mux64 swap_ok asset na", p0, d_a);
+    p0 = c->n_pbs; rn_mux64(c, c->out_accept, c->credit, nc, c->out_credit);
+    d_c = max_depth_vec(c, c->out_credit, T3_AMOUNT_BLOCKS);
+    rec_step(c, "credit2:r64", has_floor ? "mux64 accept credit nc" : "mux64 swap_ok credit nc", p0, d_c);
+    if (d_a > c->out_depth) c->out_depth = d_a;
+    if (d_c > c->out_depth) c->out_depth = d_c;
+  }
+
+finish:
   if (c->failed) {
     if (diag != NULL) {
       if (c->bound_viol) diag_fail(diag, "REFUSE_DEPTH", name, "T3 block noise or plaintext bound exceeded");
@@ -593,10 +659,10 @@ T3Dag *t3_dag_build(const char *name, uint64_t bps, uint32_t depth_bound, Diag *
     }
     t3_dag_free(c); return NULL;
   }
-  if (c->nodes[c->out_accept].pbs_depth > eff) {
+  if (c->out_depth > eff) {
     if (diag != NULL)
       diag_fail(diag, "REFUSE_DEPTH", name, "T3 circuit %s PBS depth %u exceeds static bound %u",
-                name, c->nodes[c->out_accept].pbs_depth, eff);
+                name, c->out_depth, eff);
     t3_dag_free(c); return NULL;
   }
   c->dag_hash = hash_dag(c);
@@ -607,18 +673,55 @@ void t3_dag_stats(const T3Dag *dag, T3Stats *stats) {
   memset(stats, 0, sizeof *stats);
   if (dag == NULL) return;
   stats->bps = dag->bps; stats->nodes = dag->n; stats->pbs = dag->n_pbs;
-  stats->lin = dag->n_lin; stats->pbs_depth = dag->nodes[dag->out_accept].pbs_depth;
+  stats->lin = dag->n_lin; stats->pbs_depth = dag->out_depth;
   stats->depth_bound = dag->eff_bound; stats->max_val = dag->max_val_seen;
   stats->max_noise = dag->max_noise_seen; stats->dag_hash = dag->dag_hash;
 }
 
-int t3_dag_eval(const T3Dag *dag, const T3SwapIn *in, T3SwapOut *out) {
-  uint8_t luts[T3_LUT_COUNT][16], *val;
+static uint64_t pack_u64_blocks(const uint8_t *val, const int32_t *nodes) {
+  uint64_t acc = 0u;
   uint32_t i;
-  if (dag == NULL || in == NULL || out == NULL) return 0;
+  for (i = 0u; i < T3_AMOUNT_BLOCKS; i++)
+    acc |= ((uint64_t)(val[nodes[i]] & 3u)) << (2u * i);
+  return acc;
+}
+
+static int eval_nodes(const T3Dag *dag, uint8_t *val) {
+  uint8_t luts[T3_LUT_COUNT][16];
+  uint32_t i;
+  for (i = 0u; i < T3_LUT_COUNT; i++) t3_lut_table((T3LutId)i, luts[i]);
+  for (i = 0u; i < dag->n; i++) {
+    RnNode nd = dag->nodes[i];
+    switch (nd.op) {
+      case RN_TRIVIAL: case RN_IN: break;
+      case RN_ADD: {
+        unsigned s = (unsigned)val[nd.a] + (unsigned)val[nd.b];
+        if (s >= T3_PLAIN) return 0;
+        val[i] = (uint8_t)s; break;
+      }
+      case RN_SCALE: {
+        unsigned s = (unsigned)val[nd.a] * (unsigned)nd.imm;
+        if (s >= T3_PLAIN) return 0;
+        val[i] = (uint8_t)s; break;
+      }
+      case RN_PBS:
+        if (val[nd.a] >= T3_PLAIN) return 0;
+        val[i] = luts[nd.imm][val[nd.a]]; break;
+    }
+  }
+  return 1;
+}
+
+int t3_dag_eval(const T3Dag *dag, const T3SwapIn *in, T3SwapOut *out) {
+  uint8_t *val;
+  uint32_t i;
+  int has_floor, is_seal;
+  if (dag == NULL || in == NULL || out == NULL || dag->circ == T3_CIRC_MASK) return 0;
+  memset(out, 0, sizeof *out);
   val = (uint8_t *)malloc((size_t)dag->n);
   if (val == NULL) return 0;
-  for (i = 0u; i < T3_LUT_COUNT; i++) t3_lut_table((T3LutId)i, luts[i]);
+  has_floor = dag->circ == T3_CIRC_SWAP_FLOOR || dag->circ == T3_CIRC_SWAP_FLOOR_SEAL;
+  is_seal = dag->circ == T3_CIRC_SWAP_SEAL || dag->circ == T3_CIRC_SWAP_FLOOR_SEAL;
   for (i = 0u; i < dag->n; i++) if (dag->nodes[i].op == RN_TRIVIAL) val[i] = dag->nodes[i].imm;
   for (i = 0u; i < T3_AMOUNT_BLOCKS; i++) {
     val[dag->g[i]] = (uint8_t)((in->g >> (2u * i)) & 3u);
@@ -629,33 +732,36 @@ int t3_dag_eval(const T3Dag *dag, const T3SwapIn *in, T3SwapOut *out) {
     val[dag->e[i]] = (uint8_t)((in->e >> (2u * i)) & 3u);
     val[dag->dy[i]] = (uint8_t)((in->dy >> (2u * i)) & 3u);
     val[dag->y2[i]] = (uint8_t)((in->y2 >> (2u * i)) & 3u);
-    if (dag->circ == T3_CIRC_SWAP_FLOOR) val[dag->floor_v[i]] = (uint8_t)((in->floor_v >> (2u * i)) & 3u);
+    if (has_floor) val[dag->floor_v[i]] = (uint8_t)((in->floor_v >> (2u * i)) & 3u);
   }
   val[dag->side] = (uint8_t)(in->side & 1u);
-  for (i = 0u; i < dag->n; i++) {
-    RnNode nd = dag->nodes[i];
-    switch (nd.op) {
-      case RN_TRIVIAL: case RN_IN: break;
-      case RN_ADD: {
-        unsigned s = (unsigned)val[nd.a] + (unsigned)val[nd.b];
-        if (s >= T3_PLAIN) { free(val); return 0; }
-        val[i] = (uint8_t)s; break;
-      }
-      case RN_SCALE: {
-        unsigned s = (unsigned)val[nd.a] * (unsigned)nd.imm;
-        if (s >= T3_PLAIN) { free(val); return 0; }
-        val[i] = (uint8_t)s; break;
-      }
-      case RN_PBS:
-        if (val[nd.a] >= T3_PLAIN) { free(val); return 0; }
-        val[i] = luts[nd.imm][val[nd.a]]; break;
-    }
-  }
+  if (!eval_nodes(dag, val)) { free(val); return 0; }
   out->t0_prOk = val[dag->t0]; out->t1_cap = val[dag->t1]; out->t2_feeLo = val[dag->t2];
   out->t3_feeHi = val[dag->t3]; out->t4_sum = val[dag->t4]; out->t5_prodLo = val[dag->t5];
   out->t6_prodHi = val[dag->t6];
-  out->t7_floor = dag->circ == T3_CIRC_SWAP_FLOOR ? val[dag->t7] : 1u;
+  out->t7_floor = has_floor ? val[dag->t7] : 1u;
   out->accept = val[dag->out_accept];
+  if (is_seal) {
+    out->out_asset = pack_u64_blocks(val, dag->out_asset);
+    out->out_credit = pack_u64_blocks(val, dag->out_credit);
+  }
+  free(val);
+  return 1;
+}
+
+int t3_dag_eval_mask(const T3Dag *dag, uint64_t c, uint64_t r, uint64_t *m_out) {
+  uint8_t *val;
+  uint32_t i;
+  if (dag == NULL || m_out == NULL || dag->circ != T3_CIRC_MASK) return 0;
+  val = (uint8_t *)malloc((size_t)dag->n);
+  if (val == NULL) return 0;
+  for (i = 0u; i < dag->n; i++) if (dag->nodes[i].op == RN_TRIVIAL) val[i] = dag->nodes[i].imm;
+  for (i = 0u; i < T3_AMOUNT_BLOCKS; i++) {
+    val[dag->asset[i]] = (uint8_t)((c >> (2u * i)) & 3u);
+    val[dag->mask_r[i]] = (uint8_t)((r >> (2u * i)) & 3u);
+  }
+  if (!eval_nodes(dag, val)) { free(val); return 0; }
+  *m_out = pack_u64_blocks(val, dag->out_mask);
   free(val);
   return 1;
 }
@@ -680,18 +786,39 @@ static void t3_printf(T3Buf *b, const char *fmt, ...) {
 static void emit_t3_ir(T3Buf *b, const T3Dag *dag, const char *name) {
   T3Stats st;
   uint32_t i;
+  const char *ret_s = "swap_ok";
   t3_dag_stats(dag, &st);
   t3_printf(b, "# pontoon-t3-radix4-v1\ncircuit %s\n"
             "params V1_4_PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128\n"
-            "width amount=64 wide=128 block_bits=2 plain_mod=%u max_noise=%u\n"
-            "const B:c64 = %llu\n",
-            name, T3_PLAIN, T3_MAX_NOISE, (unsigned long long)st.bps);
-  if (dag->circ == T3_CIRC_SWAP_FLOOR) {
-    t3_printf(b, "inputs g:r64 cap:r64 asset:r64 credit:r64 side:b1 dx:r64 e:r64 dy:r64 y2:r64 floor:r64\n"
-              "outputs accept:b1\n");
-  } else {
-    t3_printf(b, "inputs g:r64 cap:r64 asset:r64 credit:r64 side:b1 dx:r64 e:r64 dy:r64 y2:r64\n"
-              "outputs swap_ok:b1\n");
+            "width amount=64 wide=128 block_bits=2 plain_mod=%u max_noise=%u\n",
+            name, T3_PLAIN, T3_MAX_NOISE);
+  if (dag->circ != T3_CIRC_MASK)
+    t3_printf(b, "const B:c64 = %llu\n", (unsigned long long)st.bps);
+  switch (dag->circ) {
+    case T3_CIRC_SWAP:
+      t3_printf(b, "inputs g:r64 cap:r64 asset:r64 credit:r64 side:b1 dx:r64 e:r64 dy:r64 y2:r64\n"
+                "outputs swap_ok:b1\n");
+      ret_s = "swap_ok";
+      break;
+    case T3_CIRC_SWAP_FLOOR:
+      t3_printf(b, "inputs g:r64 cap:r64 asset:r64 credit:r64 side:b1 dx:r64 e:r64 dy:r64 y2:r64 floor:r64\n"
+                "outputs accept:b1\n");
+      ret_s = "accept";
+      break;
+    case T3_CIRC_SWAP_SEAL:
+      t3_printf(b, "inputs g:r64 cap:r64 asset:r64 credit:r64 side:b1 dx:r64 e:r64 dy:r64 y2:r64\n"
+                "outputs swap_ok:b1 asset2:r64 credit2:r64\n");
+      ret_s = "(swap_ok, asset2, credit2)";
+      break;
+    case T3_CIRC_SWAP_FLOOR_SEAL:
+      t3_printf(b, "inputs g:r64 cap:r64 asset:r64 credit:r64 side:b1 dx:r64 e:r64 dy:r64 y2:r64 floor:r64\n"
+                "outputs accept:b1 asset2:r64 credit2:r64\n");
+      ret_s = "(accept, asset2, credit2)";
+      break;
+    case T3_CIRC_MASK:
+      t3_printf(b, "inputs c:r64 r:r64\noutputs m:r64\n");
+      ret_s = "m";
+      break;
   }
   t3_printf(b, "stats nodes=%u pbs=%u lin=%u pbs_depth=%u depth_bound=%u max_val=%u max_noise=%u dag_hash=%016llx\n",
             st.nodes, st.pbs, st.lin, st.pbs_depth, st.depth_bound,
@@ -699,7 +826,7 @@ static void emit_t3_ir(T3Buf *b, const T3Dag *dag, const char *name) {
   for (i = 0u; i < dag->step_count; i++)
     t3_printf(b, "  %s = %s  # pbs=%u depth=%u\n",
               dag->steps[i].lhs, dag->steps[i].expr, dag->steps[i].pbs, dag->steps[i].depth);
-  t3_printf(b, "return %s\n", dag->circ == T3_CIRC_SWAP_FLOOR ? "accept" : "swap_ok");
+  t3_printf(b, "return %s\n", ret_s);
 }
 
 static void emit_t3_json(T3Buf *b, const T3Dag *dag, const char *name) {

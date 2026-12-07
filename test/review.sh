@@ -73,9 +73,9 @@ case "$(cat "$tmp/err")" in
   'langc: EVAL_ARGS:'*) ;;
   *) exit 1 ;;
 esac
-# S11/S14/S15/S15b (Q-S0-25 (b), Q-S1-1 (a)): pontoond must have zero crypto/TFHE/T4/WRK
+# S11/S14/S14b/S15/S15b (Q-S0-25 (b), Q-S1-1 (a)): pontoond must have zero crypto/TFHE/T4/WRK
 # code, zero crypto/TFHE/T4/WRK link inputs, zero crypto/TFHE/T4/WRK symbols and zero default arms.
-if rg -q -i 'crypto|u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool' src/pontoond; then
+if rg -q -i 'crypto|u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|t3_dag_eval_mask|maskDec|sealSettle|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool' src/pontoond; then
   echo 'FAIL review: crypto, TFHE, T4 or WRK reference found in src/pontoond' >&2
   exit 1
 fi
@@ -85,7 +85,7 @@ if awk '/^[[:space:]]*#/ { next } /^[[:space:]]*PONTOOND[A-Za-z0-9_]*[[:space:]]
 fi
 syms=$(nm build/pontoond | awk '!(NF >= 3 && $2 == "a")')
 test -n "$syms"
-if printf '%s\n' "$syms" | rg -q -i 'u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|crypto|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool'; then
+if printf '%s\n' "$syms" | rg -q -i 'u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|crypto|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|t3_dag_eval_mask|maskDec|sealSettle|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool'; then
   echo 'FAIL review: crypto, TFHE, T4 or WRK symbol found in build/pontoond' >&2
   exit 1
 fi
@@ -104,6 +104,30 @@ if printf '%s\n' "$syms" | rg -q ' _?(rand|rand_r|srand|random|srandom|srandomde
 fi
 if ! printf '%s\n' "$syms" | rg -q ' _?getentropy(@[^[:space:]]*|\$[^[:space:]]*)?$'; then
   echo 'FAIL review: getentropy symbol missing from build/pontoond' >&2
+  exit 1
+fi
+# S14b (Q-S1-8 (a), Q-S4-2 (a), OI-18): guest unmask stays sealed; open has no stray non-law caller.
+printf 'def maskLeak : Sealed Amount -> Amount -> Amount := fun (c : Sealed Amount) (r : Amount) => open Amount (unmask (maskDec c r))\n' >"$tmp/mask-leak.lang"
+status=0
+build/langc check "$tmp/mask-leak.lang" >"$tmp/got" 2>"$tmp/err" || status=$?
+test "$status" = 1
+test ! -s "$tmp/got"
+case "$(cat "$tmp/err")" in
+  'langc: REFUSE_OPEN:'*) ;;
+  *) echo "FAIL review: maskLeak gave $(cat "$tmp/err")" >&2; exit 1 ;;
+esac
+bad_open=$(awk '
+  /^[[:space:]]*--/ { next }
+  /^(law )?def [A-Za-z0-9_]+/ { d = ($1 == "law" ? $3 : $2) }
+  /(^|[^A-Za-z0-9_])open([^A-Za-z0-9_]|$)/ {
+    if (d != "open" && d != "openSeal" && d != "openBind" && d != "maskDecOk" &&
+        d != "sealSettle" && d != "sealSettleCert" && d != "sealSettleAccepted" &&
+        d != "sealSettleSrc" && d != "sealSettleDst")
+      print d
+  }
+' domain/domain.lang)
+if [ -n "$bad_open" ]; then
+  echo "FAIL review: unexpected open caller in domain/domain.lang: $bad_open" >&2
   exit 1
 fi
 echo 'review regressions: passed'

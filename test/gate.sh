@@ -423,7 +423,7 @@ t3_ok=0
 t3_json=0
 t3_kit=0
 t3_ref=0
-for name in swap swap-floor; do
+for name in swap swap-floor swap-seal swap-floor-seal mask; do
   status=0
   build/langc t3 "$name" domain/domain.lang >"$tmp/t3-$name.out" 2>"$tmp/err" || status=$?
   mkdir -p "$tmp/t3-dir-$name"
@@ -539,7 +539,174 @@ if cmp -s domain/domain.lang "$tmp/t3-floor-drift.lang" || [ "$status" -ne 1 ] |
   echo "FAIL t3 drift qtT9: want exit 1 T3_DRIFT, got exit $status"
   fail=$((fail + 1))
 fi
+# S14b: sealed reserve update and mask depth bounds, bps handling, and T3_DRIFT rows.
+for pair in "swap-seal:34:35" "swap-floor-seal:35:36" "mask:6:7"; do
+  c_nm=${pair%%:*}
+  rest=${pair#*:}
+  b_lo=${rest%%:*}
+  b_hi=${rest#*:}
+  status=0
+  build/langc t3 --depth-bound "$b_lo" "$c_nm" domain/domain.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+  t3_ref=$((t3_ref + 1))
+  if [ "$status" -ne 1 ] || [ -s "$tmp/out" ] || ! rg -q '^langc: REFUSE_DEPTH: ' "$tmp/err"; then
+    echo "FAIL t3 depth $b_lo $c_nm: want exit 1 REFUSE_DEPTH, got exit $status"
+    fail=$((fail + 1))
+  fi
+  status=0
+  build/langc t3 --depth-bound "$b_hi" "$c_nm" domain/domain.lang >"$tmp/out" 2>"$tmp/err" || status=$?
+  t3_ref=$((t3_ref + 1))
+  if [ "$status" -ne 0 ] || [ -s "$tmp/err" ] || ! rg -q "pbs_depth=$b_hi depth_bound=$b_hi " "$tmp/out"; then
+    echo "FAIL t3 depth $b_hi $c_nm: want exit 0 depth_bound=$b_hi, got exit $status"
+    fail=$((fail + 1))
+  fi
+done
+status=0
+build/langc t3 mask "$tmp/t3-bps.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if [ "$status" -ne 0 ] || [ -s "$tmp/err" ] || ! cmp -s "$tmp/out" test/t3/mask.t3; then
+  echo "FAIL t3 mask bps-invariance: want unchanged mask.t3, got exit $status"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc t3 swap-seal "$tmp/t3-bps.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if [ "$status" -ne 0 ] || [ -s "$tmp/err" ] || cmp -s "$tmp/out" test/t3/swap-seal.t3 \
+   || ! rg -q -F 'const B:c64 = 10001' "$tmp/out"; then
+  echo "FAIL t3 swap-seal changed bps: want B=10001, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\QnatSub (amountNat a) 1\E/amountNat a/' domain/domain.lang >"$tmp/t3-mask-drift.lang"
+mkdir -p "$tmp/t3-mask-drift-dir"
+status=0
+build/langc t3 -o "$tmp/t3-mask-drift-dir" mask "$tmp/t3-mask-drift.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t3-mask-drift.lang" || [ "$status" -ne 1 ] || [ -s "$tmp/out" ] \
+   || ! rg -q '^langc: T3_DRIFT: ' "$tmp/err" \
+   || [ -e "$tmp/t3-mask-drift-dir/mask.t3" ] || [ -e "$tmp/t3-mask-drift-dir/mask.json" ]; then
+  echo "FAIL t3 drift amAddMod: want exit 1 T3_DRIFT and no files, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\QnatSub (amountNat b) (amountNat a)\E/natSub (amountNat a) (amountNat b)/' domain/domain.lang >"$tmp/t3-unmask-drift.lang"
+status=0
+build/langc t3 mask "$tmp/t3-unmask-drift.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+t3_ref=$((t3_ref + 1))
+if cmp -s domain/domain.lang "$tmp/t3-unmask-drift.lang" || [ "$status" -ne 1 ] || [ -s "$tmp/out" ] \
+   || ! rg -q '^langc: T3_DRIFT: ' "$tmp/err"; then
+  echo "FAIL t3 drift amSubMod: want exit 1 T3_DRIFT, got exit $status"
+  fail=$((fail + 1))
+fi
+perl -pe 's/\QsNot (amEq b (amountOf 0))\E/sNot (amLe b (amountOf 0))/' domain/domain.lang >"$tmp/t3-seal-drift.lang"
+for c_nm in swap-seal swap-floor-seal; do
+  status=0
+  build/langc t3 "$c_nm" "$tmp/t3-seal-drift.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+  t3_ref=$((t3_ref + 1))
+  if cmp -s domain/domain.lang "$tmp/t3-seal-drift.lang" || [ "$status" -ne 1 ] || [ -s "$tmp/out" ] \
+     || ! rg -q '^langc: T3_DRIFT: ' "$tmp/err"; then
+    echo "FAIL t3 drift sealSel on $c_nm: want exit 1 T3_DRIFT, got exit $status"
+    fail=$((fail + 1))
+  fi
+done
 echo "t3 export: $t3_ok circuits, $t3_json json, $t3_kit kit, $t3_ref refusals"
+
+# S14b (OI-17, OI-18, Q-S1-8 (a), Q-S1-9 (a)): maskDec / maskDecOk, sealed move
+# state, sealed settlement laws and evals, plus guest REFUSE_OPEN check.
+cat >"$tmp/s14b-seal.lang" <<'EOF'
+def mdNorm : Path Amount (open Amount (unmask (maskDec (seal Amount (amountOf 100)) (amountOf 50)))) (amountOf 100) :=
+  maskDecOk (seal Amount (amountOf 100)) (amountOf 50) refl
+def mdWrap : Path Amount (open Amount (unmask (maskDec (seal Amount (amountOf 18446744073709551606)) (amountOf 25)))) (amountOf 18446744073709551606) :=
+  maskDecOk (seal Amount (amountOf 18446744073709551606)) (amountOf 25) refl
+def mdZero : Path Amount (open Amount (unmask (maskDec (seal Amount (amountOf 0)) (amountOf 0)))) (amountOf 0) :=
+  maskDecOk (seal Amount (amountOf 0)) (amountOf 0) refl
+def mdMax : Path Amount (open Amount (unmask (maskDec (seal Amount (amountOf 18446744073709551615)) (amountOf 18446744073709551615)))) (amountOf 18446744073709551615) :=
+  maskDecOk (seal Amount (amountOf 18446744073709551615)) (amountOf 18446744073709551615) refl
+def mdOneMax : Path Amount (open Amount (unmask (maskDec (seal Amount (amountOf 1)) (amountOf 18446744073709551615)))) (amountOf 1) :=
+  maskDecOk (seal Amount (amountOf 1)) (amountOf 18446744073709551615) refl
+def mdSumWrap : Amount := amAddMod (amountOf 18446744073709551606) (amountOf 25)
+def mdSubWrap : Amount := amSubMod (amountOf 15) (amountOf 25)
+def sAtt : Attestation :=
+  attestationOf (domainOf 1) (tokenOf 2) (heightOf 5) (amountOf 100) (commitmentOf 7) (nullifierOf 9) (domainOf 3) (tokenOf 4) (amountOf 80)
+def sMvA : Move := moveOf sAtt mvAttested (heightOf 20)
+def sMvQ : Move := moveOf sAtt (mvQuoted (amountOf 85)) (heightOf 20)
+def sEntOk : Verdict SealMove := sealEnter sMvA (heightOf 15)
+def sEntEq : Verdict SealMove := sealEnter sMvA (heightOf 20)
+def sEntGt : Verdict SealMove := sealEnter sMvA (heightOf 25)
+def sEntBad : Verdict SealMove := sealEnter sMvQ (heightOf 15)
+def sSm : SealMove := sealMoveOf sAtt (seal Amount (amountOf 0)) (seal Amount (amountOf 0)) (heightOf 20) (heightOf 15) refl
+def sDueLaw : Path (Verdict MoveEnd) (refund (moveOf sAtt mvAttested (heightOf 20)) (heightOf 15)) (reject MoveEnd notDue) :=
+  sealDueNoRefund sSm
+def sSpS : SealPool := sealPoolOf (domainOf 1) (tokenOf 2) (seal Amount (amountOf 1000)) (seal Amount (amountOf 2000)) (sharesOf 100)
+def sSpD : SealPool := sealPoolOf (domainOf 3) (tokenOf 4) (seal Amount (amountOf 3000)) (seal Amount (amountOf 4000)) (sharesOf 200)
+def sPoolRej : Path SealPool (sealPoolStep sSpS (seal Amount (amountOf 0)) (seal Amount (amountOf 1100)) (seal Amount (amountOf 1900))) sSpS :=
+  sealPoolRej sSpS (seal Amount (amountOf 1100)) (seal Amount (amountOf 1900))
+def sMoveRej : Path SealMove (sealMoveStep sSm (seal Amount (amountOf 0)) (seal Amount (amountOf 85))) sSm :=
+  sealMoveRej sSm (seal Amount (amountOf 85))
+def sSmAcc : SealMove := sealMoveStep sSm (seal Amount (amountOf 1)) (seal Amount (amountOf 85))
+def sStRej : SealSettle := sealSettleVal sSpS sSpD sSm sNo (amountOf 0)
+def sStAcc : SealSettle := sealSettleVal sSpS sSpD sSmAcc sYes (amountOf 85)
+def sFlowRej : Path Amount (safSrcIn (slsFlow sStRej)) (amountOf 0) := refl
+def sFlowIn : Path Amount (safSrcIn (slsFlow sStAcc)) (amountOf 100) := refl
+def sFlowOut : Path Amount (safDstOut (slsFlow sStAcc)) (amountOf 85) := refl
+def sRelAcc : Path (Verdict MoveEnd) (release (sloMove (slsOutcome sStAcc)) (heightOf 25)) (accept MoveEnd (released (rlRel sAtt (amountOf 85)))) := refl
+def sRefAcc : Path (Verdict MoveEnd) (refund (sloMove (slsOutcome sStAcc)) (heightOf 25)) (reject MoveEnd badState) := refl
+def sRefRej : Path (Verdict MoveEnd) (refund (sloMove (slsOutcome sStRej)) (heightOf 25)) (accept MoveEnd (refunded (rfRel sAtt))) := refl
+def sPar : Params := paramsOf mbNil (heightOf 2) psNil dpNil (heightOf 10) pcNil (keyOf g1Gen) refl refl
+def sBadCert : Verdict SealSettle := sealSettle sPar (heightOf 1) feZero csNil sSpS sSpD sSmAcc
+def sKey1 : Key := keyOf fxKey1
+def sKey2 : Key := keyOf fxKey2
+def sCommittee : Params := paramsOf (mbCons sKey1 (mbCons sKey2 mbNil)) (heightOf 2) psNil dpNil (heightOf 10) pcNil sKey1 refl refl
+-- Sign with the existing public fixture keys 1 and 2 and fixture nonce 3.
+def sChallenge : Pt1 -> Fe -> Fe :=
+  fun (pk : Pt1) (msg : Fe) => psChallenge (p1X fxKey3) (p1Y fxKey3) (p1X pk) (p1Y pk) msg
+def sSign : Fe -> Fe -> Sigs :=
+  fun (secret2 : Fe) (msg : Fe) =>
+    (fun (nonce : Fe) =>
+      csCons sKey1 (sigOf fxKey3 (feAdd frMod nonce (sChallenge fxKey1 msg)))
+        (csCons sKey2 (sigOf fxKey3 (feAdd frMod nonce (feFromMont frMod (feMul frMod secret2 (feToMont frMod (sChallenge fxKey2 msg)))))) csNil))
+      (feFromMont frMod (natFe 3))
+def sOutput : Fe := dgSealOutput sYes (amountOf 85)
+def sSigs : Sigs := sSign (natFe 2) (mpcMsg (heightOf 1) (dgSealSettle (heightOf 15) sAtt sOutput))
+def sCertified : Verdict SealSettle := sealSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD sSmAcc
+def sOtherOut : Verdict SealSettle := sealSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD
+  (sealMoveStep sSm (seal Amount (amountOf 1)) (seal Amount (amountOf 86)))
+def sOtherBit : Verdict SealSettle := sealSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD sSm
+def sCertifiedOut : Amount := elim (fun (v : Verdict SealSettle) => Amount)
+  (fun (r : SealSettle) => safDstOut (slsFlow r)) (fun (why : Reason) => amountOf 0) sCertified
+EOF
+cat >"$tmp/s14b-guest-ok.lang" <<'EOF'
+def maskStay : Sealed Amount -> Amount -> Sealed Amount :=
+  fun (c : Sealed Amount) (r : Amount) => unmask (maskDec c r)
+EOF
+cat >"$tmp/s14b-guest-leak.lang" <<'EOF'
+def maskLeak : Sealed Amount -> Amount -> Amount :=
+  fun (c : Sealed Amount) (r : Amount) => open Amount (unmask (maskDec c r))
+EOF
+s14b_ok=0
+if build/langc --kit check "$tmp/s14b-seal.lang" >/dev/null 2>"$tmp/err" \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" mdSumWrap)" = "amountOf 15" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" mdSubWrap)" = "amountOf 18446744073709551606" ] \
+   && build/langc --kit eval "$tmp/s14b-seal.lang" sEntOk | rg -q '^accept SealMove ' \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sEntEq)" = "reject SealMove stale" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sEntGt)" = "reject SealMove stale" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sEntBad)" = "reject SealMove badState" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sBadCert)" = "reject SealSettle badCert" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sCertifiedOut)" = "amountOf 85" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sOtherOut)" = "reject SealSettle badCert" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sOtherBit)" = "reject SealSettle badCert" ] \
+   && build/langc check "$tmp/s14b-guest-ok.lang" >/dev/null 2>"$tmp/err"; then
+  s14b_ok=1
+else
+  echo "FAIL s14b seal domain check/eval: $(head -n 1 "$tmp/err")"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc check "$tmp/s14b-guest-leak.lang" >"$tmp/out" 2>"$tmp/err" || status=$?
+if [ "$status" -ne 1 ] || [ -s "$tmp/out" ] || ! rg -q '^langc: REFUSE_OPEN: ' "$tmp/err"; then
+  echo "FAIL s14b guest leak: want exit 1 REFUSE_OPEN, got exit $status"
+  fail=$((fail + 1))
+else
+  s14b_ok=$((s14b_ok + 1))
+fi
+echo "s14b seal: maskDec 5/5, oi17 4/4, settle 8/8, guest-open 1/1 refused (checks $s14b_ok/2)"
 
 # S15 (Q-S15-1 (a) to Q-S15-3 (a)): T4 Bristol Fashion export, SHA-256 pinning,
 # build/t4tool format/differential parity, end-to-end langc eval parity, and
