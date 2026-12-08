@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"def okUnit : Unit := unit\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"-- REFUSE_DATA: only the domain file can declare a cofamily (rule R1).\ncofamily Strm (A : Type 0) := strmCorec (strmHead : A) (strmTail : Strm A)\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"langc: PARSE_EXPECT: bad: <source>:1:9: expected ':', found ':='\n"}],"isError":true}}

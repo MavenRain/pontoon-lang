@@ -1,0 +1,4 @@
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list-base","arguments":{}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"show-law","arguments":{"law":"P1"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"show-law","arguments":{"law":"G4"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"show-law","arguments":{"law":"ZZ"}}}

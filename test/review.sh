@@ -150,4 +150,38 @@ if [ -n "$bad_open" ]; then
   echo "FAIL review: unexpected open caller in domain/domain.lang: $bad_open" >&2
   exit 1
 fi
+# S16a (Q-S16-2 (a), docs/MCP.md): langc mcp is a local stdio server. langc has
+# zero network, curl and pontoond link inputs and symbols. pontoond has zero MCP
+# and JSON reader inputs and symbols. src/mcp.c and src/main.c have no default:
+# arm. src/mcp.c calls no function of src/main.c.
+if printf '%s\n' "$lmk" | rg -q -i 'curl|socket|pontoond'; then
+  echo 'FAIL review: Makefile links curl, a socket unit or pontoond into langc' >&2
+  exit 1
+fi
+if printf '%s\n' "$lsyms" | rg -q -i 'curl_easy|pontoond| _?(socket|connect|bind|listen)(@[^[:space:]]*|\$[^[:space:]]*)?$'; then
+  echo 'FAIL review: network, curl or pontoond symbol found in build/langc' >&2
+  exit 1
+fi
+if rg -q 'mcp_|MCP_|mcp\.h|jsonin' src/pontoond || rg -q '^PONTOOND[A-Z_]*[[:space:]]*=.*(mcp|jsonin)' Makefile; then
+  echo 'FAIL review: MCP or JSON reader input found in pontoond' >&2
+  exit 1
+fi
+if printf '%s\n' "$syms" | rg -q 'mcp_serve|MCP_TOOLS|jsonin|json_in_'; then
+  echo 'FAIL review: MCP or JSON reader symbol found in build/pontoond' >&2
+  exit 1
+fi
+if rg -q '^[[:space:]]*default[[:space:]]*:' src/mcp.c src/main.c; then
+  echo 'FAIL review: default: arm found in src/mcp.c or src/main.c' >&2
+  exit 1
+fi
+"${CC:-cc}" -std=c99 -Isrc -c -o "$tmp/mcp.o" src/mcp.c
+"${CC:-cc}" -std=c99 -Isrc -c -o "$tmp/main.o" src/main.c
+nm "$tmp/main.o" | awk 'NF >= 3 && $2 ~ /^[A-TV-Z]$/ { print $3 }' >"$tmp/main.defs"
+nm -u "$tmp/mcp.o" | awk '{ print $NF }' >"$tmp/mcp.undef"
+test -s "$tmp/main.defs"
+test -s "$tmp/mcp.undef"
+if rg -q -x -F -f "$tmp/main.defs" "$tmp/mcp.undef"; then
+  echo 'FAIL review: src/mcp.c calls a function of src/main.c' >&2
+  exit 1
+fi
 echo 'review regressions: passed'

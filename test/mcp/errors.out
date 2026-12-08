@@ -1,0 +1,29 @@
+{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}
+{"jsonrpc":"2.0","id":4,"error":{"code":-32600,"message":"Invalid Request"}}
+{"jsonrpc":"2.0","id":5,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}
+{"jsonrpc":"2.0","id":7,"result":{}}
+{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}
+{"jsonrpc":"2.0","id":9,"error":{"code":-32601,"message":"Method not found"}}
+{"jsonrpc":"2.0","id":10,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":11,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":12,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":13,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":14,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":15,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":16,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":17,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":18,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":19,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":20,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":21,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":22,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":23,"result":{}}
+{"jsonrpc":"2.0","id":24,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"langc: IO: -: cannot open test/mcp/missing-domain.lang\n"}],"isError":true}}
+{"jsonrpc":"2.0","id":25,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"langc: IO: -: cannot open test/mcp/missing-domain.lang\n"}],"isError":true}}
+{"jsonrpc":"2.0","id":26,"error":{"code":-32602,"message":"Invalid params"}}
+{"jsonrpc":"2.0","id":27,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"langc: IO: -: cannot open test/mcp/missing-domain.lang\n"}],"isError":true}}
+{"jsonrpc":"2.0","id":28,"error":{"code":-32602,"message":"Invalid params"}}

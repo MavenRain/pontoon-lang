@@ -1,17 +1,19 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S14b2 (`docs/PLAN.md` section 12; S16 is next). `langc`
+pontoon-lang is at S16a (`docs/PLAN.md` section 12; S16b is next). `langc`
 checks and evaluates the domain types and the operations of `design/DESIGN.md`,
 lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm`, the 19 WRK party
 entries of `domain/wrk.lang` to `wrk.wasm` and the 8 sealed-settlement entries
 of `domain/seal.lang` to `seal.wasm`, emits the T5 static JSON report
 (`langc report`), exports the 6 T2 Noir relation circuits (`langc t2`), exports
 depth-checked T3 Radix-4 TFHE circuits (`langc t3`: `swap`, `swap-floor`,
-`swap-seal`, `swap-floor-seal`, `mask`) and exports T4 Bristol Fashion circuits
-(`langc t4`). `pontoond` is the TinyCC C99 host (`src/pontoond/`) with its own
-Wasm interpreter, log replay, T5 runtime JSON report (`pontoond replay
---json`), and committee TCP member mode (`pontoond member`; zero crypto code,
-zero host imports, `getentropy` only).
+`swap-seal`, `swap-floor-seal`, `mask`), exports T4 Bristol Fashion circuits
+(`langc t4`), explains diagnostic codes, base types and laws (`langc explain`,
+`langc base`, `langc law`), and serves 11 authoring and export tools over stdio
+MCP `2025-11-25` (`langc [--kit] mcp`, `docs/MCP.md`). `pontoond` is the TinyCC
+C99 host (`src/pontoond/`) with its own Wasm interpreter, log replay, T5
+runtime JSON report (`pontoond replay --json`), and committee TCP member mode
+(`pontoond member`; zero crypto code, zero host imports, `getentropy` only).
 
 ## When to use it
 
@@ -70,6 +72,14 @@ sibling languages for other jobs.
   authenticated garbling, checked against DL quote/governance definitions
   (`NAME.bristol` on stdout, or `DIR/NAME.bristol` and `DIR/NAME.json` under
   `-o DIR`; exit 0/1/2).
+- `build/langc explain CODE`, `build/langc base`, and `build/langc law ID`:
+  diagnostic code lookup (71 rows, `src/front/codes.c`), the 27 base types of
+  `design/DESIGN.md` section 3, and the 26 laws of section 6 synced with
+  `src/front/json.c` (`src/front/plantab.c`; exit 0/1/2).
+- `build/langc [--kit] mcp`: local stdio JSON-RPC 2.0 MCP `2025-11-25` server
+  exposing 11 tools (`check`, `fmt`, `explain`, `list-base`, `show-law`,
+  `eval`, `report`, `build`, `t2`, `t3`, `t4`) with `path` xor inline `source`
+  (`<source>`). See `docs/MCP.md`.
 - `build/pontoond {call,replay,check,member}`: C99 Wasm interpreter, log replay
   host, and TCP committee member runner (zero crypto code, zero host imports,
   `getentropy` only). `replay --json` emits the T5 runtime JSON report (pool
@@ -79,12 +89,12 @@ sibling languages for other jobs.
   for `seal.wasm`, member plans; exit 0/1/2). A test tool, never linked into
   `langc` or `pontoond`.
 - `docs/host/README.md` section "CLI" gives the codes and the JSON keys.
+  `docs/MCP.md` specifies `langc mcp`, its 11 tools, errors, and limits.
 
 ## Tools for agents (planned)
 
-- `langc mcp`: an MCP server over stdio for authoring (S16).
+- `SKILL.md`: graded examples (S16b).
 - `langc serve`: the same tools over HTTP behind x402 (S17).
-- `SKILL.md`: graded examples (S16).
 
 ## Funding
 

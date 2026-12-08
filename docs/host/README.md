@@ -9,21 +9,22 @@ TinyCC builds it.
 
 These files make the language and its Wasm target:
 
-- the front end: `src/front/`, `src/ir.h`, `src/target.h` and
-  `src/main.c`
+- the front end: `src/front/`, `src/ir.h`, `src/target.h`, `src/jsonin.{h,c}`,
+  `src/mcp.{h,c}` and `src/main.c`
 - the target files: `src/wasm.c` and its opcode list `src/wasmop.h`
 - the host runner: `src/pontoond/` (`wasm_interp.h`, `wasm_interp.c`,
   `replay.h`, `replay.c`, `member.h`, `member.c`, `main.c`)
 - the domain and its embed tool: `domain/` and `gen/`
 - the examples: `examples/`
 - the tests: `test/parse/`, `test/check/`, `test/eval/`, `test/ir/`,
-  `test/notrap/`, `test/pontoond/`, `test/review.sh`, `test/fronttool.c`,
-  `test/pathtool.c` and `test/notraptool.c`
+  `test/notrap/`, `test/pontoond/`, `test/mcp/`, `test/review.sh`,
+  `test/fronttool.c`, `test/pathtool.c`, `test/notraptool.c` and
+  `test/mcptool.c`
 - the differential files: `test/grid.awk` and `test/run-wasm.mjs`. They
   run in the S3 gate (see "Gate").
 - the build and gate files: `Makefile`, `test/gate.sh` and `PIN`
-- the host docs: `docs/host/README.md`, `docs/host/CAPABILITY.md` and
-  `formers/tcc-wasm.md`
+- the host docs: `docs/host/README.md`, `docs/host/CAPABILITY.md`,
+  `docs/MCP.md` and `formers/tcc-wasm.md`
 
 ## Build
 
@@ -85,6 +86,10 @@ build/langc [--kit] report PROG
 build/langc [--kit] t2 [-o DIR] NAME PROG
 build/langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG
 build/langc [--kit] t4 [-o DIR] NAME PROG
+build/langc explain CODE
+build/langc base
+build/langc law ID
+build/langc [--kit] mcp
 ```
 
 - `check` prints `ok`, or refuses the program.
@@ -131,6 +136,21 @@ build/langc [--kit] t4 [-o DIR] NAME PROG
   pair during replacement and can check the circuit hash in the manifest.
   Exit 0 on success, 1 on refusal or `T4_DRIFT` (empty stdout, no partial
   files), and 2 on usage or IO error.
+- `explain` prints `CODE: HINT (docs/host/README.md, SECTION)` for a code in
+  `src/front/codes.c` (71 rows), appending `; kernel K` for the 7 mapped
+  kernel codes. Exit 0 on a known code, 1 on an unknown code, 2 on usage.
+- `base` prints the 27 base types of `design/DESIGN.md` section 3, one on
+  each line (`src/front/plantab.c`). Takes no arguments; exit 0 or 2 on usage.
+- `law` prints `ID [BUCKET]: STATEMENT (SOURCE)` for a law of
+  `design/DESIGN.md` section 6 (26 rows, buckets synced with
+  `src/front/json.c`: 16 DISCHARGED, 5 ASSUMED, 2 AT_TARGET, 3 EXTERNAL).
+  Exit 0 on a known law, 1 on an unknown law, 2 on usage.
+- `mcp` runs the local stdio JSON-RPC 2.0 MCP `2025-11-25` server exposing
+  11 tools (`check`, `fmt`, `explain`, `list-base`, `show-law`, `eval`,
+  `report`, `build`, `t2`, `t3`, `t4`), each program tool accepting `path`
+  xor inline `source` (`<source>`). With `--kit`, program tools run in kit
+  mode. Takes no extra arguments; exit 0 at EOF or 2 on usage or IO error
+  (see `docs/MCP.md`).
 
 The exit status is 0 for success, 1 for a refused program and 2 for a
 usage or IO error. A diagnostic on stderr has the form
@@ -513,8 +533,19 @@ how to replace the sample domain.
 | `pontoond replay: 13 logs, 19 runs` | `build/pontoond replay` passes all 13 logs of `test/pontoond/expect.txt` (including direct vs `--step` parity on 6 logs, genesis reject, real-cert law G2 amendments, pool closes and a 17-entry hybrid log), plus 3 parse-error and 3 usage/IO exit-2 checks |
 | `pontoond report: 14 golden, 5 error` | `build/pontoond replay --json` matches all 14 golden JSON files of `test/pontoond/json/expect.txt` (all 13 logs plus `--step` parity-null check) with empty stderr, plus 3 bad-log and 2 usage/missing-file exit-2 checks |
 | `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
+| `explain codes: 71 of 71` | `langc explain CODE` succeeds for every code row of `src/front/codes.c` (including mapped kernel notes) |
+| `plan rows: 53 of 53, law buckets 16/5/2/3` | `langc base` (27 rows) and `langc law ID` (26 rows) match `design/DESIGN.md` sections 3 and 6, and the 26 law buckets match `src/front/json.c` (16/5/2/3) |
+| `cli verbs: 6 of 6` | CLI checks for `explain` (valid, mapped kernel, unknown), `base` (27 lines), and `law` (valid, unknown) |
+| `mcp names: 6/5/3` | `T2_NAMES` (6), `T3_NAMES` (5), and `T4_NAMES` (3) in `src/mcp.c` match the `tools/list` enums in `test/mcp/lifecycle.out` and the front tables in `src/front/t{2,3,4}.c` |
+| `mcp rows: 12 passed` | `build/mcptool test/mcp/*.in` matches all 12 transcript files byte-for-byte with empty stderr and exit 0 (`docs/MCP.md`) |
+| `mcp negatives: 4 of 4` | `build/mcptool` exits 1 on a changed `.out`, a missing `.out`, 0 arguments, and a `build/langc` wrapper that writes on stderr |
+| `mcp tools: 11 of 11` | every one of the 11 exposed MCP tool names is exercised in `test/mcp/*.in` |
+| `mcp builds: 2 of 2` | MCP `build` (`main` and `runtime`) writes Wasm bytes identical to `langc --kit build` |
+| `mcp exports: 6 of 6` | MCP `t2`, `t3`, and `t4` stdout text and `out_dir` files match `langc --kit {t2,t3,t4}` |
+| `mcp long line: 1 of 1` | a 1,048,577-byte line returns `-32700` with `id` `null`, and the next `ping` returns `{}` |
+| `mcp arena line: 1 of 1` | a 300,001-array line that fills the 16 MiB request arena returns `-32603` with `id` `null`, and the next `ping` returns `{}` |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
-| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE/zero-T4/zero-WRK source, `Makefile`, `nm` symbol, no-`default:` switch, `getentropy`-only RNG checks on `pontoond`, `domain/domain.lang` `open`-caller guard, and guest `maskDec`/`unmask` `REFUSE_OPEN` check) |
+| `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE/zero-T4/zero-WRK/zero-MCP/zero-jsonin checks on `pontoond`, zero-network/curl/`pontoond` checks on `langc`, no-`default:` switch checks on `src/pontoond`, `src/mcp.c`, and `src/main.c`, `src/mcp.c` zero calls into `src/main.c`, `getentropy`-only RNG check on `pontoond`, `domain/domain.lang` `open`-caller guard, and guest `maskDec`/`unmask` `REFUSE_OPEN` check) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration, T2, T3 and T4 regressions) passes |
 | `path regressions: passed` | `build/pathtool` (the path rows) passes |
 | `t3 tfhe: 22 swap parity vectors (4 circuits), 10 mask vectors, 57 real PBS, shares 20 ok 10 refused, C1 maskDec ok` | `build/t3tool` (`test/t3tool.c`, `src/crypto/tfhe.{h,c}`; never linked into `langc` or `pontoond`) verifies 22 64/128-bit swap parity vectors across `swap`, `swap-floor`, `swap-seal` and `swap-floor-seal`, 10 `mask` vectors, 57 real 128-bit CGGI TFHE PBS (5:2 max-noise=5, 5-way AND, CMP/MERGE/LE/LT, NOT_BIT negacyclic tail, 4x4->8 multiply 15*15=225, `mux64` select LUTs, 8-bit wraparound `mask` Sklansky add), and (n=5, t=2) Shamir LWE threshold decryption shares over BN254 `Fr` including the law C1 differential `unmask (maskDec c r) == open c` |

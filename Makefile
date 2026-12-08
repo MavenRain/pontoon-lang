@@ -5,9 +5,9 @@ TCC ?= tcc
 CC ?= cc
 CFLAGS = -std=c99 -Wall -Werror -Isrc
 CLANG_FLAGS = -std=c99 -Wall -Wextra -Wswitch-enum -Werror -fsyntax-only -Isrc
-FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c src/front/json.c src/front/codes.c src/front/fmt.c src/front/t2.c src/front/t3.c src/front/t4.c
+FRONT = src/front/base.c src/front/lexer.c src/front/parser.c src/front/front.c src/front/eval.c src/front/check.c src/front/lower.c src/front/json.c src/front/codes.c src/front/fmt.c src/front/t2.c src/front/t3.c src/front/t4.c src/front/plantab.c
 TARGET = src/wasm.c
-SRC = src/main.c $(FRONT) $(TARGET)
+SRC = src/main.c src/mcp.c src/jsonin.c $(FRONT) $(TARGET)
 FRONT_TOOL = test/fronttool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 PATH_TOOL = test/pathtool.c $(filter-out src/front/front.c src/front/lower.c,$(FRONT))
 NOTRAP_TOOL = test/notraptool.c
@@ -20,6 +20,7 @@ SEAL_WORKER = test/sealworker.c src/front/t3.c src/front/base.c src/crypto/tfhe.
 T4_TOOL = test/t4tool.c
 WRK_TOOL = test/wrktool.c
 MEMBER_RUN = test/memberrun.c
+MCP_TOOL = test/mcptool.c
 PONTOOND_LIB = src/pontoond/wasm_interp.c src/pontoond/replay.c
 PONTOOND = src/pontoond/main.c src/pontoond/member.c $(PONTOOND_LIB)
 PONTOOND_TEST = test/pontoond/host.c $(PONTOOND_LIB)
@@ -27,7 +28,7 @@ HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/pontoond/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/pontoond build/pontoond-test
+build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/pontoond build/pontoond-test
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -72,6 +73,10 @@ build/memberrun: $(MEMBER_RUN) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/memberrun $(MEMBER_RUN)
 
+build/mcptool: $(MCP_TOOL) src/mcp.h
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/mcptool $(MCP_TOOL)
+
 build/pontoond: $(PONTOOND) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/pontoond $(PONTOOND)
@@ -91,11 +96,13 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(T4_TOOL)
 	$(CC) $(CLANG_FLAGS) $(WRK_TOOL)
 	$(CC) $(CLANG_FLAGS) $(MEMBER_RUN)
+	$(CC) $(CLANG_FLAGS) $(MCP_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PONTOOND)
 	$(CC) $(CLANG_FLAGS) test/pontoond/host.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/pontoond build/pontoond-test check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/pontoond build/pontoond-test check-clang
 	build/pontoond-test
+	build/mcptool --transport
 	sh test/gate.sh
 	sh test/review.sh
 	build/fronttool

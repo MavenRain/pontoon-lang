@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fmt","arguments":{"source":"def  okUnit:Unit:=unit\n"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"fmt","arguments":{"path":"test/check/cofamily-guest.lang"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fmt","arguments":{"source":"def bad :=\n"}}}

@@ -1,0 +1,5 @@
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"t2","arguments":{"path":"domain/domain.lang","name":"swap","out_dir":"build"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"t3","arguments":{"path":"domain/domain.lang","name":"swap","out_dir":"build"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"t4","arguments":{"path":"domain/domain.lang","name":"quote","out_dir":"build"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"t3","arguments":{"path":"domain/domain.lang","name":"swap","depth_bound":32}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"t2","arguments":{"path":"examples/base.lang","name":"swap"}}}

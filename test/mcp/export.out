@@ -1,0 +1,5 @@
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":""}],"isError":false}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":""}],"isError":false}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":""}],"isError":false}}
+{"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"langc: REFUSE_DEPTH: swap: T3 circuit swap PBS depth 33 exceeds static bound 32\n"}],"isError":true}}
+{"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"langc: NAME_UNKNOWN: amCheck: unknown name Amount\n"}],"isError":true}}

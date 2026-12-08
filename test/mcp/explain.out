@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"REFUSE_DEPTH: Keep the T3 TFHE circuit PBS depth within the static depth bound. (docs/host/README.md, Refusal codes)\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"REFUSE_BASE: Use the families and cofamilies of domain/domain.lang. (docs/host/README.md, Refusal codes; kernel REFUSE_DATA)\n"}],"isError":false}}
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":""},{"type":"text","text":"langc: EXPLAIN: -: 'NOPE' is not a code of src/front/codes.c\n"}],"isError":true}}

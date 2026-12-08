@@ -12,9 +12,27 @@
    valid UTF-8 raw. */
 void json_string_n(const char *text, size_t len, FILE *out);
 void json_string(const char *text, FILE *out);
+/* One row of the diagnostic code table (src/front/codes.c): CODE, its
+   fixed hint for `langc check --json` and `langc explain CODE`, the
+   docs/host/README.md section that names it, and its kernel code when
+   CODE is one of the 7 mapped refusal codes (else NULL). */
+typedef struct {
+  const char *code;
+  const char *hint;
+  const char *section;
+  const char *kernel;
+} CodeRow;
+
 /* The fixed hint of CODE (src/front/codes.c), or NULL when CODE has no
    row. */
 const char *code_hint(const char *code);
+/* The number of diagnostic code rows in src/front/codes.c (71 rows). */
+size_t code_count(void);
+/* Code row INDEX in src/front/codes.c, or NULL when INDEX is not below
+   code_count(). */
+const CodeRow *code_at(size_t index);
+/* The row of CODE in src/front/codes.c, or NULL when CODE has no row. */
+const CodeRow *code_find(const char *code);
 /* Writes the one-line object of `langc check --json` and a newline:
    `{"diagnostics":[...],"progress":{...}}`. DIAG gives the one diagnostic
    when DIAG->set, else the list is empty. The diagnostic keys are code,

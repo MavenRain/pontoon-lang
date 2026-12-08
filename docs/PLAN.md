@@ -222,6 +222,13 @@ Status: S14b2 DONE (2026-12-07): sealed reserves part 2, the sealed-settlement h
 | 2026-12-06 | Q-S14b2-3 (a), the live run (the recommendation): one live n = 5 run (3 partials open, 2 spare partials checked, t = 2 certificate) and one live n = 3 run; 3 cheat rows as plan faults (bad partial, bad ciphertext digest, bad signature). Edits: sections 1.22, 12, `docs/host/README.md`. | USER, S14b2 |
 | 2026-12-06 | Q-S14b2-4 (a), replay and law C4 (the recommendation): the replay rows call `sealCertW` through `pontoond call seal.wasm -`; S14b2 makes zero edits in `src/pontoond/`; law C4 stays ASSUMED (section 1.22). Edits: sections 1.22, 8.2, 12. | USER, S14b2 |
 | 2026-12-06 | S14b2 base ruling: commit `f9aeaf0` (tree `98e25a76`, parent `50f81a1`) is the S14b2 base. Its tree is not the recorded S14b close tree `c7af4892` (5 files differ, 108 insertions and 43 deletions: `docs/PLAN.md`, `docs/host/README.md`, `domain/domain.lang`, `test/gate.sh`, `test/review.sh`). The u0 base gate must end `rc 0` before an edit; it ended `rc 0` (`2536 s`, `peak_sum_kb 1521936`, `guard no kill`). Rulings Q-S14b2-1 to Q-S14b2-4 do not change. Edits: section 12. | USER, S14b2 |
+| 2026-12-07 | Q-S16-1 (a), MCP protocol revision (the recommendation): pin `2025-11-25` in S16a (`MCP_PROTOCOL_VERSION` in `src/mcp.h`) and record `2026-07-28` as open item OI-38 until spec text is supplied. Edits: sections 1.23, 12, 13, `docs/MCP.md`. | USER, S16 |
+| 2026-12-07 | Q-S16-2 (a), MCP tool surface (the recommendation): expose 11 tools, the 9 Q-S0-30 priced tools (`check`, `fmt`, `explain`, `list-base`, `show-law`, `build`, `t2`, `t3`, `t4`) plus `eval` and `report` ($0.01 tier) so S16/S17/S18 share one schema. Edits: sections 1.23, 12, `docs/MCP.md`. | USER, S16 |
+| 2026-12-07 | Q-S16-3 (a), program input form (the recommendation): support both `path` and inline `source` (mutually exclusive; virtual filename `"<source>"`; enables direct S17 HTTP reuse). Edits: sections 1.23, 12, `docs/MCP.md`. | USER, S16 |
+| 2026-12-07 | Q-S16-4 (a), `explain`, `list-base` and `show-law` (the recommendation): add both CLI verbs (`langc explain CODE`, `langc base`, `langc law ID`) and MCP tools backed by `src/front/codes.c` (71 rows) and `src/front/plantab.{h,c}` (27 base rows, 26 laws synced with `src/front/json.c`). Edits: sections 1.23, 12, `docs/MCP.md`, `docs/host/README.md`. | USER, S16 |
+| 2026-12-07 | Q-S16-5 (a), `SKILL.md` path and harness (the recommendation): `skills/pontoon-lang/SKILL.md` + `examples/skill/g1..g5-*.lang` + `examples/skill/kit.txt` + `test/skilltool.c` + 3 negative fixtures (permit-lang form, landed in S16b). Edits: sections 1.23, 12. | USER, S16 |
+| 2026-12-07 | Q-S16-6 (a), commit split vs 2,900-line diff cap (the recommendation): split into S16a (`langc mcp`, `explain`/`base`/`law`, `test/mcptool.c`, `docs/MCP.md`) and S16b (`skills/pontoon-lang/SKILL.md`, 5 graded examples, `test/skilltool.c`). Edits: sections 1.23, 12. | USER, S16 |
+| 2026-12-07 | S16a base-gate ruling: after three host-load blocks on `u0`, accept the S14b2 `u7` close gate (`rc 0`, `2408 s`, `peak_sum_kb 1949536`, `guard no kill`, 0 `FAIL` rows) as the `u0` base gate for HEAD `601180a` (`git diff f9aeaf0 601180a --diff-filter=M` and full diff hashes match the gated `u7` tree; 11 of 11 `u6-files.sha1` OK). Host load guard remains in force for the S16a `u3` close gate. Edits: sections 1.23, 12. | USER, S16a |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1099,6 +1106,42 @@ thus rests on t honest members as before.
 OI-37 is OPEN (Q-S14b2-2 (a)): a public proof of a correct partial decryption
 (section 13).
 
+### 1.23 Questions for the USER (S16)
+
+Option (a) is the recommendation. The USER ruled each item on 2026-12-07
+(table 1.1).
+
+- Q-S16-1 Protocol revision. (a) Pin `2025-11-25` in S16a and record
+  `2026-07-28` as open item OI-38 until spec text is supplied. (b) Supply
+  `2026-07-28` spec pages now and serve both. RULED (a).
+- Q-S16-2 Tool surface. (a) Expose 11 tools: the 9 Q-S0-30 priced tools
+  (`check`, `fmt`, `explain`, `list-base`, `show-law`, `build`, `t2`, `t3`,
+  `t4`) plus `eval` and `report` ($0.01 tier) so S16/S17/S18 share one
+  schema. (b) Only the 9 Q-S0-30 priced tools. (c) Authoring tools only.
+  (d) Permit-lang 7 tools. RULED (a).
+- Q-S16-3 Program input form. (a) Support both `path` and inline `source`
+  (mutually exclusive; virtual filename `"<source>"`; enables direct S17
+  HTTP reuse). (b) `path` only. (c) Inline `source` only. RULED (a).
+- Q-S16-4 `explain`, `list-base` and `show-law`. (a) Add both CLI verbs
+  (`langc explain CODE`, `langc base`, `langc law ID`) and MCP tools backed
+  by `src/front/codes.c` (71 rows) and `src/front/plantab.{h,c}` (27 base
+  rows, 26 laws synced with `src/front/json.c`). (b) MCP tools only.
+  RULED (a).
+- Q-S16-5 `SKILL.md` path and harness. (a) `skills/pontoon-lang/SKILL.md` +
+  `examples/skill/g1..g5-*.lang` + `examples/skill/kit.txt` +
+  `test/skilltool.c` + 3 negative fixtures (permit-lang form). (b) Root
+  `SKILL.md` with the same harness. RULED (a).
+- Q-S16-6 Commit split vs 2,900-line diff cap. (a) Split into S16a
+  (`langc mcp`, `explain`/`base`/`law`, `test/mcptool.c`, `docs/MCP.md`)
+  and S16b (`skills/pontoon-lang/SKILL.md`, 5 graded examples,
+  `test/skilltool.c`). (b) Single trimmed S16 commit. RULED (a).
+
+Base-gate note (USER ruling, 2026-12-07): after three host-load blocks on
+`u0`, the S14b2 `u7` close gate (`rc 0`, `2408 s`, `peak_sum_kb 1949536`,
+`guard no kill`, 0 `FAIL` rows) stands as the `u0` base gate for HEAD
+`601180a` (tracked and full diff hashes match `u7`; 11 of 11
+`u6-files.sha1` OK).
+
 ## 2. The reading of R0: no runtime error
 
 R0 says that langc accepts no program that can lead to a runtime error. The
@@ -1808,7 +1851,8 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S15c | `pontoond` member mode: TCP mesh (Q-S1-3 (a)), always-on OS `getentropy` seed via `seedWordsW` (Q-S1-4 (a), OI-33 CLOSED), protocol-agnostic plan VM, live multi-process WRK runs (`fa1` `n=2,3` 8/8, `tally` `n=3` 2/2, cheating `ABORT`, faults, non-repeat; Q-S15c-1 to Q-S15c-3) | DONE |
 | S14b | Sealed reserves and masked decryption part 1 (Q-S0-14 (b), Q-S1-7 (a) to Q-S1-9 (a), Q-S14b-1 to Q-S14b-3, OI-15/OI-17/OI-18 CLOSED, OI-16 OPEN): 3 new T3 circuits (`swap-seal` depth 35, `swap-floor-seal` depth 36, `mask` depth 7) + 6 goldens, `maskDec`/`law def maskDecOk` (`domain_law_defs` 68 -> 69, `t1.wasm`/`wrk.wasm` frozen), OI-17 `SealMove` + `sealDueNoRefund`, `SealSettle` + laws, `t3tool` parity + 57 real PBS + C1 (n=5, t=2) share differential, 14 `make -B` mutants | DONE |
 | S14b2 | Sealed reserves part 2 (Q-S14b-1 (a) to Q-S14b-3 (a), Q-S14b2-1 (a) to Q-S14b2-4 (a), base `f9aeaf0`, OI-37 OPEN, law C4 stays ASSUMED): `domain/seal.lang` (`build/seal.wasm`, 8 share, combine, flow, message, signature and certificate entries), 7 read-only T3 DAG accessors, native C99 member worker `build/sealworker` (full `mask` DAG with 144 real PBS, `mux64` sample with 24 real PBS), 134 `pontoond call` parity rows, live member-mode settlement runs (n = 5 and n = 3, 5 `sealCertW` replay rows, 4 cheat rows), 14 `make -B` mutants | DONE |
-| S16 | `langc mcp` and `SKILL.md` | NEXT |
+| S16a | `langc [--kit] mcp` stdio JSON-RPC 2.0 server (`2025-11-25`, 11 tools, `path` xor `source` with `<source>`, `src/mcp.{h,c}`, `src/jsonin.{h,c}`), CLI verbs `explain`, `base`, `law` (`src/front/codes.c` 71 rows, `src/front/plantab.{h,c}` 27 base + 26 laws synced with `src/front/json.c`), `build/mcptool` (`test/mcptool.c`, 12 rows in `test/mcp/*.{in,out}`), 11 gate rows, 4 `test/review.sh` isolation guards, `docs/MCP.md` (Q-S16-1 (a) to Q-S16-4 (a), Q-S16-6 (a), OI-38 OPEN; base `601180a`, S14b2 `u7` close gate accepted as `u0`) | DONE |
+| S16b | `skills/pontoon-lang/SKILL.md`, 5 graded examples (`examples/skill/g1..g5-*.lang`, `kit.txt`), `build/skilltool` (`test/skilltool.c`) and 3 negative fixtures (Q-S16-5 (a), Q-S16-6 (a)) | NEXT |
 | S17 | `langc serve` and x402 with the C stub facilitator | |
 | S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` | |
 | S19 | The public test-network row (Q-S0-38 (a)) | |
@@ -2367,6 +2411,30 @@ The S14b2 summary (Q-S14b2-1 to Q-S14b2-4), DONE 2026-12-07:
   in `src/front/t3.c`, M11 to M14 in `test/sealworker.c`) are KILLED with
   restore sha1 verified. Law C4 stays ASSUMED; OI-37 is OPEN; S16 is NEXT.
 
+The S16a summary (Q-S16-1 (a) to Q-S16-4 (a), Q-S16-6 (a)):
+- Base gate (`u0`, USER ruling 2026-12-07): after three host-load blocks,
+  the S14b2 `u7` close gate (`rc 0`, `2408 s`, `peak_sum_kb 1949536`,
+  `guard no kill`, 0 `FAIL` rows) stands as the base gate for HEAD `601180a`
+  (tracked and full diff hashes match `u7`; 11 of 11 `u6-files.sha1` OK).
+- u1 (`src/jsonin.{h,c}`, `src/front/plantab.{h,c}`, `src/front/codes.c`,
+  `src/front/json.h`, `src/mcp.{h,c}`, `src/main.c`, `Makefile`): strict
+  RFC 8259 JSON reader (`JSON_DEPTH_MAX` 64, duplicate keys rejected),
+  53-row `plantab` (27 base + 26 laws synced with `src/front/json.c`),
+  71-row `codes.c` lookup with section and mapped kernel metadata, CLI
+  verbs `explain`, `base`, `law` and `mcp`, and the 11-tool MCP `2025-11-25`
+  stdio server (`path` xor `source` with `<source>`, `MCP_LINE_MAX_BYTES`
+  1 MiB, `MCP_ARENA_LIMIT_BYTES` 16 MiB). TinyCC and Clang ASan+UBSan
+  outputs match byte-for-byte.
+- u2 (`test/mcptool.c`, `test/mcp/*.{in,out}`, `test/gate.sh`,
+  `test/review.sh`, `docs/MCP.md`, `docs/PLAN.md`, `docs/host/README.md`,
+  `AGENTS.md`, `README.md`): C99 `build/mcptool` harness, 12 transcript
+  rows (61 request and 61 reply lines), 11 gate count rows, and 4
+  `test/review.sh` isolation guards (`langc` zero network/curl/`pontoond`,
+  `pontoond` zero MCP/`jsonin`, zero `default:` arms in `src/mcp.c` and
+  `src/main.c`, `src/mcp.c` calls no function of `src/main.c`). `t1.wasm`,
+  `wrk.wasm`, `seal.wasm`, the 10 `test/t3/*` goldens, and `domain_law_defs`
+  (69) stay unchanged. OI-38 is OPEN; S16b is NEXT.
+
 ## 13. Open items
 
 - OI-1 The field names of the x402 402 body and of the facilitator routes.
@@ -2624,3 +2692,7 @@ The S14b2 summary (Q-S14b2-1 to Q-S14b2-4), DONE 2026-12-07:
   and a bad partial shows only when `sealCombineW` decodes a value of 16 or
   more. The upgrade of the T2 `share` Noir circuit (Q-S1-1 (a)) is for a later
   slice. Law C4 stays ASSUMED until then (section 1.22).
+- OI-38 OPEN (S16a, Q-S16-1 (a), 2026-12-07). MCP protocol revision
+  `2026-07-28`. `langc mcp` pins `2025-11-25` (`MCP_PROTOCOL_VERSION` in
+  `src/mcp.h`). Update or negotiate `2026-07-28` when its spec text is
+  supplied.

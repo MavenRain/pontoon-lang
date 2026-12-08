@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"build","arguments":{"path":"examples/functions.lang","target":"main","out":"build/mcp-main.wasm"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"build","arguments":{"path":"examples/functions.lang","target":"runtime","out":"build/mcp-runtime.wasm"}}}

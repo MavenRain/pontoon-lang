@@ -1968,6 +1968,267 @@ for pda in "--json --bogus $tmp/t1r.wasm test/pontoond/lifecycle.log" "--json $t
 done
 echo "pontoond report: $pdrep_gold golden, $pdrep_err error"
 
+# mcp rows: begin
+# S16a (Q-S16-1 (a) to Q-S16-6 (a), docs/MCP.md; the rows of permit-lang
+# test/gate.sh). The CLI verbs explain, base and law: each row of
+# src/front/codes.c explains, and `langc base` and `langc law ID` equal the 53
+# rows of design/DESIGN.md sections 3 and 6 with the status of the 4 law
+# buckets of src/front/json.c (16/5/2/3). The export names of src/mcp.c equal
+# the tools/list enums and the front tables. Each test/mcp/NAME.in is a row:
+# build/mcptool runs `langc mcp` (`langc --kit mcp` when NAME starts with
+# kit-); the stdout equals test/mcp/NAME.out byte for byte, the stderr is empty
+# and the exit is 0. build/mcptool exits 1 on each of 4 bad inputs: a changed
+# .out, a missing .out, no rows and a server that writes on stderr. The files
+# that the rows write below build/ equal the files of the CLI, and the text of
+# t2, t3 and t4 equals the CLI stdout. A line of 1048577 bytes
+# (MCP_LINE_MAX_BYTES of src/mcp.h, plus 1) gets the -32700 reply with id null,
+# a line that fills the request arena gets -32603, and the ping on the next
+# line gets its reply.
+verbs=0
+status=0
+build/langc explain REFUSE_DEPTH >"$tmp/v.out" 2>"$tmp/v.err" || status=$?
+if [ "$status" -eq 0 ] && [ ! -s "$tmp/v.err" ] && [ "$(($(wc -l <"$tmp/v.out")))" -eq 1 ] && rg -q '^REFUSE_DEPTH: ' "$tmp/v.out"; then
+  verbs=$((verbs + 1))
+else
+  echo "FAIL explain REFUSE_DEPTH: exit $status"
+  fail=$((fail + 1))
+fi
+kmap=$(rg -o '^  \{"REFUSE_BASE", "[^"]*", "[^"]*", "([A-Z_0-9]+)"\}' -r '$1' src/front/codes.c) || kmap=MISSING
+status=0
+build/langc explain REFUSE_BASE >"$tmp/v.out" 2>"$tmp/v.err" || status=$?
+if [ "$status" -eq 0 ] && [ ! -s "$tmp/v.err" ] && rg -q "^REFUSE_BASE: .*$kmap" "$tmp/v.out"; then
+  verbs=$((verbs + 1))
+else
+  echo "FAIL explain REFUSE_BASE: exit $status, or no kernel code $kmap"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc explain NOPE >"$tmp/v.out" 2>"$tmp/v.err" || status=$?
+if [ "$status" -eq 1 ] && [ ! -s "$tmp/v.out" ] && rg -q '^langc: EXPLAIN: ' "$tmp/v.err"; then
+  verbs=$((verbs + 1))
+else
+  echo "FAIL explain NOPE: want exit 1, got $status"
+  fail=$((fail + 1))
+fi
+ecodes=0
+erows=0
+for c in $(rg -o '^  \{"([A-Z_0-9]+)", ' -r '$1' src/front/codes.c); do
+  erows=$((erows + 1))
+  status=0
+  build/langc explain "$c" >"$tmp/v.out" 2>"$tmp/v.err" || status=$?
+  if [ "$status" -eq 0 ] && [ ! -s "$tmp/v.err" ] && rg -q "^$c: " "$tmp/v.out"; then
+    ecodes=$((ecodes + 1))
+  else
+    echo "FAIL explain $c: exit $status"
+    fail=$((fail + 1))
+  fi
+done
+echo "explain codes: $ecodes of $erows"
+[ "$erows" -eq 71 ] || { echo "FAIL explain codes: want 71 rows, got $erows"; fail=$((fail + 1)); }
+awk '/^## / { on = ($0 ~ /^## 3\. Base types/) } on && /^\| `/ { sub(/^\| /, ""); sub(/ \|$/, ""); sub(/ \| /, ": "); print }' design/DESIGN.md >"$tmp/base.want"
+status=0
+build/langc base >"$tmp/base.got" 2>"$tmp/v.err" || status=$?
+brows=$(($(wc -l <"$tmp/base.got")))
+if [ "$status" -eq 0 ] && [ ! -s "$tmp/v.err" ] && [ "$brows" -eq 27 ] && cmp -s "$tmp/base.want" "$tmp/base.got"; then
+  verbs=$((verbs + 1))
+else
+  echo "FAIL base: exit $status, $brows rows, or the rows are not design/DESIGN.md section 3"
+  fail=$((fail + 1))
+fi
+: >"$tmp/law.st"
+for b in DISCHARGED ASSUMED AT_TARGET EXTERNAL; do
+  awk -v b="$b" 'index($0, "LAWS_" b "[] = {") { on = 1 } on { print } on && /\};/ { on = 0 }' src/front/json.c |
+    rg -o '"[A-Z][0-9]+"' | tr -d '"' | awk -v b="$b" '{ print $1 " " b }' >>"$tmp/law.st"
+done
+lbuckets=$(awk '{ n[$2]++ } END { printf "%d/%d/%d/%d", n["DISCHARGED"], n["ASSUMED"], n["AT_TARGET"], n["EXTERNAL"] }' "$tmp/law.st")
+awk '/^## / { on = ($0 ~ /^## 6\. Laws/) } on && /^\| [A-Z][0-9]+ \|/ {
+  sub(/^\| /, ""); sub(/ \|$/, ""); n = index($0, " | "); rest = substr($0, n + 3); m = index(rest, " | ")
+  print substr($0, 1, n - 1) " " substr(rest, 1, m - 1) " (" substr(rest, m + 3) ")" }' design/DESIGN.md >"$tmp/law.rows"
+: >"$tmp/law.want"
+: >"$tmp/law.got"
+while read -r id rest; do
+  st=$(awk -v id="$id" '$1 == id { print $2 }' "$tmp/law.st")
+  printf '%s [%s]: %s\n' "$id" "$st" "$rest" >>"$tmp/law.want"
+  build/langc law "$id" >>"$tmp/law.got" 2>&1 || true
+done <"$tmp/law.rows"
+lrows=$(($(wc -l <"$tmp/law.want")))
+if [ "$lrows" -eq 26 ] && [ "$lbuckets" = "16/5/2/3" ] && cmp -s "$tmp/law.want" "$tmp/law.got"; then
+  verbs=$((verbs + 1))
+else
+  echo "FAIL law: $lrows rows, buckets $lbuckets, or the rows are not design/DESIGN.md section 6: $(cmp "$tmp/law.want" "$tmp/law.got" 2>&1 | head -n 1)"
+  fail=$((fail + 1))
+fi
+status=0
+build/langc law ZZ >"$tmp/v.out" 2>"$tmp/v.err" || status=$?
+if [ "$status" -eq 1 ] && [ ! -s "$tmp/v.out" ] && rg -q '^langc: LAW: ' "$tmp/v.err"; then
+  verbs=$((verbs + 1))
+else
+  echo "FAIL law ZZ: want exit 1, got $status"
+  fail=$((fail + 1))
+fi
+echo "plan rows: $((brows + lrows)) of 53, law buckets $lbuckets"
+echo "cli verbs: $verbs of 6"
+mnames=""
+for t in 2 3 4; do
+  awk -v t="$t" 'index($0, "T" t "_NAMES[] = {")' src/mcp.c | rg -o '"[a-z-]+"' | tr -d '"' >"$tmp/n.mcp" || true
+  rg -o "\"name\":\"t$t\".*?\"enum\":\\[([^\\]]*)\\]" -r '$1' test/mcp/lifecycle.out | tr ',' '\n' | tr -d '"' >"$tmp/n.enum" || true
+  case $t in
+    2) awk '/RELATIONS\[\] = \{/ { on = 1; next } on && /^\};/ { on = 0 } on' src/front/t2.c | rg -o '^ *\{T2_[A-Z_]+, "([a-z-]+)"' -r '$1' >"$tmp/n.front" || true ;;
+    3 | 4) rg -o 'strcmp\(name, "([a-z-]+)"\) == 0\) \{ if \(out' -r '$1' "src/front/t$t.c" >"$tmp/n.front" || true ;;
+  esac
+  if [ ! -s "$tmp/n.mcp" ] || ! cmp -s "$tmp/n.mcp" "$tmp/n.enum" || ! cmp -s "$tmp/n.mcp" "$tmp/n.front"; then
+    echo "FAIL mcp names t$t: T${t}_NAMES of src/mcp.c, the tools/list enum and src/front/t$t.c are not equal"
+    fail=$((fail + 1))
+  fi
+  mnames="$mnames/$(($(wc -l <"$tmp/n.mcp")))"
+done
+echo "mcp names: ${mnames#/}"
+[ "${mnames#/}" = "6/5/3" ] || { echo "FAIL mcp names: want 6/5/3"; fail=$((fail + 1)); }
+rm -f build/mcp-guest.wasm build/mcp-bad.wasm build/mcp-main.wasm build/mcp-runtime.wasm \
+  build/main.nr build/Nargo.toml build/swap.t3 build/swap.json build/quote.bristol build/quote.json
+status=0
+build/mcptool test/mcp/*.in || status=$?
+[ "$status" -eq 0 ] || { echo "FAIL mcp: build/mcptool exit $status"; fail=$((fail + 1)); }
+mkdir -p "$tmp/neg/w/build"
+cp test/mcp/explain.in test/mcp/explain.out "$tmp/neg/"
+printf x >>"$tmp/neg/explain.out"
+neg=0
+status=0
+build/mcptool "$tmp/neg/explain.in" >"$tmp/neg.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ]; then
+  neg=$((neg + 1))
+else
+  echo "FAIL mcp negative changed .out: exit $status"
+  fail=$((fail + 1))
+fi
+cp test/mcp/explain.out "$tmp/neg/explain.out"
+cp test/mcp/explain.in "$tmp/neg/kit-explain.in"
+status=0
+build/mcptool "$tmp/neg/explain.in" "$tmp/neg/kit-explain.in" >"$tmp/neg.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ]; then
+  neg=$((neg + 1))
+else
+  echo "FAIL mcp negative missing .out: exit $status"
+  fail=$((fail + 1))
+fi
+status=0
+build/mcptool >"$tmp/neg.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ]; then
+  neg=$((neg + 1))
+else
+  echo "FAIL mcp negative no rows: exit $status"
+  fail=$((fail + 1))
+fi
+mroot=$(pwd)
+printf '#!/bin/sh\necho noise >&2\nexec "%s/build/langc" "$@"\n' "$mroot" >"$tmp/neg/w/build/langc"
+chmod +x "$tmp/neg/w/build/langc"
+status=0
+(cd "$tmp/neg/w" && "$mroot/build/mcptool" "$mroot/test/mcp/explain.in") >"$tmp/neg.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ] && rg -q 'the stderr is not empty' "$tmp/neg.out"; then
+  neg=$((neg + 1))
+else
+  echo "FAIL mcp negative stderr: exit $status"
+  fail=$((fail + 1))
+fi
+echo "mcp negatives: $neg of 4"
+tools=0
+for t in check fmt explain list-base show-law eval report build t2 t3 t4; do
+  if rg -qF -- "\"method\":\"tools/call\",\"params\":{\"name\":\"$t\"" test/mcp/*.in; then
+    tools=$((tools + 1))
+  else
+    echo "FAIL mcp tools: no row of test/mcp calls $t"
+    fail=$((fail + 1))
+  fi
+done
+echo "mcp tools: $tools of 11"
+mbuilds=0
+for t in main runtime; do
+  status=0
+  case $t in
+    main) build/langc --kit build examples/functions.lang -o "$tmp/mb.$t" >"$tmp/mb.out" 2>&1 || status=$? ;;
+    runtime) build/langc --kit build examples/functions.lang -o "$tmp/mb.$t" --runtime >"$tmp/mb.out" 2>&1 || status=$? ;;
+  esac
+  if [ "$status" -eq 0 ] && cmp -s "build/mcp-$t.wasm" "$tmp/mb.$t"; then
+    mbuilds=$((mbuilds + 1))
+  else
+    echo "FAIL mcp build $t: langc build exit $status, or build/mcp-$t.wasm is not the file of the CLI"
+    fail=$((fail + 1))
+  fi
+done
+[ -s build/mcp-guest.wasm ] && [ ! -e build/mcp-bad.wasm ] || { echo "FAIL mcp build: build/mcp-guest.wasm is absent or build/mcp-bad.wasm is present"; fail=$((fail + 1)); }
+echo "mcp builds: $mbuilds of 2"
+# jesc FILE prints the text of FILE as the body of a JSON string.
+jesc() {
+  awk 'BEGIN { ORS = "" } { n = length($0); for (i = 1; i <= n; i++) { c = substr($0, i, 1)
+    if (c == "\\" || c == "\"") printf "\\%s", c; else printf "%s", c } printf "\\n" }' "$1"
+}
+mexp=0
+while read -r tool name f1 f2; do
+  mkdir -p "$tmp/mx-$tool"
+  status=0
+  build/langc "$tool" "$name" domain/domain.lang >"$tmp/mx.cli" 2>"$tmp/mx.err" || status=$?
+  printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"%s","arguments":{"path":"domain/domain.lang","name":"%s"}}}\n' "$tool" "$name" >"$tmp/mx.in"
+  {
+    printf '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"'
+    jesc "$tmp/mx.cli"
+    printf '"}],"isError":false}}\n'
+  } >"$tmp/mx.want"
+  mst=0
+  build/langc mcp <"$tmp/mx.in" >"$tmp/mx.out" 2>"$tmp/mx.err2" || mst=$?
+  if [ "$status" -eq 0 ] && [ "$mst" -eq 0 ] && [ -s "$tmp/mx.cli" ] && [ ! -s "$tmp/mx.err2" ] && cmp -s "$tmp/mx.want" "$tmp/mx.out"; then
+    mexp=$((mexp + 1))
+  else
+    echo "FAIL mcp export $tool $name: CLI exit $status, MCP exit $mst, or the text is not the CLI stdout"
+    fail=$((fail + 1))
+  fi
+  status=0
+  build/langc "$tool" -o "$tmp/mx-$tool" "$name" domain/domain.lang >"$tmp/mx.cli" 2>&1 || status=$?
+  if [ "$status" -eq 0 ] && cmp -s "build/$f1" "$tmp/mx-$tool/$f1" && cmp -s "build/$f2" "$tmp/mx-$tool/$f2"; then
+    mexp=$((mexp + 1))
+  else
+    echo "FAIL mcp export $tool $name out_dir: CLI exit $status, or build/$f1 and build/$f2 are not the files of the CLI"
+    fail=$((fail + 1))
+  fi
+done <<EOF
+t2 swap main.nr Nargo.toml
+t3 swap swap.t3 swap.json
+t4 quote quote.bristol quote.json
+EOF
+echo "mcp exports: $mexp of 6"
+mpre='{"jsonrpc":"2.0","id":8,"method":"ping","params":{"pad":"'
+{
+  printf '%s' "$mpre"
+  head -c $((1048577 - ${#mpre} - 3)) /dev/zero | tr '\0' a
+  printf '"}}\n{"jsonrpc":"2.0","id":9,"method":"ping"}\n'
+} >"$tmp/long.in"
+printf '%s\n' '{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}' \
+  '{"jsonrpc":"2.0","id":9,"result":{}}' >"$tmp/long.want"
+mlong=0
+mlen=$(($(head -n 1 "$tmp/long.in" | wc -c)))
+status=0
+build/langc mcp <"$tmp/long.in" >"$tmp/long.out" 2>"$tmp/long.err" || status=$?
+if [ "$mlen" -eq 1048578 ] && [ "$status" -eq 0 ] && cmp -s "$tmp/long.want" "$tmp/long.out" && [ ! -s "$tmp/long.err" ]; then
+  mlong=$((mlong + 1))
+else
+  echo "FAIL mcp long line: line of $mlen bytes, exit $status, or the reply is not $tmp/long.want"
+  fail=$((fail + 1))
+fi
+echo "mcp long line: $mlong of 1"
+awk 'BEGIN { printf "["; for (i = 0; i < 300000; i++) printf "[],"; print "[]]"; print "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}" }' >"$tmp/arena.in"
+printf '%s\n' '{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Internal error"}}' \
+  '{"jsonrpc":"2.0","id":9,"result":{}}' >"$tmp/long.want"
+marena=0
+status=0
+build/langc mcp <"$tmp/arena.in" >"$tmp/long.out" 2>"$tmp/long.err" || status=$?
+if [ "$status" -eq 0 ] && cmp -s "$tmp/long.want" "$tmp/long.out" && [ ! -s "$tmp/long.err" ]; then
+  marena=$((marena + 1))
+else
+  echo "FAIL mcp arena line: exit $status, or the reply is not $tmp/long.want"
+  fail=$((fail + 1))
+fi
+echo "mcp arena line: $marena of 1"
+# mcp rows: end
+
 status=0
 build/langc 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL usage: want exit 2, got $status"; fail=$((fail + 1)); }
