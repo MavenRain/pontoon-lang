@@ -2488,6 +2488,33 @@ The S17a1 summary (Q-S17-3 (a), Q-S17-4 (a), Q-S17-9 (a), split ruling s4-cap (a
   and `src/pontoond/` stay unchanged. S17a2 (libcurl facilitator client,
   governed price loader, `serve stub`/`serve prices` gate rows) is NEXT.
 
+The S17a2 summary (Q-S17-3 (a), Q-S17-4 (a), Q-S17-10, split ruling s4-cap (a)):
+- Base: HEAD `3fb747a` (S17a1); the S17a1 close gate is PASS (1,998 s,
+  1,886 guard samples, peak RSS 1,956,816 KB, 0 failures).
+- Facilitator client (`x402_verify` and `x402_settle` in
+  `src/serve/x402.{h,c}`): a libcurl POST to `/verify` and `/settle`,
+  protocols `http` and `https` only, no redirects, 30 s timeout, 64 KiB
+  reply cap, HTTP 200 required. The `network` of a `/settle` reply must
+  equal the network of the offer. Only `build/servetool` links libcurl.
+- Governed prices (`src/serve/prices.{h,c}`): the price list is
+  `governance.next.prices` of `pontoond replay --json` (child process,
+  10 s timeout, 64 KiB output cap, verdict `accept` required, exactly 3
+  prices, each from 1 to 20). A stat cache loads the list again when the
+  log file changes. An error or a missing log gives no price (no stale
+  price).
+- Gate rows: `build/servetool --stub build/x402stub`
+  (`serve stub: 10 of 10`) and `build/servetool --prices`
+  (`serve prices: 6 of 6`, the 4 logs of `test/serve/`). Review guard g3
+  permits socket calls and `curl_` names only in `src/serve/`,
+  `src/pontoond/member.c`, `test/memberrun.c`, `test/x402stub.c`, and
+  `test/servetool.c`.
+- Mutants (`make -B` in R, restore sha1 verified): M6, M7a, M7b,
+  `M_settle_net`, M8, M9, `M_cur_not_next`, and M11 are all KILLED.
+  `t1.wasm`, `wrk.wasm`, `seal.wasm`, the 10 `test/t3/*` goldens,
+  `domain_law_defs` (69), `src/main.c`, `src/mcp.c`, and `src/pontoond/`
+  stay unchanged. S17b (`langc serve` HTTP server and `docs/SERVE.md`) is
+  NEXT.
+
 ## 13. Open items
 
 - OI-1 CLOSED (S17a1, Q-S17-3 (a), Q-S17-9 (a)). Checked against the x402

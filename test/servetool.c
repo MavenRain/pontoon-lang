@@ -1,12 +1,26 @@
 /* servetool: the test tool of `langc serve` (S17a). Mode --unit runs the
    checks of the x402 wire part. It opens no socket. It has no address
    literal: make_runtime_addr makes each test address at run time (OI-5). */
+#define _POSIX_C_SOURCE 200809L
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "jsonin.h"
 #include "serve/b64.h"
+#include "serve/prices.h"
 #include "serve/x402.h"
 
 #define TOOL_ARENA_BYTES ((size_t)8 << 20)
@@ -597,10 +611,687 @@ static int run_unit(void) {
   return passed == UNIT_CHECKS ? 0 : 1;
 }
 
+
+/* ---- S17a2: --stub (10 checks) and --prices (6 checks) ---- */
+
+#define STUB_CHECKS 10
+#define PRICES_CHECKS 6
+
+static long long tool_now_ms(void) {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (long long)tv.tv_sec * 1000LL + (long long)(tv.tv_usec / 1000);
+}
+
+static void sleep_ms(int ms) {
+  struct timespec ts;
+  ts.tv_sec = ms / 1000;
+  ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+  nanosleep(&ts, NULL);
+}
+
+typedef struct {
+  pid_t pid;
+  int out_fd;
+  unsigned port;
+  char url[64];
+} StubProc;
+
+static int reap_pid(pid_t pid, int timeout_ms, int *status_out) {
+  long long deadline = tool_now_ms() + (long long)timeout_ms;
+  for (;;) {
+    pid_t r = waitpid(pid, status_out, WNOHANG);
+    if (r == pid) {
+      return 1;
+    }
+    if (r < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return 0;
+    }
+    if (tool_now_ms() >= deadline) {
+      return 0;
+    }
+    sleep_ms(10);
+  }
+}
+
+static void kill_stub(StubProc *sp) {
+  int st = 0;
+  if (sp->out_fd >= 0) {
+    close(sp->out_fd);
+    sp->out_fd = -1;
+  }
+  if (sp->pid > 0) {
+    kill(sp->pid, SIGTERM);
+    if (!reap_pid(sp->pid, 2000, &st)) {
+      kill(sp->pid, SIGKILL);
+      (void)waitpid(sp->pid, &st, 0);
+    }
+    sp->pid = -1;
+  }
+}
+
+static int read_line_timeout(int fd, char *dst, size_t cap, int timeout_ms) {
+  long long deadline = tool_now_ms() + (long long)timeout_ms;
+  size_t len = 0;
+  if (cap < 2) {
+    return 0;
+  }
+  while (len + 1 < cap) {
+    long long rem = deadline - tool_now_ms();
+    struct pollfd p;
+    int pr;
+    char ch;
+    ssize_t n;
+    if (rem <= 0) {
+      return 0;
+    }
+    p.fd = fd;
+    p.events = POLLIN;
+    p.revents = 0;
+    pr = poll(&p, 1, rem > 500 ? 500 : (int)rem);
+    if (pr < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return 0;
+    }
+    if (pr == 0) {
+      continue;
+    }
+    n = read(fd, &ch, 1);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return 0;
+    }
+    if (n == 0) {
+      break;
+    }
+    if (ch == '\n') {
+      dst[len] = '\0';
+      return 1;
+    }
+    dst[len++] = ch;
+  }
+  dst[len] = '\0';
+  return len > 0;
+}
+
+static int start_stub(StubProc *sp, const char *stub_bin, const char *max_req) {
+  int pfd[2];
+  pid_t pid;
+  char line[128];
+  unsigned port = 0;
+  memset(sp, 0, sizeof *sp);
+  sp->pid = -1;
+  sp->out_fd = -1;
+  if (pipe(pfd) != 0) {
+    return 0;
+  }
+  pid = fork();
+  if (pid < 0) {
+    close(pfd[0]);
+    close(pfd[1]);
+    return 0;
+  }
+  if (pid == 0) {
+    int devnull;
+    char *argv[6];
+    int k = 0;
+    close(pfd[0]);
+    if (dup2(pfd[1], STDOUT_FILENO) < 0) {
+      _exit(126);
+    }
+    close(pfd[1]);
+    devnull = open("/dev/null", O_RDWR);
+    if (devnull >= 0) {
+      (void)dup2(devnull, STDIN_FILENO);
+      (void)dup2(devnull, STDERR_FILENO);
+      if (devnull > STDERR_FILENO) {
+        close(devnull);
+      }
+    }
+    argv[k++] = (char *)stub_bin;
+    argv[k++] = (char *)"--port";
+    argv[k++] = (char *)"0";
+    if (max_req != NULL) {
+      argv[k++] = (char *)"--max-requests";
+      argv[k++] = (char *)max_req;
+    }
+    argv[k] = NULL;
+    execv(stub_bin, argv);
+    _exit(127);
+  }
+  close(pfd[1]);
+  sp->pid = pid;
+  sp->out_fd = pfd[0];
+  if (!read_line_timeout(sp->out_fd, line, sizeof line, 5000) ||
+      sscanf(line, "listening http://127.0.0.1:%u", &port) != 1 || port == 0 || port > 65535u) {
+    kill_stub(sp);
+    return 0;
+  }
+  sp->port = port;
+  snprintf(sp->url, sizeof sp->url, "http://127.0.0.1:%u", port);
+  return 1;
+}
+
+static int wait_stub_exit(StubProc *sp, int timeout_ms, int *exit_code) {
+  int st = 0;
+  if (sp->pid <= 0) {
+    return 0;
+  }
+  if (!reap_pid(sp->pid, timeout_ms, &st)) {
+    return 0;
+  }
+  sp->pid = -1;
+  if (sp->out_fd >= 0) {
+    close(sp->out_fd);
+    sp->out_fd = -1;
+  }
+  if (!WIFEXITED(st)) {
+    return 0;
+  }
+  *exit_code = WEXITSTATUS(st);
+  return 1;
+}
+
+static int http_get_local(unsigned port, const char *path, int *status_out, char *body, size_t body_cap,
+                          size_t *body_len) {
+  int fd;
+  struct sockaddr_in sa;
+  char req[256];
+  int rlen;
+  char raw[4096];
+  size_t raw_len = 0;
+  size_t sent = 0;
+  const char *sep;
+  int code = 0;
+  size_t blen;
+  fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) {
+    return 0;
+  }
+  memset(&sa, 0, sizeof sa);
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons((uint16_t)port);
+  if (inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr) != 1 ||
+      connect(fd, (struct sockaddr *)&sa, sizeof sa) != 0) {
+    close(fd);
+    return 0;
+  }
+  rlen = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", path);
+  if (rlen <= 0 || (size_t)rlen >= sizeof req) {
+    close(fd);
+    return 0;
+  }
+  while (sent < (size_t)rlen) {
+    ssize_t n = write(fd, req + sent, (size_t)rlen - sent);
+    if (n <= 0) {
+      close(fd);
+      return 0;
+    }
+    sent += (size_t)n;
+  }
+  while (raw_len + 1 < sizeof raw) {
+    ssize_t n = read(fd, raw + raw_len, sizeof raw - 1 - raw_len);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      close(fd);
+      return 0;
+    }
+    if (n == 0) {
+      break;
+    }
+    raw_len += (size_t)n;
+  }
+  close(fd);
+  raw[raw_len] = '\0';
+  if (sscanf(raw, "HTTP/1.%*d %d", &code) != 1) {
+    return 0;
+  }
+  sep = strstr(raw, "\r\n\r\n");
+  if (sep == NULL) {
+    return 0;
+  }
+  sep += 4;
+  blen = raw_len - (size_t)(sep - raw);
+  if (blen + 1 > body_cap) {
+    return 0;
+  }
+  memcpy(body, sep, blen);
+  body[blen] = '\0';
+  *status_out = code;
+  *body_len = blen;
+  return 1;
+}
+
+static int check_stats(unsigned port, uint64_t want_v, uint64_t want_s, uint64_t want_n) {
+  int code = 0;
+  char body[512];
+  size_t blen = 0;
+  Doc doc;
+  int ok;
+  if (!http_get_local(port, "/stats", &code, body, sizeof body, &blen) || code != 200) {
+    return 0;
+  }
+  doc_open(&doc, body, blen);
+  ok = doc.ok && json_u64_is(&doc.root, "verify_calls", want_v) && json_u64_is(&doc.root, "settle_calls", want_s) &&
+       json_u64_is(&doc.root, "settled_nonces", want_n);
+  doc_close(&doc);
+  return ok;
+}
+
+static int make_payment_json(const X402Offer *offer, const char *sig, const char *from, const char *nonce,
+                             const char *val, char *dst, size_t cap, size_t *out_len) {
+  char acc[1024];
+  size_t acc_len = 0;
+  int n;
+  if (!x402_requirements_json(offer, acc, sizeof acc, &acc_len)) {
+    return 0;
+  }
+  n = snprintf(dst, cap,
+               "{\"x402Version\":2,\"accepted\":%s,\"payload\":{\"signature\":\"%s\","
+               "\"authorization\":{\"from\":\"%s\",\"nonce\":\"%s\",\"value\":\"%s\"}}}",
+               acc, sig, from, nonce, val);
+  if (n <= 0 || (size_t)n >= cap) {
+    return 0;
+  }
+  *out_len = (size_t)n;
+  return 1;
+}
+
+static int bind_closed_port(unsigned *port_out) {
+  int fd;
+  struct sockaddr_in sa;
+  socklen_t slen = (socklen_t)sizeof sa;
+  fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) {
+    return 0;
+  }
+  memset(&sa, 0, sizeof sa);
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons(0);
+  if (inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr) != 1 || bind(fd, (struct sockaddr *)&sa, slen) != 0 ||
+      getsockname(fd, (struct sockaddr *)&sa, &slen) != 0) {
+    close(fd);
+    return 0;
+  }
+  *port_out = (unsigned)ntohs(sa.sin_port);
+  close(fd);
+  return *port_out > 0;
+}
+
+static int start_oneshot_http(const char *raw_reply, unsigned *port_out, pid_t *pid_out) {
+  int lfd;
+  struct sockaddr_in sa;
+  socklen_t slen = (socklen_t)sizeof sa;
+  pid_t pid;
+  lfd = socket(AF_INET, SOCK_STREAM, 0);
+  if (lfd < 0) {
+    return 0;
+  }
+  memset(&sa, 0, sizeof sa);
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons(0);
+  if (inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr) != 1 || bind(lfd, (struct sockaddr *)&sa, slen) != 0 ||
+      listen(lfd, 4) != 0 || getsockname(lfd, (struct sockaddr *)&sa, &slen) != 0) {
+    close(lfd);
+    return 0;
+  }
+  *port_out = (unsigned)ntohs(sa.sin_port);
+  pid = fork();
+  if (pid < 0) {
+    close(lfd);
+    return 0;
+  }
+  if (pid == 0) {
+    struct pollfd p;
+    int cfd;
+    char req[4096];
+    size_t rlen = strlen(raw_reply);
+    size_t sent = 0;
+    p.fd = lfd;
+    p.events = POLLIN;
+    p.revents = 0;
+    if (poll(&p, 1, 5000) > 0) {
+      cfd = accept(lfd, NULL, NULL);
+      if (cfd >= 0) {
+        (void)read(cfd, req, sizeof req);
+        while (sent < rlen) {
+          ssize_t n = write(cfd, raw_reply + sent, rlen - sent);
+          if (n <= 0) {
+            break;
+          }
+          sent += (size_t)n;
+        }
+        close(cfd);
+      }
+    }
+    close(lfd);
+    _exit(0);
+  }
+  close(lfd);
+  *pid_out = pid;
+  return 1;
+}
+
+static int is_tx_hex64(const char *s) {
+  size_t i;
+  if (s == NULL || strlen(s) != 66 || s[0] != '0' || s[1] != 'x') {
+    return 0;
+  }
+  for (i = 2; i < 66; i++) {
+    char c = s[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static int run_stub(const char *stub_bin) {
+  StubProc sp;
+  X402Offer offer;
+  char pay_to[X402_ADDRESS_LEN + 1];
+  char payer[X402_ADDRESS_LEN + 1];
+  char pjson[2048];
+  size_t plen = 0;
+  X402Reply rep;
+  int passed = 0;
+  int ok;
+
+  make_runtime_addr(pay_to, '1');
+  make_runtime_addr(payer, '2');
+  if (!make_offer(&offer, "build", 5, pay_to)) {
+    printf("FAIL stub_setup: offer init failed\n");
+    return 1;
+  }
+  if (!start_stub(&sp, stub_bin, NULL)) {
+    printf("FAIL stub_setup: cannot start %s\n", stub_bin);
+    return 1;
+  }
+
+  /* 1. health and initial stats */
+  ok = 1;
+  {
+    int code = 0;
+    char body[256];
+    size_t blen = 0;
+    Doc doc;
+    NEED(http_get_local(sp.port, "/health", &code, body, sizeof body, &blen) && code == 200);
+    doc_open(&doc, body, blen);
+    NEED(doc.ok && json_str_is(&doc.root, "status", "ok") && json_str_is(&doc.root, "stub", "x402"));
+    doc_close(&doc);
+    NEED(check_stats(sp.port, 0, 0, 0));
+  }
+  passed += check_report("stub_health_and_stats", ok);
+
+  /* 2. verify is read-only (2 calls on same nonce, 0 spent) */
+  ok = 1;
+  NEED(make_payment_json(&offer, "0xok1", payer, "nonce-1", offer.amount, pjson, sizeof pjson, &plen));
+  NEED(x402_verify(sp.url, pjson, plen, &offer, &rep) == X402_PAID && rep.result == X402_PAID && rep.reason[0] == '\0');
+  NEED(x402_verify(sp.url, pjson, plen, &offer, &rep) == X402_PAID && rep.result == X402_PAID);
+  NEED(check_stats(sp.port, 2, 0, 0));
+  passed += check_report("stub_verify_readonly", ok);
+
+  /* 3. settle succeeds with tx hash and matching network */
+  ok = 1;
+  NEED(x402_settle(sp.url, pjson, plen, &offer, &rep) == X402_PAID && rep.result == X402_PAID &&
+       is_tx_hex64(rep.transaction) && strcmp(rep.network, offer.network) == 0 && rep.reason[0] == '\0');
+  NEED(check_stats(sp.port, 2, 1, 1));
+  passed += check_report("stub_settle_ok", ok);
+
+  /* 4. replay refused on both verify and settle (kills M11) */
+  ok = 1;
+  NEED(x402_verify(sp.url, pjson, plen, &offer, &rep) == X402_REFUSED && strcmp(rep.reason, "replay") == 0);
+  NEED(x402_settle(sp.url, pjson, plen, &offer, &rep) == X402_REFUSED && strcmp(rep.reason, "replay") == 0);
+  NEED(check_stats(sp.port, 3, 2, 1));
+  passed += check_report("stub_replay_refused", ok);
+
+  /* 5. bad signature refused */
+  ok = 1;
+  NEED(make_payment_json(&offer, "0xbad1", payer, "nonce-2", offer.amount, pjson, sizeof pjson, &plen));
+  NEED(x402_verify(sp.url, pjson, plen, &offer, &rep) == X402_REFUSED && strcmp(rep.reason, "invalid_signature") == 0);
+  passed += check_report("stub_bad_sig", ok);
+
+  /* 6. fail-settle: verify passes, settle refuses, nonce stays unspent */
+  ok = 1;
+  NEED(make_payment_json(&offer, "0xfailsettle1", payer, "nonce-3", offer.amount, pjson, sizeof pjson, &plen));
+  NEED(x402_verify(sp.url, pjson, plen, &offer, &rep) == X402_PAID);
+  NEED(x402_settle(sp.url, pjson, plen, &offer, &rep) == X402_REFUSED && strcmp(rep.reason, "settlement_failed") == 0);
+  NEED(x402_verify(sp.url, pjson, plen, &offer, &rep) == X402_PAID);
+  passed += check_report("stub_settle_fail", ok);
+
+  /* 7. wrong authorization value refused */
+  ok = 1;
+  NEED(make_payment_json(&offer, "0xok2", payer, "nonce-4", "10000", pjson, sizeof pjson, &plen));
+  NEED(x402_verify(sp.url, pjson, plen, &offer, &rep) == X402_REFUSED && strcmp(rep.reason, "insufficient_funds") == 0);
+  passed += check_report("stub_wrong_amount", ok);
+
+  /* 8. non-200 HTTP 500, 302 redirect, and settle network mismatch refused (kills M6) */
+  ok = 1;
+  NEED(make_payment_json(&offer, "0xhttp500a", payer, "nonce-5", offer.amount, pjson, sizeof pjson, &plen));
+  NEED(x402_verify(sp.url, pjson, plen, &offer, &rep) == X402_UPSTREAM && strcmp(rep.reason, "http_status") == 0);
+  NEED(x402_settle(sp.url, pjson, plen, &offer, &rep) == X402_UPSTREAM && strcmp(rep.reason, "http_status") == 0);
+  {
+    unsigned one_port = 0;
+    pid_t one_pid = -1;
+    int one_st = 0;
+    char one_url[64];
+    const char *bad_net_resp =
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 68\r\nConnection: close\r\n\r\n"
+        "{\"success\":true,\"transaction\":\"0xabc123\",\"network\":\"eip155:8453\"}   ";
+    const char *redir_resp =
+        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:1/verify\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    NEED(start_oneshot_http(bad_net_resp, &one_port, &one_pid));
+    if (one_pid > 0) {
+      snprintf(one_url, sizeof one_url, "http://127.0.0.1:%u", one_port);
+      NEED(x402_settle(one_url, pjson, plen, &offer, &rep) == X402_UPSTREAM && strcmp(rep.reason, "network") == 0 &&
+           rep.transaction[0] == '\0' && rep.network[0] == '\0');
+      (void)reap_pid(one_pid, 2000, &one_st);
+    }
+    one_pid = -1;
+    NEED(start_oneshot_http(redir_resp, &one_port, &one_pid));
+    if (one_pid > 0) {
+      snprintf(one_url, sizeof one_url, "http://127.0.0.1:%u", one_port);
+      NEED(x402_verify(one_url, pjson, plen, &offer, &rep) == X402_UPSTREAM &&
+           strcmp(rep.reason, "http_status") == 0);
+      (void)reap_pid(one_pid, 2000, &one_st);
+    }
+  }
+  passed += check_report("stub_http500_refused", ok);
+
+  /* 9. reply cap edges: 65536 passes, 65537 fails (kills M7) */
+  ok = 1;
+  NEED(make_payment_json(&offer, "0xexactcap1", payer, "nonce-6", offer.amount, pjson, sizeof pjson, &plen));
+  NEED(x402_verify(sp.url, pjson, plen, &offer, &rep) == X402_PAID);
+  NEED(make_payment_json(&offer, "0xovercap1", payer, "nonce-7", offer.amount, pjson, sizeof pjson, &plen));
+  NEED(x402_verify(sp.url, pjson, plen, &offer, &rep) == X402_UPSTREAM && strcmp(rep.reason, "reply_too_large") == 0);
+  passed += check_report("stub_reply_cap_edges", ok);
+
+  kill_stub(&sp);
+
+  /* 10. unreachable port, bad url scheme, and --max-requests exit */
+  ok = 1;
+  {
+    unsigned closed_port = 0;
+    char dead_url[64];
+    StubProc sp2;
+    int code = 0;
+    char body[256];
+    size_t blen = 0;
+    int exit_rc = -1;
+    NEED(bind_closed_port(&closed_port));
+    snprintf(dead_url, sizeof dead_url, "http://127.0.0.1:%u", closed_port);
+    NEED(make_payment_json(&offer, "0xok3", payer, "nonce-8", offer.amount, pjson, sizeof pjson, &plen));
+    NEED(x402_verify(dead_url, pjson, plen, &offer, &rep) == X402_UPSTREAM && strcmp(rep.reason, "transport") == 0);
+    NEED(x402_verify("ftp://127.0.0.1/x", pjson, plen, &offer, &rep) == X402_UPSTREAM &&
+         strcmp(rep.reason, "bad_input") == 0);
+    NEED(start_stub(&sp2, stub_bin, "2"));
+    if (sp2.pid > 0) {
+      NEED(http_get_local(sp2.port, "/health", &code, body, sizeof body, &blen) && code == 200);
+      NEED(http_get_local(sp2.port, "/health", &code, body, sizeof body, &blen) && code == 200);
+      NEED(wait_stub_exit(&sp2, 5000, &exit_rc) && exit_rc == 0);
+      if (sp2.pid > 0) {
+        kill_stub(&sp2);
+      }
+    }
+  }
+  passed += check_report("stub_unreachable_and_maxreq", ok);
+
+  printf("serve stub: %d of %d\n", passed, STUB_CHECKS);
+  return passed == STUB_CHECKS ? 0 : 1;
+}
+
+static int copy_file_bytes(const char *src, const char *dst) {
+  FILE *in = fopen(src, "rb");
+  FILE *out;
+  char buf[4096];
+  size_t n;
+  if (in == NULL) {
+    return 0;
+  }
+  out = fopen(dst, "wb");
+  if (out == NULL) {
+    fclose(in);
+    return 0;
+  }
+  while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
+    if (fwrite(buf, 1, n, out) != n) {
+      fclose(in);
+      fclose(out);
+      return 0;
+    }
+  }
+  fclose(in);
+  return fclose(out) == 0;
+}
+
+static int parse_ok_is(const char *json, uint64_t a, uint64_t b, uint64_t c) {
+  X402Prices p;
+  char err[128];
+  return prices_parse_replay_json(json, strlen(json), &p, err, sizeof err) && p.cents[0] == a && p.cents[1] == b &&
+         p.cents[2] == c;
+}
+
+static int parse_refused(const char *json) {
+  X402Prices p;
+  char err[128];
+  err[0] = '\0';
+  return !prices_parse_replay_json(json, strlen(json), &p, err, sizeof err) && err[0] != '\0' && p.cents[0] == 0;
+}
+
+static int run_prices(const char *pontoond_path, const char *module_path, const char *fixtures_dir) {
+  char path_gen[PRICES_PATH_MAX];
+  char path_am[PRICES_PATH_MAX];
+  char path_one[PRICES_PATH_MAX];
+  char path_bad[PRICES_PATH_MAX];
+  X402Prices p;
+  char err[160];
+  int passed = 0;
+  int ok;
+
+  snprintf(path_gen, sizeof path_gen, "%s/prices-genesis.log", fixtures_dir);
+  snprintf(path_am, sizeof path_am, "%s/prices-amend.log", fixtures_dir);
+  snprintf(path_one, sizeof path_one, "%s/prices-one.log", fixtures_dir);
+  snprintf(path_bad, sizeof path_bad, "%s/prices-bad.log", fixtures_dir);
+
+  /* 1. JSON parser unit checks (kills M8, M9) */
+  ok = 1;
+  NEED(parse_ok_is("{\"verdict\":\"accept\",\"governance\":{\"cur\":{\"prices\":[1,5,20]},\"next\":{\"prices\":[2,6,15]}}}",
+                   2, 6, 15));
+  NEED(parse_ok_is("{\"verdict\":\"accept\",\"governance\":{\"next\":{\"prices\":[1,1,20]}}}", 1, 1, 20));
+  NEED(parse_refused("{\"verdict\":\"accept\",\"governance\":{\"next\":{\"prices\":[]}}}"));
+  NEED(parse_refused("{\"verdict\":\"accept\",\"governance\":{\"next\":{\"prices\":[5]}}}"));
+  NEED(parse_refused("{\"verdict\":\"accept\",\"governance\":{\"next\":{\"prices\":[1,5]}}}"));
+  NEED(parse_refused("{\"verdict\":\"accept\",\"governance\":{\"next\":{\"prices\":[1,5,10,20]}}}"));
+  NEED(parse_refused("{\"verdict\":\"accept\",\"governance\":{\"next\":{\"prices\":[0,5,20]}}}"));
+  NEED(parse_refused("{\"verdict\":\"accept\",\"governance\":{\"next\":{\"prices\":[1,5,21]}}}"));
+  NEED(parse_refused("{\"verdict\":\"accept\",\"governance\":{\"next\":{\"prices\":[-1,5,20]}}}"));
+  NEED(parse_refused("{\"verdict\":\"accept\",\"governance\":{\"next\":{\"prices\":[1.5,5,20]}}}"));
+  NEED(parse_refused("{\"verdict\":\"accept\",\"governance\":{\"next\":{\"prices\":[\"1\",5,20]}}}"));
+  NEED(parse_refused("{\"verdict\":\"reject\",\"reason\":\"badPrice\",\"governance\":{\"next\":{\"prices\":[1,5,20]}}}"));
+  NEED(parse_refused("{\"verdict\":\"accept\",\"governance\":{\"cur\":{\"prices\":[1,5,20]}}}"));
+  NEED(parse_refused("{\"verdict\":\"accept\"}"));
+  NEED(parse_refused("not json"));
+  passed += check_report("prices_json_parser", ok);
+
+  /* 2. live pontoond 3-entry genesis */
+  ok = 1;
+  NEED(prices_load(pontoond_path, module_path, path_gen, &p, err, sizeof err));
+  NEED(p.cents[0] == 1 && p.cents[1] == 5 && p.cents[2] == 20);
+  passed += check_report("prices_live_genesis", ok);
+
+  /* 3. live pontoond 3-entry amendment reads governance.next.prices */
+  ok = 1;
+  NEED(prices_load(pontoond_path, module_path, path_am, &p, err, sizeof err));
+  NEED(p.cents[0] == 2 && p.cents[1] == 6 && p.cents[2] == 15);
+  passed += check_report("prices_live_amend", ok);
+
+  /* 4. live pontoond 1-entry log refused (kills M8 live) */
+  ok = 1;
+  err[0] = '\0';
+  NEED(!prices_load(pontoond_path, module_path, path_one, &p, err, sizeof err) && err[0] != '\0');
+  passed += check_report("prices_live_one_entry_refused", ok);
+
+  /* 5. live pontoond badPrice log refused (kills M9 live) */
+  ok = 1;
+  err[0] = '\0';
+  NEED(!prices_load(pontoond_path, module_path, path_bad, &p, err, sizeof err) && err[0] != '\0');
+  passed += check_report("prices_live_bad_price_refused", ok);
+
+  /* 6. stat cache hit, live reload on edit, no stale price on bad or missing file */
+  ok = 1;
+  {
+    const char *tmp = getenv("TMPDIR");
+    char tmp_log[PRICES_PATH_MAX];
+    PricesCache cache;
+    if (tmp == NULL || tmp[0] == '\0') {
+      tmp = "/tmp";
+    }
+    snprintf(tmp_log, sizeof tmp_log, "%s/pontoon-prices-cache-%ld.log", tmp, (long)getpid());
+    NEED(copy_file_bytes(path_gen, tmp_log));
+    NEED(prices_cache_init(&cache, pontoond_path, module_path, tmp_log, err, sizeof err));
+    NEED(cache.valid == 1 && cache.reloads == 1 && cache.prices.cents[0] == 1 && cache.prices.cents[1] == 5 &&
+         cache.prices.cents[2] == 20);
+    NEED(prices_cache_refresh(&cache, err, sizeof err));
+    NEED(cache.reloads == 1);
+    NEED(copy_file_bytes(path_am, tmp_log));
+    NEED(prices_cache_refresh(&cache, err, sizeof err));
+    NEED(cache.valid == 1 && cache.reloads == 2 && cache.prices.cents[0] == 2 && cache.prices.cents[1] == 6 &&
+         cache.prices.cents[2] == 15);
+    NEED(copy_file_bytes(path_bad, tmp_log));
+    NEED(!prices_cache_refresh(&cache, err, sizeof err) && cache.valid == 0 && cache.prices.cents[0] == 0);
+    NEED(copy_file_bytes(path_gen, tmp_log));
+    NEED(prices_cache_refresh(&cache, err, sizeof err) && cache.valid == 1 && cache.prices.cents[0] == 1 &&
+         cache.prices.cents[1] == 5 && cache.prices.cents[2] == 20);
+    NEED(unlink(tmp_log) == 0);
+    NEED(!prices_cache_refresh(&cache, err, sizeof err) && cache.valid == 0);
+    (void)unlink(tmp_log);
+  }
+  passed += check_report("prices_cache_reload_and_missing", ok);
+
+  printf("serve prices: %d of %d\n", passed, PRICES_CHECKS);
+  return passed == PRICES_CHECKS ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
+  signal(SIGPIPE, SIG_IGN);
   if (argc == 2 && strcmp(argv[1], "--unit") == 0) {
     return run_unit();
   }
-  fprintf(stderr, "usage: servetool --unit\n");
+  if (argc == 3 && strcmp(argv[1], "--stub") == 0) {
+    return run_stub(argv[2]);
+  }
+  if (argc == 5 && strcmp(argv[1], "--prices") == 0) {
+    return run_prices(argv[2], argv[3], argv[4]);
+  }
+  fprintf(stderr, "usage: servetool --unit | --stub X402STUB | --prices PONTOOND MODULE.wasm FIXTURES_DIR\n");
   return 2;
 }

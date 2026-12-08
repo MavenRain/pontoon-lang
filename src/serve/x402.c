@@ -2,7 +2,9 @@
    facilitator client (libcurl, Q-S17-2 (a)) comes in Unit 3. */
 #include "x402.h"
 
+#include <curl/curl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "b64.h"
@@ -616,4 +618,169 @@ X402Result x402_verify_parse(const char *body, size_t len, X402Reply *out) {
 
 X402Result x402_settle_parse(const char *body, size_t len, X402Reply *out) {
   return parse_reply(body, len, 1, out);
+}
+
+/* ---- Facilitator client (libcurl, S17a2; Q-S17-2 (a)) ---- */
+
+typedef struct {
+  char *buf;
+  size_t len;
+  size_t cap;
+  int overflow;
+} CurlBuf;
+
+static size_t curl_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
+  CurlBuf *cb = (CurlBuf *)userdata;
+  size_t total;
+  if (size == 0 || nmemb == 0) {
+    return 0;
+  }
+  if (nmemb > ((size_t)-1) / size) {
+    cb->overflow = 1;
+    return 0;
+  }
+  total = size * nmemb;
+  if (total > cb->cap - cb->len) {
+    cb->overflow = 1;
+    return 0;
+  }
+  memcpy(cb->buf + cb->len, ptr, total);
+  cb->len += total;
+  return total;
+}
+
+static int build_endpoint_url(const char *base_url, const char *endpoint, char *dst, size_t cap) {
+  size_t blen;
+  size_t elen;
+  if (!x402_facilitator_url_ok(base_url) || endpoint == NULL) {
+    return 0;
+  }
+  blen = strlen(base_url);
+  while (blen > 0 && base_url[blen - 1] == '/') {
+    blen--;
+  }
+  elen = strlen(endpoint);
+  if (blen + elen + 1 > cap) {
+    return 0;
+  }
+  memcpy(dst, base_url, blen);
+  memcpy(dst + blen, endpoint, elen);
+  dst[blen + elen] = '\0';
+  return 1;
+}
+
+static X402Result x402_call(const char *base_url, const char *endpoint, const char *payment_json, size_t payment_len,
+                            const X402Offer *offer, int is_settle, X402Reply *out) {
+  static int curl_inited = 0;
+  char url[X402_URL_MAX + 32];
+  size_t req_cap = X402_HEADER_MAX + 2048;
+  char *req_buf = NULL;
+  size_t req_len = 0;
+  CurlBuf cb;
+  CURL *eh = NULL;
+  struct curl_slist *hdrs = NULL;
+  CURLcode cc;
+  long http_code = 0;
+  X402Result res;
+  if (out == NULL) {
+    return X402_UPSTREAM;
+  }
+  memset(out, 0, sizeof *out);
+  if (offer == NULL || payment_json == NULL || payment_len == 0 ||
+      !build_endpoint_url(base_url, endpoint, url, sizeof url)) {
+    return set_reply(out, X402_UPSTREAM, "bad_input");
+  }
+  req_buf = (char *)malloc(req_cap);
+  cb.buf = (char *)malloc(X402_REPLY_MAX + 1);
+  cb.len = 0;
+  cb.cap = X402_REPLY_MAX;
+  cb.overflow = 0;
+  if (req_buf == NULL || cb.buf == NULL) {
+    free(req_buf);
+    free(cb.buf);
+    return set_reply(out, X402_UPSTREAM, "oom");
+  }
+  if (!x402_facilitator_body(payment_json, payment_len, offer, req_buf, req_cap, &req_len)) {
+    free(req_buf);
+    free(cb.buf);
+    return set_reply(out, X402_UPSTREAM, "bad_body");
+  }
+  if (!curl_inited) {
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) {
+      free(req_buf);
+      free(cb.buf);
+      return set_reply(out, X402_UPSTREAM, "curl_init");
+    }
+    curl_inited = 1;
+  }
+  eh = curl_easy_init();
+  if (eh == NULL) {
+    free(req_buf);
+    free(cb.buf);
+    return set_reply(out, X402_UPSTREAM, "curl_init");
+  }
+  hdrs = curl_slist_append(hdrs, "Content-Type: application/json");
+  hdrs = curl_slist_append(hdrs, "Accept: application/json");
+  hdrs = curl_slist_append(hdrs, "Expect:");
+  if (hdrs == NULL) {
+    curl_easy_cleanup(eh);
+    free(req_buf);
+    free(cb.buf);
+    return set_reply(out, X402_UPSTREAM, "oom");
+  }
+  curl_easy_setopt(eh, CURLOPT_URL, url);
+  curl_easy_setopt(eh, CURLOPT_POST, 1L);
+  curl_easy_setopt(eh, CURLOPT_POSTFIELDS, req_buf);
+  curl_easy_setopt(eh, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)req_len);
+  curl_easy_setopt(eh, CURLOPT_HTTPHEADER, hdrs);
+  curl_easy_setopt(eh, CURLOPT_FOLLOWLOCATION, 0L);
+  curl_easy_setopt(eh, CURLOPT_MAXREDIRS, 0L);
+  curl_easy_setopt(eh, CURLOPT_TIMEOUT, 30L);
+  curl_easy_setopt(eh, CURLOPT_CONNECTTIMEOUT, 10L);
+  curl_easy_setopt(eh, CURLOPT_NOSIGNAL, 1L);
+  curl_easy_setopt(eh, CURLOPT_NOPROGRESS, 1L);
+  curl_easy_setopt(eh, CURLOPT_NOPROXY, "127.0.0.1,localhost");
+#ifdef CURLOPT_PROTOCOLS_STR
+  curl_easy_setopt(eh, CURLOPT_PROTOCOLS_STR, "http,https");
+#else
+  curl_easy_setopt(eh, CURLOPT_PROTOCOLS, (long)(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+#endif
+  curl_easy_setopt(eh, CURLOPT_WRITEFUNCTION, curl_write_cb);
+  curl_easy_setopt(eh, CURLOPT_WRITEDATA, &cb);
+  cc = curl_easy_perform(eh);
+  curl_easy_getinfo(eh, CURLINFO_RESPONSE_CODE, &http_code);
+  curl_slist_free_all(hdrs);
+  curl_easy_cleanup(eh);
+  free(req_buf);
+  if (cb.overflow) {
+    free(cb.buf);
+    return set_reply(out, X402_UPSTREAM, "reply_too_large");
+  }
+  if (cc != CURLE_OK) {
+    free(cb.buf);
+    return set_reply(out, X402_UPSTREAM, cc == CURLE_OPERATION_TIMEDOUT ? "timeout" : "transport");
+  }
+  if (http_code != 200L) {
+    free(cb.buf);
+    return set_reply(out, X402_UPSTREAM, "http_status");
+  }
+  cb.buf[cb.len] = '\0';
+  res = is_settle ? x402_settle_parse(cb.buf, cb.len, out) : x402_verify_parse(cb.buf, cb.len, out);
+  free(cb.buf);
+  if (is_settle && res == X402_PAID && strcmp(out->network, offer->network) != 0) {
+    out->transaction[0] = '\0';
+    out->network[0] = '\0';
+    return set_reply(out, X402_UPSTREAM, "network");
+  }
+  return res;
+}
+
+X402Result x402_verify(const char *base_url, const char *payment_json, size_t payment_len, const X402Offer *offer,
+                       X402Reply *out) {
+  return x402_call(base_url, "/verify", payment_json, payment_len, offer, 0, out);
+}
+
+X402Result x402_settle(const char *base_url, const char *payment_json, size_t payment_len, const X402Offer *offer,
+                       X402Reply *out) {
+  return x402_call(base_url, "/settle", payment_json, payment_len, offer, 1, out);
 }

@@ -15,9 +15,10 @@ NOTRAP_TOOL = test/notraptool.c
 # langc, t4tool, wrktool and pontoond do not link it; only build/cryptotool, build/t3tool and build/sealworker do.
 CRYPTO = src/crypto/u256.c src/crypto/bn254.c src/crypto/keccak.c src/crypto/poseidon.c
 CRYPTO_TOOL = test/cryptotool.c $(CRYPTO)
-# The x402 wire part of `langc serve` (S17a1). build/servetool links it. build/x402stub does not:
-# the stub is a second implementation of the wire.
-SERVE = src/serve/b64.c src/serve/x402.c
+# The x402 pay part of `langc serve` (S17a1 wire; S17a2 facilitator client and governed prices).
+# build/servetool links it with libcurl. build/x402stub does not: the stub is a second
+# implementation of the wire and has no libcurl input.
+SERVE = src/serve/b64.c src/serve/x402.c src/serve/prices.c
 SERVE_TOOL = test/servetool.c $(SERVE) src/jsonin.c src/front/base.c
 X402_STUB = test/x402stub.c src/jsonin.c src/front/base.c
 T3_TOOL = test/t3tool.c src/front/t3.c src/front/base.c src/crypto/tfhe.c src/crypto/bn254.c src/crypto/u256.c src/crypto/keccak.c
@@ -61,7 +62,7 @@ build/cryptotool: $(CRYPTO_TOOL) $(HEADERS)
 
 build/servetool: $(SERVE_TOOL) $(HEADERS)
 	mkdir -p build
-	$(TCC) $(CFLAGS) -o build/servetool $(SERVE_TOOL)
+	$(TCC) $(CFLAGS) -o build/servetool $(SERVE_TOOL) -lcurl
 
 build/x402stub: $(X402_STUB) $(HEADERS)
 	mkdir -p build

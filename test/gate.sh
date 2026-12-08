@@ -2297,6 +2297,27 @@ if [ "$status" -ne 0 ] || ! rg -q -x -F 'serve unit: 6 of 6' "$tmp/serve.unit"; 
   echo "FAIL serve unit: build/servetool --unit exit $status"
   fail=$((fail + 1))
 fi
+# The facilitator client rows (S17a2, Q-S17-3 (a)): build/servetool starts
+# build/x402stub on a loopback port and calls /verify and /settle with libcurl.
+# The 10 checks include HTTP 500, a 302 redirect, a reply of 65537 bytes, a
+# nonce replay and a /settle reply for a different network.
+status=0
+build/servetool --stub build/x402stub >"$tmp/serve.stub" 2>&1 || status=$?
+cat "$tmp/serve.stub"
+if [ "$status" -ne 0 ] || ! rg -q -x -F 'serve stub: 10 of 10' "$tmp/serve.stub"; then
+  echo "FAIL serve stub: build/servetool --stub exit $status"
+  fail=$((fail + 1))
+fi
+# The governed price rows (S17a2, Q-S17-4 (a), Q-S17-10): the price list is
+# governance.next.prices of `pontoond replay --json` on the frozen t1.wasm.
+# The 6 checks use the 4 logs of test/serve.
+status=0
+build/servetool --prices build/pontoond "$tmp/t1r.wasm" test/serve >"$tmp/serve.prices" 2>&1 || status=$?
+cat "$tmp/serve.prices"
+if [ "$status" -ne 0 ] || ! rg -q -x -F 'serve prices: 6 of 6' "$tmp/serve.prices"; then
+  echo "FAIL serve prices: build/servetool --prices exit $status"
+  fail=$((fail + 1))
+fi
 # serve pay rows: end
 
 status=0

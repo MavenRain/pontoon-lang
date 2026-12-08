@@ -196,4 +196,16 @@ if rg -q '^[[:space:]]*default[[:space:]]*:' src/serve test/servetool.c test/x40
   echo 'FAIL review: default: arm found in serve/stub/servetool' >&2
   exit 1
 fi
+# S17a2 (Q-S17-3 (a)): socket and libcurl guard.
+# g3: a socket call or a curl_ name is permitted only in src/serve,
+# src/pontoond/member.c, test/memberrun.c, test/x402stub.c and test/servetool.c.
+bad_net=$(rg -l '\b(socket|bind|listen|accept|connect)\(|curl_' -g '*.[ch]' src test | rg -v -x 'src/serve/.*|src/pontoond/member\.c|test/memberrun\.c|test/x402stub\.c|test/servetool\.c' || true)
+if [ -n "$bad_net" ]; then
+  echo "FAIL review: socket call or curl_ name found outside the serve allow list: $bad_net" >&2
+  exit 1
+fi
+if ! rg -q 'curl_easy_perform' src/serve/x402.c; then
+  echo 'FAIL review: the g3 pattern has no known match in src/serve/x402.c' >&2
+  exit 1
+fi
 echo 'review regressions: passed'

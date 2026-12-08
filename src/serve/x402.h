@@ -203,4 +203,15 @@ typedef struct {
 X402Result x402_verify_parse(const char *body, size_t len, X402Reply *out);
 X402Result x402_settle_parse(const char *body, size_t len, X402Reply *out);
 
+
+/* Calls POST <BASE_URL>/verify or /settle with libcurl (Q-S17-2 (a)):
+   http and https only, no redirects, 30 s total deadline, 64 KiB reply
+   cap, HTTP 200 required. For /settle, X402_PAID also requires reply.network
+   to equal OFFER->network (mismatch gives X402_UPSTREAM with reason "network").
+   PAYMENT_JSON is text from x402_payment_check. */
+X402Result x402_verify(const char *base_url, const char *payment_json, size_t payment_len, const X402Offer *offer,
+                       X402Reply *out);
+X402Result x402_settle(const char *base_url, const char *payment_json, size_t payment_len, const X402Offer *offer,
+                       X402Reply *out);
+
 #endif

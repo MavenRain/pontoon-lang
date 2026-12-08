@@ -1,0 +1,14 @@
+# S17a 3-entry genesis price fixture: tier 1 = 1c, tier 2 = 5c, tier 3 = 20c.
+params 2 10 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w 0w
+poolrule 1 1 9970 1000000
+poolrule 2 1 9970 1000000
+depth 1 5
+depth 2 5
+price 1
+price 5
+price 20
+pool 1 1 1000 1000 1000
+pool 2 1 1000 1000 1000
+holding 1 1 1w 0w 0w 0w 0w 0w 0w 0w 2w 0w 0w 0w 0w 0w 0w 0w 1000
+
+add 10 1 1 100 100 100 1w 0w 0w 0w 0w 0w 0w 0w 2w 0w 0w 0w 0w 0w 0w 0w
