@@ -184,4 +184,16 @@ if rg -q -x -F -f "$tmp/main.defs" "$tmp/mcp.undef"; then
   echo 'FAIL review: src/mcp.c calls a function of src/main.c' >&2
   exit 1
 fi
+# S17a1 (Q-S17-9 (a), OI-5): x402 wire guards.
+# g4: only the OI-1 PASS Base Sepolia USDC asset constant (count = 1).
+hex40=$(rg -o '0x[0-9a-fA-F]{40}' src/serve test/servetool.c test/x402stub.c | wc -l | tr -d ' ')
+if [ "$hex40" != "1" ]; then
+  echo "FAIL review: expected 1 40-hex literal in serve/stub/servetool, got $hex40" >&2
+  exit 1
+fi
+# g5: zero default: arms in src/serve, test/servetool.c and test/x402stub.c.
+if rg -q '^[[:space:]]*default[[:space:]]*:' src/serve test/servetool.c test/x402stub.c; then
+  echo 'FAIL review: default: arm found in serve/stub/servetool' >&2
+  exit 1
+fi
 echo 'review regressions: passed'

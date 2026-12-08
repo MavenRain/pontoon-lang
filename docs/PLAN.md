@@ -2466,10 +2466,35 @@ The S16b summary (Q-S16-5 (a), Q-S16-6 (a)):
   is LIVE. `t1.wasm`, `wrk.wasm`, `seal.wasm`, the 10 `test/t3/*` goldens,
   and `domain_law_defs` (69) stay unchanged. OI-39 is OPEN; S17 is NEXT.
 
+The S17a1 summary (Q-S17-3 (a), Q-S17-4 (a), Q-S17-9 (a), split ruling s4-cap (a)):
+- Base: HEAD `1a6cbf8` (S16b); the base gate `u0` is PASS (2,022 s,
+  1,908 guard samples, peak RSS 2,185,440 KB, 0 failures).
+- Wire layer (`src/serve/b64.{h,c}`, `src/serve/x402.{h,c}`,
+  `test/servetool.c`, `test/x402stub.c`, `Makefile`, `test/gate.sh`,
+  `test/review.sh`): standard Base64 encoder/decoder, x402 version 2
+  scheme `exact` (EIP-3009 only) network/tool-tier/offer/challenge/header
+  and reply parsers, independent C99 stub facilitator `build/x402stub`
+  (self-contained SHA-256, 256-entry spent table, trigger signatures
+  `0xbad*`, `0xfailsettle*`, `0xhttp500*`, `0xexactcap*`, `0xovercap*`),
+  and `build/servetool --unit` (`serve unit: 6 of 6`). Base Sepolia uses
+  its OI-1 PASS constants and refuses `--asset`/`--asset-name` overrides
+  (`X402_OFFER_ASSET_FIXED`); Base mainnet requires `--asset` and
+  `--asset-name` (zero mainnet address constant in the tree, review guard
+  g4 count = 1, guard g5 zero `default:` arms).
+- Mutants (`make -B` in R, restore sha1 verified): M1, M2, M3, M4
+  (`payTo`, `network`, `asset`), M5, and M10 are all KILLED by
+  `serve unit: 6 of 6`. `t1.wasm`, `wrk.wasm`, `seal.wasm`, the 10
+  `test/t3/*` goldens, `domain_law_defs` (69), `src/main.c`, `src/mcp.c`,
+  and `src/pontoond/` stay unchanged. S17a2 (libcurl facilitator client,
+  governed price loader, `serve stub`/`serve prices` gate rows) is NEXT.
+
 ## 13. Open items
 
-- OI-1 The field names of the x402 402 body and of the facilitator routes.
-  Check them against the x402 text in S17. Do not guess.
+- OI-1 CLOSED (S17a1, Q-S17-3 (a), Q-S17-9 (a)). Checked against the x402
+  v2 specification (`W/s17/u1-oi1-check.md`: 54 PASS, 2 DIFF, 4 ABSENT).
+  Base Sepolia USDC constants are in the tree; Base mainnet requires
+  `--asset` and `--asset-name` at start; `extra.assetTransferMethod`
+  other than `eip3009` is refused.
 - OI-2 The `server.json` schema of the MCP Registry. Check it in S18.
 - OI-3 The `funding.json` schema. Check it in S18.
 - OI-4 CLOSED (S3). The kit row "a trap is equal to a trap" is gone. By

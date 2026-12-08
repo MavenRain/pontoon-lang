@@ -2288,6 +2288,16 @@ else
 fi
 echo "skill negatives: $neg of 5"
 # skill rows: end
+# serve pay rows: begin
+# The x402 wire rows (S17a1, Q-S17-3 (a), Q-S17-4 (a), Q-S17-9 (a)).
+status=0
+build/servetool --unit >"$tmp/serve.unit" 2>&1 || status=$?
+cat "$tmp/serve.unit"
+if [ "$status" -ne 0 ] || ! rg -q -x -F 'serve unit: 6 of 6' "$tmp/serve.unit"; then
+  echo "FAIL serve unit: build/servetool --unit exit $status"
+  fail=$((fail + 1))
+fi
+# serve pay rows: end
 
 status=0
 build/langc 2>/dev/null || status=$?

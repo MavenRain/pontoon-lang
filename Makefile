@@ -15,6 +15,11 @@ NOTRAP_TOOL = test/notraptool.c
 # langc, t4tool, wrktool and pontoond do not link it; only build/cryptotool, build/t3tool and build/sealworker do.
 CRYPTO = src/crypto/u256.c src/crypto/bn254.c src/crypto/keccak.c src/crypto/poseidon.c
 CRYPTO_TOOL = test/cryptotool.c $(CRYPTO)
+# The x402 wire part of `langc serve` (S17a1). build/servetool links it. build/x402stub does not:
+# the stub is a second implementation of the wire.
+SERVE = src/serve/b64.c src/serve/x402.c
+SERVE_TOOL = test/servetool.c $(SERVE) src/jsonin.c src/front/base.c
+X402_STUB = test/x402stub.c src/jsonin.c src/front/base.c
 T3_TOOL = test/t3tool.c src/front/t3.c src/front/base.c src/crypto/tfhe.c src/crypto/bn254.c src/crypto/u256.c src/crypto/keccak.c
 SEAL_WORKER = test/sealworker.c src/front/t3.c src/front/base.c src/crypto/tfhe.c $(CRYPTO)
 T4_TOOL = test/t4tool.c
@@ -25,11 +30,11 @@ SKILL_TOOL = test/skilltool.c
 PONTOOND_LIB = src/pontoond/wasm_interp.c src/pontoond/replay.c
 PONTOOND = src/pontoond/main.c src/pontoond/member.c $(PONTOOND_LIB)
 PONTOOND_TEST = test/pontoond/host.c $(PONTOOND_LIB)
-HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/pontoond/*.h)
+HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/pontoond/*.h src/serve/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test
+build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test build/x402stub build/servetool
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -53,6 +58,14 @@ build/notraptool: $(NOTRAP_TOOL) $(HEADERS)
 build/cryptotool: $(CRYPTO_TOOL) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/cryptotool $(CRYPTO_TOOL)
+
+build/servetool: $(SERVE_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/servetool $(SERVE_TOOL)
+
+build/x402stub: $(X402_STUB) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/x402stub $(X402_STUB)
 
 build/t3tool: $(T3_TOOL) $(HEADERS)
 	mkdir -p build
@@ -96,6 +109,8 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(PATH_TOOL)
 	$(CC) $(CLANG_FLAGS) $(NOTRAP_TOOL)
 	$(CC) $(CLANG_FLAGS) $(CRYPTO_TOOL)
+	$(CC) $(CLANG_FLAGS) $(SERVE_TOOL)
+	$(CC) $(CLANG_FLAGS) $(X402_STUB)
 	$(CC) $(CLANG_FLAGS) $(T3_TOOL)
 	$(CC) $(CLANG_FLAGS) $(SEAL_WORKER)
 	$(CC) $(CLANG_FLAGS) $(T4_TOOL)
@@ -106,7 +121,7 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(PONTOOND)
 	$(CC) $(CLANG_FLAGS) test/pontoond/host.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test build/x402stub build/servetool check-clang
 	build/pontoond-test
 	build/mcptool --transport
 	sh test/gate.sh
