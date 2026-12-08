@@ -1,0 +1,19 @@
+-- G3 (S16b): fix for REFUSE_DIV (test/check/read-amount.lang). A guest
+-- program must not read Amount, Shares or Height with a projection. Pass
+-- the value on or use the domain words instead.
+def f : (a : Amount) -> Amount := fun (a : Amount) => a
+
+def addAmount : (a : Amount) -> (b : Amount) -> Option Amount :=
+  fun (a : Amount) (b : Amount) => amAdd a b
+
+def orderAmount : (a : Amount) -> (b : Amount) -> Sum Unit Unit :=
+  fun (a : Amount) (b : Amount) => amLe a b
+
+def sameAmount : (a : Amount) -> (b : Amount) -> Sum Unit Unit :=
+  fun (a : Amount) (b : Amount) => amEq a b
+
+def addShares : (a : Shares) -> (b : Shares) -> Option Shares :=
+  fun (a : Shares) (b : Shares) => shAdd a b
+
+def orderHeight : (a : Height) -> (b : Height) -> Sum Unit Unit :=
+  fun (a : Height) (b : Height) => htLe a b

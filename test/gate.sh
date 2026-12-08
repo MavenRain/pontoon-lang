@@ -2228,6 +2228,66 @@ else
 fi
 echo "mcp arena line: $marena of 1"
 # mcp rows: end
+# skill rows: begin
+# The skill rows (S16b, Q-S16-5 (a), Q-S16-6 (a)). Each examples/skill/*.lang
+# checks to ok with exit 0 (`langc --kit check` when it is a line of
+# examples/skill/kit.txt) and `langc fmt --check PROG` accepts it with no
+# output and exit 0. build/skilltool compares the program block of each example
+# of skills/pontoon-lang/SKILL.md with its file and runs each row: the output
+# equals the text block and the exit code equals the sentence. build/skilltool
+# exits 1 for the 4 fixtures in test/skill/ (G1 and G2, N = 2). They cover a
+# wrong exit sentence, a changed output, a bad command and missing file,
+# and malformed output and program fences. SKILL.md with N = 4 also fails.
+checked=0
+for prog in examples/skill/*.lang; do
+  chk_status=0
+  out=$(build/langc $(kit examples/skill/kit.txt "${prog#examples/skill/}") check "$prog" 2>&1) || chk_status=$?
+  status=0
+  build/langc fmt --check "$prog" >"$tmp/skill.fmt" 2>&1 || status=$?
+  if [ "$chk_status" -eq 0 ] && [ "$out" = "ok" ] && [ "$status" -eq 0 ] && [ ! -s "$tmp/skill.fmt" ]; then
+    checked=$((checked + 1))
+  else
+    echo "FAIL skill check $prog: check exit $chk_status ($out); fmt --check exit $status"
+    fail=$((fail + 1))
+  fi
+done
+echo "skill checks: $checked of 5"
+[ "$checked" -eq 5 ] || { echo "FAIL skill checks: want 5, got $checked"; fail=$((fail + 1)); }
+status=0
+build/skilltool >"$tmp/skill.tool" 2>&1 || status=$?
+cat "$tmp/skill.tool"
+if [ "$status" -ne 0 ] || ! rg -q -x -F 'skill quotes: 5 of 5' "$tmp/skill.tool" || ! rg -q -x -F 'skill outputs: 23 of 23' "$tmp/skill.tool"; then
+  echo "FAIL skill: build/skilltool exit $status"
+  fail=$((fail + 1))
+fi
+# skill_negative NAME LINE [LINE2]: build/skilltool test/skill/NAME.md 2 exits
+# 1 and writes each given line as a full line.
+skill_negative() {
+  status=0
+  build/skilltool "test/skill/$1.md" 2 >"$tmp/skill.out" 2>&1 || status=$?
+  if [ "$status" -eq 1 ] && rg -q -x -F -- "$2" "$tmp/skill.out" &&
+    { [ "$#" -lt 3 ] || rg -q -x -F -- "$3" "$tmp/skill.out"; }; then
+    neg=$((neg + 1))
+  else
+    echo "FAIL skill negative $1: exit $status"
+    fail=$((fail + 1))
+  fi
+}
+neg=0
+skill_negative bad-exit "FAIL: skill: G2: \`build/langc check examples/skill/g2-pool.lang\` exits 0, the sentence gives '1.'"
+skill_negative changed-output "FAIL: skill: G2: the output of \`build/langc check examples/skill/g2-pool.lang\` is not the text block"
+skill_negative bad-command "FAIL: skill: G1: the row at line 66 has no command, text block or exit sentence" "FAIL: skill: G2: the program block is not examples/skill/missing.lang"
+skill_negative bad-fence "FAIL: skill: G1: the row at line 10 has no command, text block or exit sentence" "FAIL: skill: G2: the program block is not test/check/read-amount.lang"
+status=0
+build/skilltool skills/pontoon-lang/SKILL.md 4 >"$tmp/skill.out" 2>&1 || status=$?
+if [ "$status" -eq 1 ] && rg -q -x -F 'FAIL: skill: skills/pontoon-lang/SKILL.md has 5 examples, not 4' "$tmp/skill.out"; then
+  neg=$((neg + 1))
+else
+  echo "FAIL skill negative count: exit $status"
+  fail=$((fail + 1))
+fi
+echo "skill negatives: $neg of 5"
+# skill rows: end
 
 status=0
 build/langc 2>/dev/null || status=$?

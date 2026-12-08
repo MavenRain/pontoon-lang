@@ -1,0 +1,27 @@
+-- G2 (S16b): pool step in guest mode. A guest gets a PoolRule from prMake,
+-- builds a Pool and a Swap, calls swap and applies an open pool law.
+def rule : (g : Amount) -> (cap : Amount) -> Option PoolRule :=
+  fun (g : Amount) (cap : Amount) => prMake g cap
+
+def pool : (d : Domain) -> (t : Token) -> (a : Amount) -> (c : Amount) -> Pool :=
+  fun (d : Domain) (t : Token) (a : Amount) (c : Amount) => poolNew d t a c
+
+def buy : (dx : Amount) -> (e : Amount) -> (dy : Amount) -> (y2 : Amount) -> Swap :=
+  fun (dx : Amount) (e : Amount) (dy : Amount) (y2 : Amount) => swapOf assetIn dx e dy y2
+
+def sell : (dx : Amount) -> (e : Amount) -> (dy : Amount) -> (y2 : Amount) -> Swap :=
+  fun (dx : Amount) (e : Amount) (dy : Amount) (y2 : Amount) => swapOf creditIn dx e dy y2
+
+def step : (g : Amount) -> (cap : Amount) -> (p : Pool) -> (s : Swap) -> Option (Verdict Pool) :=
+  fun (g : Amount) (cap : Amount) (p : Pool) (s : Swap) => map (fun (r : PoolRule) => swap r p s) (prMake g cap)
+
+def done : (v : Verdict Pool) -> Sum Unit Unit :=
+  fun (v : Verdict Pool) => elim (fun (t : Verdict Pool) => Sum Unit Unit) (fun (q : Pool) => inr unit) (fun (w : Reason) => inl unit) v
+
+def feeStays : (r : PoolRule) -> (p : Pool) -> (s : Swap) -> (q : Pool) -> Path (Verdict Pool) (swap r p s) (accept Pool q) -> Path Pool q (swPool p s) :=
+  fun (r : PoolRule) (p : Pool) (s : Swap) (q : Pool) (h : Path (Verdict Pool) (swap r p s) (accept Pool q)) => lawP3 r p s q h
+
+-- A closed refl over swap checks in guest mode: x + dx is 20000, above the
+-- cap 10000, so swap returns overCap.
+def capRefusal : (d : Domain) -> (t : Token) -> Path (Option (Verdict Pool)) (map (fun (r : PoolRule) => swap r (poolNew d t bps bps) (swapOf assetIn bps bps bps bps)) (prMake bps bps)) (some (reject Pool overCap)) :=
+  fun (d : Domain) (t : Token) => refl

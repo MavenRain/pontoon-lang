@@ -21,6 +21,7 @@ T4_TOOL = test/t4tool.c
 WRK_TOOL = test/wrktool.c
 MEMBER_RUN = test/memberrun.c
 MCP_TOOL = test/mcptool.c
+SKILL_TOOL = test/skilltool.c
 PONTOOND_LIB = src/pontoond/wasm_interp.c src/pontoond/replay.c
 PONTOOND = src/pontoond/main.c src/pontoond/member.c $(PONTOOND_LIB)
 PONTOOND_TEST = test/pontoond/host.c $(PONTOOND_LIB)
@@ -28,7 +29,7 @@ HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/pontoond/*.h)
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/pontoond build/pontoond-test
+build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -77,6 +78,10 @@ build/mcptool: $(MCP_TOOL) src/mcp.h
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/mcptool $(MCP_TOOL)
 
+build/skilltool: $(SKILL_TOOL)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/skilltool $(SKILL_TOOL)
+
 build/pontoond: $(PONTOOND) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/pontoond $(PONTOOND)
@@ -97,10 +102,11 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(WRK_TOOL)
 	$(CC) $(CLANG_FLAGS) $(MEMBER_RUN)
 	$(CC) $(CLANG_FLAGS) $(MCP_TOOL)
+	$(CC) $(CLANG_FLAGS) $(SKILL_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PONTOOND)
 	$(CC) $(CLANG_FLAGS) test/pontoond/host.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/pontoond build/pontoond-test check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test check-clang
 	build/pontoond-test
 	build/mcptool --transport
 	sh test/gate.sh

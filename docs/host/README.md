@@ -15,11 +15,13 @@ These files make the language and its Wasm target:
 - the host runner: `src/pontoond/` (`wasm_interp.h`, `wasm_interp.c`,
   `replay.h`, `replay.c`, `member.h`, `member.c`, `main.c`)
 - the domain and its embed tool: `domain/` and `gen/`
-- the examples: `examples/`
+- the examples: `examples/` (`examples/skill/` has the 5 graded examples
+  of the skill and `kit.txt`)
+- the skill: `skills/pontoon-lang/SKILL.md`
 - the tests: `test/parse/`, `test/check/`, `test/eval/`, `test/ir/`,
-  `test/notrap/`, `test/pontoond/`, `test/mcp/`, `test/review.sh`,
-  `test/fronttool.c`, `test/pathtool.c`, `test/notraptool.c` and
-  `test/mcptool.c`
+  `test/notrap/`, `test/pontoond/`, `test/mcp/`, `test/skill/`,
+  `test/review.sh`, `test/fronttool.c`, `test/pathtool.c`,
+  `test/notraptool.c`, `test/mcptool.c` and `test/skilltool.c`
 - the differential files: `test/grid.awk` and `test/run-wasm.mjs`. They
   run in the S3 gate (see "Gate").
 - the build and gate files: `Makefile`, `test/gate.sh` and `PIN`
@@ -544,6 +546,10 @@ how to replace the sample domain.
 | `mcp exports: 6 of 6` | MCP `t2`, `t3`, and `t4` stdout text and `out_dir` files match `langc --kit {t2,t3,t4}` |
 | `mcp long line: 1 of 1` | a 1,048,577-byte line returns `-32700` with `id` `null`, and the next `ping` returns `{}` |
 | `mcp arena line: 1 of 1` | a 300,001-array line that fills the 16 MiB request arena returns `-32603` with `id` `null`, and the next `ping` returns `{}` |
+| `skill checks: 5 of 5` | each `examples/skill/*.lang` gives `ok` with exit 0 on `langc check` (`--kit` for the lines of `examples/skill/kit.txt`), and `langc fmt --check` accepts it |
+| `skill quotes: 5 of 5` | `build/skilltool`: the program block of each example of `skills/pontoon-lang/SKILL.md` equals its file byte for byte |
+| `skill outputs: 23 of 23` | `build/skilltool`: each command row of `skills/pontoon-lang/SKILL.md` gives its text block and the exit code of its sentence |
+| `skill negatives: 4 of 4` | `build/skilltool` exits 1 with the correct `FAIL` lines on the 3 fixtures of `test/skill/` and on `SKILL.md` with N = 4 |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE/zero-T4/zero-WRK/zero-MCP/zero-jsonin checks on `pontoond`, zero-network/curl/`pontoond` checks on `langc`, no-`default:` switch checks on `src/pontoond`, `src/mcp.c`, and `src/main.c`, `src/mcp.c` zero calls into `src/main.c`, `getentropy`-only RNG check on `pontoond`, `domain/domain.lang` `open`-caller guard, and guest `maskDec`/`unmask` `REFUSE_OPEN` check) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration, T2, T3 and T4 regressions) passes |

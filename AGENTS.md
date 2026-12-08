@@ -1,6 +1,6 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S16a (`docs/PLAN.md` section 12; S16b is next). `langc`
+pontoon-lang is at S16b (`docs/PLAN.md` section 12; S17 is next). `langc`
 checks and evaluates the domain types and the operations of `design/DESIGN.md`,
 lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm`, the 19 WRK party
 entries of `domain/wrk.lang` to `wrk.wasm` and the 8 sealed-settlement entries
@@ -10,7 +10,9 @@ depth-checked T3 Radix-4 TFHE circuits (`langc t3`: `swap`, `swap-floor`,
 `swap-seal`, `swap-floor-seal`, `mask`), exports T4 Bristol Fashion circuits
 (`langc t4`), explains diagnostic codes, base types and laws (`langc explain`,
 `langc base`, `langc law`), and serves 11 authoring and export tools over stdio
-MCP `2025-11-25` (`langc [--kit] mcp`, `docs/MCP.md`). `pontoond` is the TinyCC
+MCP `2025-11-25` (`langc [--kit] mcp`, `docs/MCP.md`). The Agent Skill
+`skills/pontoon-lang/SKILL.md` teaches the language with 5 graded examples
+(`examples/skill/`). `pontoond` is the TinyCC
 C99 host (`src/pontoond/`) with its own Wasm interpreter, log replay, T5
 runtime JSON report (`pontoond replay --json`), and committee TCP member mode
 (`pontoond member`; zero crypto code, zero host imports, `getentropy` only).
@@ -88,12 +90,17 @@ sibling languages for other jobs.
   member worker of the sealed settlement (real T3 PBS of `mask`, parity rows
   for `seal.wasm`, member plans; exit 0/1/2). A test tool, never linked into
   `langc` or `pontoond`.
+- `build/skilltool [PATH N]` (`test/skilltool.c`): compares each program
+  block of `skills/pontoon-lang/SKILL.md` with its file in `examples/skill/`,
+  runs each command row, and compares the output and the exit code (exit
+  0/1/2). A test tool, never linked into `langc` or `pontoond`.
 - `docs/host/README.md` section "CLI" gives the codes and the JSON keys.
   `docs/MCP.md` specifies `langc mcp`, its 11 tools, errors, and limits.
+  `skills/pontoon-lang/SKILL.md` is the Agent Skill: 5 graded examples with
+  their commands, outputs and exit codes.
 
 ## Tools for agents (planned)
 
-- `SKILL.md`: graded examples (S16b).
 - `langc serve`: the same tools over HTTP behind x402 (S17).
 
 ## Funding

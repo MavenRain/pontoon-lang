@@ -1,0 +1,27 @@
+-- G4 (S16b): bridge move in guest mode. A guest calls attest, quote,
+-- release and refund and applies open bridge laws by name.
+def rule : (d : Height) -> (w : Height) -> BridgeRule :=
+  fun (d : Height) (w : Height) => bridgeRuleOf d w
+
+def seen : (n : Nullifier) -> (s : NfSet) -> NfSet := fun (n : Nullifier) (s : NfSet) => nfWith n s
+
+def deposit : (b : BridgeRule) -> (s : NfSet) -> (a : Attestation) -> (tip : Height) -> (cur : Height) -> Verdict Move :=
+  fun (b : BridgeRule) (s : NfSet) (a : Attestation) (tip : Height) (cur : Height) => attest b s a tip cur
+
+def legs : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (x : Swap) -> (y : Swap) -> (cur : Height) -> Verdict Legs :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (x : Swap) (y : Swap) (cur : Height) => quote rs rd ps pd m (quoteOf x y) cur
+
+def pay : (m : Move) -> (cur : Height) -> Verdict MoveEnd :=
+  fun (m : Move) (cur : Height) => release m cur
+
+def back : (m : Move) -> (cur : Height) -> Verdict MoveEnd :=
+  fun (m : Move) (cur : Height) => refund m cur
+
+def paid : (e : MoveEnd) -> Release :=
+  fun (e : MoveEnd) => elim (fun (t : MoveEnd) => Release) (fun (r : Release) => r) (fun (r : Release) => r) e
+
+def srcLeg : (rs : PoolRule) -> (rd : PoolRule) -> (ps : Pool) -> (pd : Pool) -> (m : Move) -> (q : Quote) -> (cur : Height) -> (l : Legs) -> Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l) -> Path (Verdict Pool) (swap rs ps (qtSrc q)) (accept Pool (lgSrc l)) :=
+  fun (rs : PoolRule) (rd : PoolRule) (ps : Pool) (pd : Pool) (m : Move) (q : Quote) (cur : Height) (l : Legs) (h : Path (Verdict Legs) (quote rs rd ps pd m q cur) (accept Legs l)) => lawB1s rs rd ps pd m q cur l h
+
+def once : (m : Move) -> (h1 : Height) -> (h2 : Height) -> (e1 : MoveEnd) -> (e2 : MoveEnd) -> Path (Verdict MoveEnd) (release m h1) (accept MoveEnd e1) -> Path (Verdict MoveEnd) (refund m h2) (accept MoveEnd e2) -> Path (Verdict MoveEnd) (release m h1) (refund m h2) :=
+  fun (m : Move) (h1 : Height) (h2 : Height) (e1 : MoveEnd) (e2 : MoveEnd) (x : Path (Verdict MoveEnd) (release m h1) (accept MoveEnd e1)) (y : Path (Verdict MoveEnd) (refund m h2) (accept MoveEnd e2)) => emptyElim (Path (Verdict MoveEnd) (release m h1) (refund m h2)) (lawB5 m h1 h2 e1 e2 x y)

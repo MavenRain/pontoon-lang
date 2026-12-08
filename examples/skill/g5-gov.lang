@@ -1,0 +1,28 @@
+-- G5 (S16b): governance amendment in kit mode. This file uses Nat literals
+-- and base constructors, so guest mode refuses it with REFUSE_KIT.
+def gOn : (GovState -> Nat) -> Verdict GovState -> Nat :=
+  fun (f : GovState -> Nat) (v : Verdict GovState) => elim (fun (t : Verdict GovState) => Nat) (fun (s : GovState) => f s) (fun (w : Reason) => 0) v
+
+def gMem : Members := mbCons (keyOf fxKey1) (mbCons (keyOf fxKey2) (mbCons (keyOf fxKey3) mbNil))
+
+def gRule : PoolRule := poolRuleOf (amountOf 30) (amountOf 100000) refl
+
+def gSet : PoolSet := psCons (poolSpecOf (domainOf 1) (tokenOf 2) gRule) psNil
+
+def gDep : Depths := dpCons (domainOf 1) (heightOf 6) dpNil
+
+def gPar : Params :=
+  paramsOf gMem (heightOf 2) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (keyOf fxKey1) refl refl
+
+def gPool : Pool := poolOf (domainOf 1) (tokenOf 2) (amountOf 1000) (amountOf 2000) (sharesOf 1000)
+
+def gGen : Genesis := genesisOf gPar (pzCons gPool pzNil) hzNil
+
+def gAm : (t : Nat) -> Amendment :=
+  fun (t : Nat) => amendmentOf gMem (heightOf t) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (keyOf fxKey1) clNil (rootOf 9)
+
+def gCert : Certificate :=
+  certificateOf (smAmend (rootOf 9) (heightOf 5)) (csCons (keyOf fxKey1) (sigOf fxAmK1R fxAmK1S) (csCons (keyOf fxKey2) (sigOf fxAmK2R fxAmK2S) csNil))
+
+def nextT : (t : Nat) -> Nat :=
+  fun (t : Nat) => gOn (fun (s : GovState) => heightNat (pmT (ssNext s))) (govReplay gGen (logCons (enAmend (gAm t) gCert (heightOf 5)) logNil))

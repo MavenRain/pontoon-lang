@@ -1,0 +1,26 @@
+-- G1 (S16b): base types and guest domain words. A guest uses domain words
+-- on Amount, Shares and Height, and passes opaque values on without
+-- reading them.
+def amCheck : (a : Amount) -> (b : Amount) -> Sum Unit Unit :=
+  fun (a : Amount) (b : Amount) => amLe a b
+
+def amSum : (a : Amount) -> (b : Amount) -> Option Amount :=
+  fun (a : Amount) (b : Amount) => amAdd a b
+
+def amProd : (a : Amount) -> (b : Amount) -> Option Amount :=
+  fun (a : Amount) (b : Amount) => amNarrow (amMul a b)
+
+def amWideLe : (a : Amount) -> (b : Amount) -> Sum Unit Unit :=
+  fun (a : Amount) (b : Amount) => wdLe (amMul a a) (amWide b)
+
+def shCheck : (a : Shares) -> (b : Shares) -> Sum Unit Unit :=
+  fun (a : Shares) (b : Shares) => shLe a b
+
+def htSum : (a : Height) -> (b : Height) -> Option Height :=
+  fun (a : Height) (b : Height) => htAdd a b
+
+def keyPass : (k : Key) -> Key := fun (k : Key) => k
+
+def rootPass : (r : Root) -> Root := fun (r : Root) => r
+
+def sealAmount : (a : Amount) -> Sealed Amount := fun (a : Amount) => seal Amount a
