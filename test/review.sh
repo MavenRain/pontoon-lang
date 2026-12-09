@@ -232,4 +232,110 @@ if printf '%s\n' "$ssyms" | rg -q -i 'sealworker|seal_worker|tfhe_|poseidon_|pon
   echo 'FAIL review: crypto, seal worker or pontoond symbol found in build/langc-serve' >&2
   exit 1
 fi
+# S20 (Q-S20-3 (a)): exercise the check-baseline output recipes without Python,
+# Rust, or the network. A producer that exits non-zero or prints wrong bytes
+# must fail.
+token_root="$tmp/tokens"
+mkdir -p "$token_root/build/tokens" "$token_root/bin" \
+  "$token_root/test/baseline/rust/target/debug"
+printf 'test/eval/pool ruleOk 10000 5 => 1\ntest/eval/pool ruleOk 10001 5 => 0\n' \
+  >"$token_root/expect.txt"
+MAKEFLAGS='' make -n check-baseline TOKEN_PROGRAMS=pool \
+  TOKEN_EXPECT=expect.txt >"$tmp/token-make"
+awk '/^for g in /' "$tmp/token-make" >"$tmp/token-recipes"
+test "$(wc -l <"$tmp/token-recipes")" -eq 2
+cat >"$token_root/bin/producer" <<'EOF'
+#!/bin/sh
+case "$0" in
+  */langc)
+    case "$*" in
+      *'ruleOk 10000 5') printf '1\n'; exit "${TOKEN_LANGC_EXIT:-0}" ;;
+      *'ruleOk 10001 5') printf '0\n'; exit 0 ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  */python3)
+    if [ "${TOKEN_PYTHON_BAD:-0}" = 1 ]; then
+      printf '1\n1\n'
+    else
+      printf '1\n0\n'
+    fi
+    exit "${TOKEN_PYTHON_EXIT:-0}"
+    ;;
+  */pool)
+    if [ "${TOKEN_RUST_BAD:-0}" = 1 ]; then
+      printf '1\n1\n'
+    else
+      printf '1\n0\n'
+    fi
+    exit "${TOKEN_RUST_EXIT:-0}"
+    ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$token_root/bin/producer"
+cp "$token_root/bin/producer" "$token_root/build/langc"
+cp "$token_root/bin/producer" "$token_root/bin/python3"
+cp "$token_root/bin/producer" "$token_root/test/baseline/rust/target/debug/pool"
+run_token_recipes() {
+  rm -f "$token_root/build/tokens/"*
+  while IFS= read -r recipe; do
+    (cd "$token_root" && PATH="$token_root/bin:$PATH" sh -c "$recipe") || return 1
+  done <"$tmp/token-recipes"
+}
+TOKEN_LANGC_EXIT=0 TOKEN_PYTHON_EXIT=0 TOKEN_RUST_EXIT=0
+TOKEN_PYTHON_BAD=0 TOKEN_RUST_BAD=0
+export TOKEN_LANGC_EXIT TOKEN_PYTHON_EXIT TOKEN_RUST_EXIT TOKEN_PYTHON_BAD TOKEN_RUST_BAD
+run_token_recipes
+for producer in langc python rust; do
+  TOKEN_LANGC_EXIT=0 TOKEN_PYTHON_EXIT=0 TOKEN_RUST_EXIT=0
+  TOKEN_PYTHON_BAD=0 TOKEN_RUST_BAD=0
+  case "$producer" in
+    langc) TOKEN_LANGC_EXIT=7 ;;
+    python) TOKEN_PYTHON_EXIT=7 ;;
+    rust) TOKEN_RUST_EXIT=7 ;;
+  esac
+  if run_token_recipes >"$tmp/token-got" 2>"$tmp/token-err"; then
+    echo "FAIL tokens: accepted failed $producer producer"
+    exit 1
+  fi
+done
+for producer in python rust; do
+  TOKEN_LANGC_EXIT=0 TOKEN_PYTHON_EXIT=0 TOKEN_RUST_EXIT=0
+  TOKEN_PYTHON_BAD=0 TOKEN_RUST_BAD=0
+  case "$producer" in
+    python) TOKEN_PYTHON_BAD=1 ;;
+    rust) TOKEN_RUST_BAD=1 ;;
+  esac
+  if run_token_recipes >"$tmp/token-got" 2>"$tmp/token-err"; then
+    echo "FAIL tokens: accepted wrong output from $producer producer"
+    exit 1
+  fi
+done
+# S20: a corrupted hash in docs/TOKEN-BASELINE.md must fail tokcount --check.
+awk '
+  /^\| test\/eval\/pool\.lang \|/ {
+    n = length($0)
+    d = substr($0, n - 2, 1)
+    f = (d == "0" ? "1" : "0")
+    $0 = substr($0, 1, n - 3) f substr($0, n - 1)
+  }
+  { print }
+' docs/TOKEN-BASELINE.md >"$tmp/bad-report.md"
+! cmp -s docs/TOKEN-BASELINE.md "$tmp/bad-report.md"
+status=0
+build/tokcount --check "$tmp/bad-report.md" >"$tmp/got" || status=$?
+test "$status" = 1
+test "$(tail -n 1 "$tmp/got")" = 'token report hashes: 5 of 6'
+# S20: zero default: arms in test/tokcount.c, and make tokens keeps the
+# ANTHROPIC_API_KEY fail-closed guard as its first recipe line (0 network).
+if rg -q '\bdefault[[:space:]]*:' test/tokcount.c; then
+  echo 'FAIL review: default: arm found in test/tokcount.c' >&2
+  exit 1
+fi
+MAKEFLAGS='' make -n tokens >"$tmp/tok-make-n"
+if ! awk 'NR == 1 { exit ($0 ~ /test -n "\$ANTHROPIC_API_KEY"/ ? 0 : 1) }' "$tmp/tok-make-n"; then
+  echo 'FAIL review: make tokens is missing the ANTHROPIC_API_KEY fail-closed guard' >&2
+  exit 1
+fi
 echo 'review regressions: passed'

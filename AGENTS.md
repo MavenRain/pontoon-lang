@@ -1,6 +1,6 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S19 (`docs/PLAN.md` section 12; S20 is next). `langc`
+pontoon-lang is at S20 (`docs/PLAN.md` section 12; S21 is next). `langc`
 checks and evaluates the domain types and the operations of `design/DESIGN.md`,
 lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm`, the 19 WRK party
 entries of `domain/wrk.lang` to `wrk.wasm` and the 8 sealed-settlement entries
@@ -125,6 +125,17 @@ sibling languages for other jobs.
   public `base-sepolia` row (3 env inputs, 1 cent cap, redacted pass/fail
   rows only, not in `make check`). No live run is planned (Q-S19-2 (c)); an
   operator can run it with the operator's own inputs (`docs/SERVE.md`).
+- `build/tokcount {--check DOC,--estimate,--model FILE,--request MODEL [FILE],--table DIR}`
+  (`test/tokcount.c`, S20, Q-S0-39 (a), Q-S20-0 to Q-S20-4 (a)): offline token
+  baseline verifier and API helper for `docs/TOKEN-BASELINE.md` (6 files:
+  `test/eval/{pool,liq}.lang`, `test/baseline/{pool,liq}.py`,
+  `test/baseline/rust/src/bin/{pool,liq}.rs`, 42 rows; compact FIPS 180-4
+  SHA-256 with `"abc"` self-check). `make check` runs `--check` and
+  `--estimate` compare offline (`token report hashes: 6 of 6`, `token
+  estimate: passed`). `make check-baseline` checks equal outputs (`token
+  outputs: 4 of 4`, needs `python3` and `cargo`, outside `make check`).
+  `make tokens` is the fail-closed API route (`ANTHROPIC_API_KEY` required,
+  not run in S20, OI-40). Test tool, never linked into `langc` or `pontoond`.
 - `docs/host/README.md` section "CLI" gives the codes and the JSON keys.
   `docs/MCP.md` specifies `langc mcp`, its 11 tools, errors, and limits.
   `skills/pontoon-lang/SKILL.md` is the Agent Skill: 5 graded examples with
