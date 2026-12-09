@@ -26,6 +26,7 @@ SERVE_TOOL = test/servetool.c $(SERVE) src/serve/http.c src/serve/child.c src/js
 SERVE_MCP_CLOSURE = src/mcp.c src/jsonin.c src/front/base.c src/front/json.c src/front/codes.c src/front/check.c src/front/eval.c src/front/lexer.c src/front/parser.c
 SERVE_BIN = src/serve/serve.c src/serve/http.c src/serve/child.c $(SERVE) $(SERVE_MCP_CLOSURE)
 X402_STUB = test/x402stub.c src/jsonin.c src/front/base.c
+META_TOOL = test/metatool.c $(SERVE) src/jsonin.c src/front/base.c
 T3_TOOL = test/t3tool.c src/front/t3.c src/front/base.c src/crypto/tfhe.c src/crypto/bn254.c src/crypto/u256.c src/crypto/keccak.c
 SEAL_WORKER = test/sealworker.c src/front/t3.c src/front/base.c src/crypto/tfhe.c $(CRYPTO)
 T4_TOOL = test/t4tool.c
@@ -40,7 +41,7 @@ HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/pontoond/*.h src/s
 
 .PHONY: build check check-clang clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test build/x402stub build/servetool build/langc-serve
+build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test build/x402stub build/servetool build/langc-serve build/metatool
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -76,6 +77,10 @@ build/langc-serve: $(SERVE_BIN) $(HEADERS)
 build/x402stub: $(X402_STUB) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/x402stub $(X402_STUB)
+
+build/metatool: $(META_TOOL) $(HEADERS)
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/metatool $(META_TOOL) -lcurl
 
 build/t3tool: $(T3_TOOL) $(HEADERS)
 	mkdir -p build
@@ -122,6 +127,7 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(SERVE_TOOL)
 	$(CC) $(CLANG_FLAGS) $(SERVE_BIN)
 	$(CC) $(CLANG_FLAGS) $(X402_STUB)
+	$(CC) $(CLANG_FLAGS) $(META_TOOL)
 	$(CC) $(CLANG_FLAGS) $(T3_TOOL)
 	$(CC) $(CLANG_FLAGS) $(SEAL_WORKER)
 	$(CC) $(CLANG_FLAGS) $(T4_TOOL)
@@ -132,7 +138,7 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(PONTOOND)
 	$(CC) $(CLANG_FLAGS) test/pontoond/host.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test build/x402stub build/servetool build/langc-serve check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test build/x402stub build/servetool build/langc-serve build/metatool check-clang
 	build/pontoond-test
 	build/mcptool --transport
 	sh test/gate.sh
@@ -140,6 +146,8 @@ check: build/langc build/fronttool build/pathtool build/notraptool build/cryptot
 	build/fronttool
 	build/pathtool
 	build/t3tool
+	build/metatool --unit
+	build/metatool --check
 
 clean:
 	rm -rf build

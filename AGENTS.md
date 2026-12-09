@@ -1,6 +1,6 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S18a (`docs/PLAN.md` section 12; S18b is next). `langc`
+pontoon-lang is at S18 (`docs/PLAN.md` section 12; S19 is next). `langc`
 checks and evaluates the domain types and the operations of `design/DESIGN.md`,
 lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm`, the 19 WRK party
 entries of `domain/wrk.lang` to `wrk.wasm` and the 8 sealed-settlement entries
@@ -106,8 +106,10 @@ sibling languages for other jobs.
   `test/serve/` (S17a2).
 - `build/langc-serve` (`src/serve/{serve,http,child}.{h,c}`, S17b1): the
   HTTP server of `langc serve`. `langc serve` starts it with `execv`. It
-  runs each tool as a child `langc mcp` process. Only `build/servetool`
-  and `build/langc-serve` link libcurl.
+  runs each tool as a child `langc mcp` process. Only `build/servetool`,
+  `build/langc-serve`, and `build/metatool` (via `$(SERVE)` for the x402
+  runtime tables; `test/metatool.c` has zero network or `curl_` calls)
+  link libcurl.
 - `langc serve` (S17): the 11 `langc mcp` tools over HTTP behind x402
   version 2, on `POST /v1/tools/*` and `POST /mcp`. `docs/SERVE.md`
   specifies the flags, the routes, the payment flow, the limits, and the
@@ -120,14 +122,18 @@ sibling languages for other jobs.
   `skills/pontoon-lang/SKILL.md` is the Agent Skill: 5 graded examples with
   their commands, outputs and exit codes.
 
-## Discovery and funding metadata (S18a)
+## Discovery and funding metadata (S18)
 
 - `server.json` (MCP Registry schema `2025-12-11`,
   `io.github.MavenRain/pontoon-lang`, `repository` and `websiteUrl`, no
   `packages` or `remotes`), `openapi.yaml` (OpenAPI 3.1.0 as JSON text, all
   13 `langc serve` routes with governed x402 v2 tier prices and zero
   hardcoded `payTo`), and `llms.txt` (repository-relative links to finished
-  files only). Offline C99 verifier `build/metatool` comes in S18b.
+  files only).
+- `build/metatool` (`test/metatool.c`, S18b): offline C99 verifier for all 5
+  metadata files (`--unit`, `--check`, `--negative KIND`), coupled to the
+  runtime x402 and MCP tables and run by `make check` and `test/gate.sh`
+  (6 `meta` rows). Test tool, never linked into `langc` or `pontoond`.
 
 ## Funding
 

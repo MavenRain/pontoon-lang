@@ -80,6 +80,10 @@ The plan is `docs/PLAN.md`.
 - `build/skilltool` (`test/skilltool.c`, a test tool) compares
   `skills/pontoon-lang/SKILL.md` with the files of `examples/skill/` and with
   the outputs and exit codes of `build/langc`.
+- `build/metatool` (`test/metatool.c`, a test tool) checks `server.json`,
+  `openapi.yaml`, `llms.txt`, `funding.json`, and `.github/FUNDING.yml`
+  offline against the runtime x402 and MCP tables (`--unit`, `--check`,
+  `--negative KIND`).
 - `build/langc --kit build domain/wrk.lang -o OUT` compiles the separate WRK
   party Wasm module (19 per-row/per-step/per-OT/seed entries and OI-36
   `mpcCertAll` unanimity check) executed via `build/pontoond call OUT -` or
@@ -104,7 +108,8 @@ exit status. `docs/MCP.md` specifies `langc mcp`, its 11 tools, reply shapes,
 error codes and limits. `docs/SERVE.md` specifies `langc serve`, its routes,
 the x402 payment flow and the count log. `server.json`, `openapi.yaml`,
 `llms.txt`, `funding.json`, and `.github/FUNDING.yml` provide discovery and
-funding metadata (S18a). `skills/pontoon-lang/SKILL.md` is the Agent Skill
+funding metadata (S18), verified offline by `build/metatool`.
+`skills/pontoon-lang/SKILL.md` is the Agent Skill
 for coding agents.
 
 ## License

@@ -236,6 +236,7 @@ Status: S16b DONE (2026-12-07): the Agent Skill and its driver (`skills/pontoon-
 | 2026-12-08 | Q-S18-4 (a): Write `.github/FUNDING.yml` as `github: [MavenRain]`. Add no `ai-donate.json` (Q-S0-34 (a)). Edits: sections 9, 12. | USER, S18 |
 | 2026-12-08 | Q-S18-5 (a): Write `llms.txt` v2.1 with repository-relative links, 3 H2 sections, and links to finished files only (no S0 drafts). Edits: sections 9, 12. | USER, S18 |
 | 2026-12-08 | Q-S18-6 (a): Split S18 into two commits below the 2,900-line cap, each with its own close gate: S18a (the 5 metadata files and docs rows) and S18b (`test/metatool.c` / `build/metatool`, `Makefile` wiring, `meta` gate rows, and mutants). Edits: section 12. | USER, S18 |
+| 2026-12-09 | Q-S18b-s3-1 (a): Accept `e5d6726` (S18a, tree `a94acf4e`) as the S18b base. In `openapi.yaml`, each tier 402 `amount` uses `examples` (count 1, genesis default) with no `const`, and the base `PaymentRequirements.properties.amount` uses pattern `^([1-9]|1[0-9]|20)0000$` with no `enum` or `const`. Edits: section 12. | USER, S18b |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1871,7 +1872,7 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S16a | `langc [--kit] mcp` stdio JSON-RPC 2.0 server (`2025-11-25`, 11 tools, `path` xor `source` with `<source>`, `src/mcp.{h,c}`, `src/jsonin.{h,c}`), CLI verbs `explain`, `base`, `law` (`src/front/codes.c` 71 rows, `src/front/plantab.{h,c}` 27 base + 26 laws synced with `src/front/json.c`), `build/mcptool` (`test/mcptool.c`, 12 rows in `test/mcp/*.{in,out}`), 11 gate rows, 4 `test/review.sh` isolation guards, `docs/MCP.md` (Q-S16-1 (a) to Q-S16-4 (a), Q-S16-6 (a), OI-38 OPEN; base `601180a`, S14b2 `u7` close gate accepted as `u0`) | DONE |
 | S16b | `skills/pontoon-lang/SKILL.md`, 5 graded examples (`examples/skill/g1..g5-*.lang`, `kit.txt`), `build/skilltool` (`test/skilltool.c`) and 3 negative fixtures (Q-S16-5 (a), Q-S16-6 (a)); 4 gate count lines (`skill negatives: 4 of 4`); 12 of 13 `make -B` mutant rows KILLED, OI-39 OPEN | DONE |
 | S17 | `langc serve` and x402 with the C stub facilitator: S17a1 (x402 version 2 wire layer), S17a2 (facilitator client and governed price loader), S17b1 (`build/langc-serve`), S17b2 (integration and negative gate rows, `docs/SERVE.md`); Q-S17-1 to Q-S17-15 | DONE |
-| S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` (Q-S18-0 to Q-S18-6 (a)): S18a (the 5 metadata files, offline schema cross-check PASS, OI-2 and OI-3 CLOSED) DONE; S18b (`test/metatool.c`, `Makefile` wiring, `meta` gate rows, mutants) NEXT | S18a DONE |
+| S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` (Q-S18-0 to Q-S18-6 (a), Q-S18b-s3-1 (a)): S18a (the 5 metadata files, offline schema cross-check PASS, OI-2 and OI-3 CLOSED) and S18b (`test/metatool.c` / `build/metatool`, `Makefile` wiring, 6 `meta` gate rows, 18 of 18 `make -B` mutants KILLED) | DONE |
 | S19 | The public test-network row (Q-S0-38 (a)) | |
 | S20 | Token comparison against Python and Rust | |
 | S21 | README and AGENTS final, the demo, candidate milestones, the R2 gate row | |
@@ -2606,7 +2607,43 @@ The S18a summary (Q-S18-0 (a) to Q-S18-6 (a)):
 - Zero edits to C sources, `Makefile`, `test/`, `domain/`, `skills/`,
   `docs/MCP.md`, or `docs/SERVE.md`.
 - Split (Q-S18-6 (a)): S18b (`test/metatool.c` / `build/metatool`, `Makefile`
-  wiring, `meta` gate rows, and mutants) is NEXT.
+  wiring, `meta` gate rows, and mutants) follows below.
+
+The S18b summary (Q-S18-6 (a), Q-S18b-s3-1 (a)):
+- Base: HEAD `e5d6726` (S18a; tree `a94acf4e`, Q-S18b-s3-1 (a)).
+- Ruling Q-S18b-s3-1 (a): tier `402` amounts in `openapi.yaml` use `examples`
+  (count 1, equal to the genesis default) with no `const`; the base
+  `PaymentRequirements.properties.amount` uses pattern
+  `^([1-9]|1[0-9]|20)0000$` with no `enum` or `const`.
+- `test/metatool.c` (`build/metatool`, C99, 0 Clang `-Wextra -Wswitch-enum
+  -Werror` diagnostics, linked with `$(SERVE) src/jsonin.c src/front/base.c
+  -lcurl` for runtime tables only; 0 `default:` arms, 0 `socket`/`curl_`
+  calls, 0 `0x` 40-hex literals): offline verifier for `server.json`,
+  `openapi.yaml`, `llms.txt`, `funding.json`, and `.github/FUNDING.yml`
+  coupled to `src/serve/x402.c`, `src/serve/x402.h`, `src/serve/http.h`,
+  and `src/mcp.h`.
+- Modes and gate rows (`test/gate.sh`, 6 `meta` rows):
+  - `build/metatool --unit`: `meta unit: 6 passed` (`text`, `patterns`,
+    `oi5`, `ref`, `llms`, `fundyml`).
+  - `build/metatool --check`: `meta server: 1 of 1`, `meta openapi: 13 of 13`,
+    `meta llms: 1 of 1`, `meta funding: 1 of 1`.
+  - `build/metatool --negative KIND`: `meta negatives: 5 of 5`
+    (`bad-server`, `bad-openapi-price`, `bad-llms-link`,
+    `bad-funding-channel`, `bad-oi5-address` mutating the built-in Base
+    Sepolia USDC contract; each exits 1 with `FAIL: meta negative KIND: `
+    on stderr and empty stdout).
+- `Makefile`: `META_TOOL`, `build/metatool` rule, `build:` and `check:`
+  prerequisites, `check-clang` syntax row, and `build/metatool --unit` and
+  `build/metatool --check` in `check:`. `test/review.sh` g1 to g5 stay green.
+- Mutants M01 to M18: 18 of 18 `make -B` rows KILLED against the extracted
+  `test/gate.sh` S18b block (covering all 6 `meta` gate rows, Q-S18b-s3-1
+  Tier 2 `"const": "50000"` regression, base amount `enum`, Tier 2 extra
+  example, `src/serve/x402.c` runtime tier drift, `x-*` extension, dangling
+  `$ref`, `additionalProperties`, host-path refusal, `llms.txt` S0 draft
+  and route-count facts, `funding.json` plan amount and escaped OI-5
+  address, `.github/FUNDING.yml` comment OI-5 address, and gate fail-closed
+  row/exit checks).
+- S18 is complete. S19 (the public test-network row, Q-S0-38 (a)) is NEXT.
 
 ## 13. Open items
 
@@ -2629,7 +2666,9 @@ The S18a summary (Q-S18-0 (a) to Q-S18-6 (a)):
   address in the repo. S18a: the 5 metadata files hold zero hardcoded `payTo`
   values, zero wallet addresses, and no Base mainnet asset constant
   (`openapi.yaml` names only the built-in Base Sepolia test USDC address of
-  `src/serve/x402.c`).
+  `src/serve/x402.c`). S18b: `build/metatool` enforces OI-5 across all 5
+  metadata files (including JSON-escaped strings and YAML comments) and
+  tests it with `--negative bad-oi5-address`.
 - OI-6 Committee key generation (DKG), with the TFHE keys of Q-S0-23 (a):
   EXTERNAL or a USER step.
 - OI-7 The share of each member of a batch: a pro-rata split multiplies two
