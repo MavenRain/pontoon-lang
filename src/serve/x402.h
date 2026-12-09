@@ -213,5 +213,10 @@ X402Result x402_verify(const char *base_url, const char *payment_json, size_t pa
                        X402Reply *out);
 X402Result x402_settle(const char *base_url, const char *payment_json, size_t payment_len, const X402Offer *offer,
                        X402Reply *out);
+/* Same as x402_settle, and when X402_PAID copies the verbatim facilitator
+   /settle reply JSON body into RAW_DST (with NUL) and sets *RAW_LEN for
+   PAYMENT-RESPONSE encoding (Q-S17-13 (a)). */
+X402Result x402_settle_raw(const char *base_url, const char *payment_json, size_t payment_len, const X402Offer *offer,
+                           X402Reply *out, char *raw_dst, size_t raw_cap, size_t *raw_len);
 
 #endif

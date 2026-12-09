@@ -670,7 +670,8 @@ static int build_endpoint_url(const char *base_url, const char *endpoint, char *
 }
 
 static X402Result x402_call(const char *base_url, const char *endpoint, const char *payment_json, size_t payment_len,
-                            const X402Offer *offer, int is_settle, X402Reply *out) {
+                            const X402Offer *offer, int is_settle, X402Reply *out, char *raw_dst, size_t raw_cap,
+                            size_t *raw_len) {
   static int curl_inited = 0;
   char url[X402_URL_MAX + 32];
   size_t req_cap = X402_HEADER_MAX + 2048;
@@ -682,6 +683,8 @@ static X402Result x402_call(const char *base_url, const char *endpoint, const ch
   CURLcode cc;
   long http_code = 0;
   X402Result res;
+  if (raw_len != NULL) *raw_len = 0;
+  if (raw_dst != NULL && raw_cap > 0) raw_dst[0] = '\0';
   if (out == NULL) {
     return X402_UPSTREAM;
   }
@@ -766,21 +769,37 @@ static X402Result x402_call(const char *base_url, const char *endpoint, const ch
   }
   cb.buf[cb.len] = '\0';
   res = is_settle ? x402_settle_parse(cb.buf, cb.len, out) : x402_verify_parse(cb.buf, cb.len, out);
-  free(cb.buf);
   if (is_settle && res == X402_PAID && strcmp(out->network, offer->network) != 0) {
+    free(cb.buf);
     out->transaction[0] = '\0';
     out->network[0] = '\0';
     return set_reply(out, X402_UPSTREAM, "network");
   }
+  if (is_settle && res == X402_PAID && raw_dst != NULL) {
+    if (cb.len + 1 > raw_cap) {
+      free(cb.buf);
+      out->transaction[0] = '\0';
+      out->network[0] = '\0';
+      return set_reply(out, X402_UPSTREAM, "reply_too_large");
+    }
+    memcpy(raw_dst, cb.buf, cb.len + 1);
+    if (raw_len != NULL) *raw_len = cb.len;
+  }
+  free(cb.buf);
   return res;
 }
 
 X402Result x402_verify(const char *base_url, const char *payment_json, size_t payment_len, const X402Offer *offer,
                        X402Reply *out) {
-  return x402_call(base_url, "/verify", payment_json, payment_len, offer, 0, out);
+  return x402_call(base_url, "/verify", payment_json, payment_len, offer, 0, out, NULL, 0, NULL);
 }
 
 X402Result x402_settle(const char *base_url, const char *payment_json, size_t payment_len, const X402Offer *offer,
                        X402Reply *out) {
-  return x402_call(base_url, "/settle", payment_json, payment_len, offer, 1, out);
+  return x402_call(base_url, "/settle", payment_json, payment_len, offer, 1, out, NULL, 0, NULL);
+}
+
+X402Result x402_settle_raw(const char *base_url, const char *payment_json, size_t payment_len, const X402Offer *offer,
+                           X402Reply *out, char *raw_dst, size_t raw_cap, size_t *raw_len) {
+  return x402_call(base_url, "/settle", payment_json, payment_len, offer, 1, out, raw_dst, raw_cap, raw_len);
 }

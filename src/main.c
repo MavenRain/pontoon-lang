@@ -2,7 +2,9 @@
    Exit 0: ok. Exit 1: the program is refused. Exit 2: usage or IO. */
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "front/check.h"
 #include "front/fmt.h"
@@ -90,6 +92,7 @@ static int usage(FILE *err) {
         "       langc base\n"
         "       langc law ID\n"
         "       langc [--kit] mcp\n"
+        "       langc [--kit] serve [OPTIONS]\n"
         "--kit: the kit mode, the trusted test scope of the kit gate\n", err);
   return 2;
 }
@@ -649,11 +652,43 @@ static int mcp_tool(McpTool tool, const McpArgs *args, FILE *out, FILE *err) {
   return status;
 }
 
+static int run_serve(int kit, int argc, char **argv, Diag *diag) {
+  char path[1024];
+  const char *slash = argv[0] != NULL ? strrchr(argv[0], '/') : NULL;
+  if (slash != NULL) {
+    size_t dlen = (size_t)(slash - argv[0]);
+    if (dlen == 0) dlen = 1;
+    if (dlen + 13 > sizeof path) return diag_fail(diag, "IO", NULL, "langc-serve path too long") + 2;
+    snprintf(path, sizeof path, "%.*s/langc-serve", (int)dlen, argv[0]);
+  } else {
+    snprintf(path, sizeof path, "langc-serve");
+  }
+  char **cargv = malloc((size_t)(argc + 2) * sizeof *cargv);
+  if (cargv == NULL) return diag_fail(diag, "OOM", NULL, "no memory for serve arguments") + 2;
+  int n = 0;
+  cargv[n++] = path;
+  if (kit) cargv[n++] = (char *)"--kit";
+  for (int i = 2 + kit; i < argc; i++) cargv[n++] = argv[i];
+  cargv[n] = NULL;
+  if (slash != NULL) {
+    execv(path, cargv);
+  } else {
+    execvp(path, cargv);
+  }
+  free(cargv);
+  return diag_fail(diag, "IO", NULL, "cannot run %s", path) + 2;
+}
+
 int main(int argc, char **argv) {
   Diag diag;
   diag_init(&diag);
   Options opt;
   int kit = argc > 1 && strcmp(argv[1], "--kit") == 0;
+  if (argc > 1 + kit && strcmp(argv[1 + kit], "serve") == 0) {
+    int rc = run_serve(kit, argc, argv, &diag);
+    if (diag.set) diag_print(&diag, stderr);
+    return rc;
+  }
   if (!parse_options(argc - kit, argv + kit, &opt, &diag)) {
     diag_print(&diag, stderr);
     return usage(stderr);

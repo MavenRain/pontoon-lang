@@ -2293,7 +2293,7 @@ echo "skill negatives: $neg of 5"
 status=0
 build/servetool --unit >"$tmp/serve.unit" 2>&1 || status=$?
 cat "$tmp/serve.unit"
-if [ "$status" -ne 0 ] || ! rg -q -x -F 'serve unit: 6 of 6' "$tmp/serve.unit"; then
+if [ "$status" -ne 0 ] || ! rg -q -x -F 'serve unit: 10 of 10' "$tmp/serve.unit"; then
   echo "FAIL serve unit: build/servetool --unit exit $status"
   fail=$((fail + 1))
 fi

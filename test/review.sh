@@ -208,4 +208,28 @@ if ! rg -q 'curl_easy_perform' src/serve/x402.c; then
   echo 'FAIL review: the g3 pattern has no known match in src/serve/x402.c' >&2
   exit 1
 fi
+# S17b1 (Q-S17-1 (a)): build/langc-serve link guards.
+# g1: the SERVE, SERVE_MCP_CLOSURE and SERVE_BIN lists and the
+# build/langc-serve rule have no src/main.c, crypto, seal worker or pontoond
+# input.
+smk=$(awk '/^[[:space:]]*#/ { next } /^(SERVE|SERVE_MCP_CLOSURE|SERVE_BIN)[[:space:]]*[:+?]?=/ { print; next } /^build\/langc-serve[[:space:]]*:/ { in_s=1; print; next } in_s && /^\t/ { print; next } { in_s=0 }' Makefile)
+if ! printf '%s\n' "$smk" | rg -q '^build/langc-serve[[:space:]]*:'; then
+  echo 'FAIL review: no build/langc-serve rule in Makefile' >&2
+  exit 1
+fi
+if printf '%s\n' "$smk" | rg -q -i 'src/pontoond|src/crypto|sealworker|tfhe|poseidon|src/main\.c|\$\((SRC|TARGET|CRYPTO[A-Z_]*|PONTOOND[A-Z_]*|SEAL_WORKER|T3_TOOL)\)'; then
+  echo 'FAIL review: Makefile links src/main.c, a crypto unit, the seal worker or pontoond into langc-serve' >&2
+  exit 1
+fi
+# g2: build/langc-serve has the libcurl client and no crypto, seal worker or
+# pontoond symbol.
+ssyms=$(nm build/langc-serve | awk '!(NF >= 3 && $2 == "a")')
+if ! printf '%s\n' "$ssyms" | rg -q 'curl_easy'; then
+  echo 'FAIL review: no curl_easy symbol in build/langc-serve' >&2
+  exit 1
+fi
+if printf '%s\n' "$ssyms" | rg -q -i 'sealworker|seal_worker|tfhe_|poseidon_|pontoond'; then
+  echo 'FAIL review: crypto, seal worker or pontoond symbol found in build/langc-serve' >&2
+  exit 1
+fi
 echo 'review regressions: passed'

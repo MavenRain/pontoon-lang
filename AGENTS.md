@@ -1,6 +1,6 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S17a2 (`docs/PLAN.md` section 12; S17b is next). `langc`
+pontoon-lang is at S17b1 (`docs/PLAN.md` section 12; S17b2 is next). `langc`
 checks and evaluates the domain types and the operations of `design/DESIGN.md`,
 lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm`, the 19 WRK party
 entries of `domain/wrk.lang` to `wrk.wasm` and the 8 sealed-settlement entries
@@ -103,7 +103,11 @@ sibling languages for other jobs.
   client (`x402_verify`, `x402_settle`) against the stub on a loopback
   port. `build/servetool --prices build/pontoond T1.wasm test/serve` runs
   the governed price loader (`src/serve/prices.{h,c}`) on the 4 logs of
-  `test/serve/` (S17a2). Only `build/servetool` links libcurl.
+  `test/serve/` (S17a2).
+- `build/langc-serve` (`src/serve/{serve,http,child}.{h,c}`, S17b1): the
+  HTTP server of `langc serve`. `langc serve` starts it with `execv`. It
+  runs each tool as a child `langc mcp` process. Only `build/servetool`
+  and `build/langc-serve` link libcurl.
 - `docs/host/README.md` section "CLI" gives the codes and the JSON keys.
   `docs/MCP.md` specifies `langc mcp`, its 11 tools, errors, and limits.
   `skills/pontoon-lang/SKILL.md` is the Agent Skill: 5 graded examples with
@@ -111,9 +115,9 @@ sibling languages for other jobs.
 
 ## Tools for agents (planned)
 
-- `langc serve`: the same tools over HTTP behind x402 (S17b; the S17a1
-  wire layer and the S17a2 facilitator client and price loader are in
-  `src/serve/`).
+- `langc serve`: the same tools over HTTP behind x402. S17b1 has the
+  server (`build/langc-serve`); the integration gate rows and
+  `docs/SERVE.md` come with S17b2.
 
 ## Funding
 

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -20,12 +21,14 @@
 
 #include "jsonin.h"
 #include "serve/b64.h"
+#include "serve/child.h"
+#include "serve/http.h"
 #include "serve/prices.h"
 #include "serve/x402.h"
 
 #define TOOL_ARENA_BYTES ((size_t)8 << 20)
 #define TOOL_URL "http://127.0.0.1:8402/v1/tools/build"
-#define UNIT_CHECKS 6
+#define UNIT_CHECKS 10
 
 /* NEED records a condition that is false in the check that contains it. */
 #define NEED(cond)                                  \
@@ -594,6 +597,131 @@ static int unit_reply_parsers(void) {
   return ok;
 }
 
+/* ---- checks 7..10: HTTP parser, JSON normalizer, count log and binary lookup (S17b1) ---- */
+
+static int unit_normalize_json(void) {
+  int ok = 1;
+  char a[] = "{\r\n  \"a\": 1,\n  \"b\": \"ok\"\r\n}";
+  char b[] = "{\"a\":\"bad\nline\"}";
+  char c[] = "  \t\r\n ";
+  char d[] = {'{', '\0', '}'};
+  NEED(serve_normalize_json(a, sizeof a - 1) == 1);
+  NEED(strchr(a, '\r') == NULL && strchr(a, '\n') == NULL);
+  {
+    Doc doc;
+    doc_open(&doc, a, sizeof a - 1);
+    NEED(doc.ok && json_str_is(&doc.root, "b", "ok"));
+    doc_close(&doc);
+  }
+  NEED(serve_normalize_json(b, sizeof b - 1) == 1);
+  NEED(memchr(b, '\x01', sizeof b - 1) != NULL);
+  {
+    Doc doc;
+    doc_open(&doc, b, sizeof b - 1);
+    NEED(!doc.ok);
+    doc_close(&doc);
+  }
+  NEED(serve_normalize_json(c, sizeof c - 1) == 0);
+  NEED(serve_normalize_json(d, sizeof d) == 0);
+  NEED(serve_normalize_json(a, 0) == 0);
+  return ok;
+}
+
+static int unit_http_parse_head(void) {
+  static const char good[] =
+    "POST /v1/tools/check HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json; charset=utf-8\r\n"
+    "Content-Length: 2\r\nPayment-Signature: abc\r\n\r\n";
+  static const char dup_sig[] =
+    "POST /v1/tools/check HTTP/1.1\r\nPAYMENT-SIGNATURE: a\r\npayment-signature: b\r\n\r\n";
+  static const char bad_ver[] = "GET /health HTTP/2.0\r\n\r\n";
+  static const char bad_dot[] = "GET /v1/../health HTTP/1.1\r\n\r\n";
+  static const char bad_q[] = "GET /health?x=1 HTTP/1.1\r\n\r\n";
+  static const char dup_cl[] = "POST /mcp HTTP/1.1\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n";
+  static const char fold[] = "GET /health HTTP/1.1\r\n Host: x\r\n\r\n";
+  char many[4096];
+  size_t pos = 0;
+  ServeHead h;
+  int ok = 1;
+  NEED(serve_http_parse_head(good, sizeof good - 1, &h) == 0);
+  NEED(strcmp(h.method, "POST") == 0 && strcmp(h.target, "/v1/tools/check") == 0);
+  NEED(h.has_len && h.content_len == 2 && serve_http_type_is_json(&h));
+  NEED(h.sig != NULL && h.sig_len == 3 && memcmp(h.sig, "abc", 3) == 0);
+  NEED(serve_http_parse_head(dup_sig, sizeof dup_sig - 1, &h) == 400);
+  NEED(serve_http_parse_head(bad_ver, sizeof bad_ver - 1, &h) == 505);
+  NEED(serve_http_parse_head(bad_dot, sizeof bad_dot - 1, &h) == 400);
+  NEED(serve_http_parse_head(bad_q, sizeof bad_q - 1, &h) == 400);
+  NEED(serve_http_parse_head(dup_cl, sizeof dup_cl - 1, &h) == 400);
+  NEED(serve_http_parse_head(fold, sizeof fold - 1, &h) == 400);
+  pos += (size_t)snprintf(many + pos, sizeof many - pos, "GET /health HTTP/1.1\r\n");
+  for (int i = 0; i < SERVE_HEADER_COUNT_MAX + 1; i++) {
+    pos += (size_t)snprintf(many + pos, sizeof many - pos, "X-H-%d: v\r\n", i);
+  }
+  pos += (size_t)snprintf(many + pos, sizeof many - pos, "\r\n");
+  NEED(serve_http_parse_head(many, pos, &h) == 431);
+  NEED(strcmp(serve_http_reason(200), "OK") == 0 && strcmp(serve_http_reason(402), "Payment Required") == 0 &&
+       strcmp(serve_http_reason(503), "Service Unavailable") == 0 &&
+       strcmp(serve_http_reason(599), "Internal Server Error") == 0);
+  return ok;
+}
+
+static int unit_count_line(void) {
+  static const char want[] =
+    "1\tGET\t/health\t-\t200\tfree\t0\n"
+    "2\tPOST\t/v1/tools/t2\tt2\t200\tsettled\t20\n";
+  char *buf = NULL;
+  size_t len = 0;
+  FILE *mem = open_memstream(&buf, &len);
+  int ok = mem != NULL;
+  if (mem != NULL) {
+    NEED(serve_count_line(mem, 1, "GET", "/health", "-", 200, "free", 0));
+    NEED(serve_count_line(mem, 2, "POST", "/v1/tools/t2", "t2", 200, "settled", 20));
+    NEED(fclose(mem) == 0);
+    NEED(len == sizeof want - 1 && memcmp(buf, want, len) == 0);
+  }
+  free(buf);
+  return ok;
+}
+
+static int unit_sibling_path(void) {
+  char dir[SERVE_WORKDIR_MAX];
+  char binary[SERVE_WORKDIR_MAX + 32];
+  char want[SERVE_WORKDIR_MAX + 32];
+  char got[SERVE_WORKDIR_MAX + 32];
+  char cwd[4096];
+  const char *old_path = getenv("PATH");
+  char *saved_path = old_path != NULL ? strdup(old_path) : NULL;
+  int ok = 1;
+  if ((old_path != NULL && saved_path == NULL) || getcwd(cwd, sizeof cwd) == NULL ||
+      !serve_workdir_make("/tmp", dir, sizeof dir)) {
+    free(saved_path);
+    return 0;
+  }
+  snprintf(binary, sizeof binary, "%s/runner", dir);
+  snprintf(want, sizeof want, "%s/langc", dir);
+  int fd = open(binary, O_WRONLY | O_CREAT | O_EXCL, 0700);
+  NEED(fd >= 0);
+  if (fd >= 0) NEED(close(fd) == 0);
+  NEED(serve_sibling_path(binary, "langc", got, sizeof got) && strcmp(got, want) == 0);
+  NEED(!serve_sibling_path(binary, "langc", got, 4));
+  NEED(setenv("PATH", dir, 1) == 0);
+  NEED(serve_sibling_path("runner", "langc", got, sizeof got) && strcmp(got, want) == 0);
+  NEED(chmod(binary, 0600) == 0);
+  NEED(!serve_sibling_path("runner", "langc", got, sizeof got));
+  NEED(chmod(binary, 0700) == 0);
+  NEED(setenv("PATH", "", 1) == 0);
+  if (chdir(dir) == 0) {
+    NEED(serve_sibling_path("runner", "langc", got, sizeof got) && strcmp(got, "./langc") == 0);
+    NEED(chdir(cwd) == 0);
+  } else {
+    ok = 0;
+  }
+  NEED((saved_path != NULL ? setenv("PATH", saved_path, 1) : unsetenv("PATH")) == 0);
+  free(saved_path);
+  NEED(unlink(binary) == 0);
+  NEED(rmdir(dir) == 0);
+  return ok;
+}
+
 static int check_report(const char *name, int ok) {
   printf("%s %s\n", ok ? "ok  " : "FAIL", name);
   return ok ? 1 : 0;
@@ -607,6 +735,10 @@ static int run_unit(void) {
   passed += check_report("unit_payment_check", unit_payment_check());
   passed += check_report("unit_header_select", unit_header_select());
   passed += check_report("unit_reply_parsers", unit_reply_parsers());
+  passed += check_report("unit_normalize_json", unit_normalize_json());
+  passed += check_report("unit_http_parse_head", unit_http_parse_head());
+  passed += check_report("unit_count_line", unit_count_line());
+  passed += check_report("unit_sibling_path", unit_sibling_path());
   printf("serve unit: %d of %d\n", passed, UNIT_CHECKS);
   return passed == UNIT_CHECKS ? 0 : 1;
 }
@@ -1040,10 +1172,20 @@ static int run_stub(const char *stub_bin) {
   NEED(check_stats(sp.port, 2, 0, 0));
   passed += check_report("stub_verify_readonly", ok);
 
-  /* 3. settle succeeds with tx hash and matching network */
+  /* 3. settle succeeds with tx hash, matching network and raw settle JSON */
   ok = 1;
-  NEED(x402_settle(sp.url, pjson, plen, &offer, &rep) == X402_PAID && rep.result == X402_PAID &&
-       is_tx_hex64(rep.transaction) && strcmp(rep.network, offer.network) == 0 && rep.reason[0] == '\0');
+  {
+    char raw[1024];
+    size_t raw_len = 0;
+    Doc doc;
+    NEED(x402_settle_raw(sp.url, pjson, plen, &offer, &rep, raw, sizeof raw, &raw_len) == X402_PAID &&
+         rep.result == X402_PAID && is_tx_hex64(rep.transaction) && strcmp(rep.network, offer.network) == 0 &&
+         rep.reason[0] == '\0' && raw_len > 0);
+    doc_open(&doc, raw, raw_len);
+    NEED(doc.ok && json_str_is(&doc.root, "transaction", rep.transaction) &&
+         json_str_is(&doc.root, "network", offer.network));
+    doc_close(&doc);
+  }
   NEED(check_stats(sp.port, 2, 1, 1));
   passed += check_report("stub_settle_ok", ok);
 

@@ -2515,6 +2515,28 @@ The S17a2 summary (Q-S17-3 (a), Q-S17-4 (a), Q-S17-10, split ruling s4-cap (a)):
   stay unchanged. S17b (`langc serve` HTTP server and `docs/SERVE.md`) is
   NEXT.
 
+The S17b1 summary (Q-S17-1 (a), Q-S17-11 (a) to Q-S17-15 (a)):
+- Base: HEAD `034cd76` (S17a2); the S17a2 close gate is PASS (3,823 s,
+  3,163 guard samples, peak RSS 2,355,344 KB, 0 failures).
+- `build/langc-serve` (`src/serve/{serve,http,child}.{h,c}`) is the HTTP
+  server of `langc serve`. It is a separate binary: `src/main.c` has only
+  one `serve` row, which starts it with `execv`. The server runs each tool
+  as a child `langc mcp` process, thus `src/mcp.c` and the `langc` guards
+  stay unchanged.
+- Limits: an 8 MiB reply cap, with output files as Base64 in
+  `result.files` (Q-S17-11 (a)), and `--tool-timeout` from 1 to 300 s,
+  default 30 s (Q-S17-12 (a)). `x402_settle_raw` gives the
+  `PAYMENT-RESPONSE` value with no change (Q-S17-13 (a)). A `path`, `out`,
+  or `out_dir` key is refused at no cost: JSON-RPC `-32602` on `/mcp` and
+  HTTP 400 on `/v1/tools/*` (Q-S17-14 (a)).
+- Gate row: `serve unit: 10 of 10` (4 new checks for the HTTP layer, the
+  argument normalization, the count log, and sibling binary lookup through
+  `PATH`). Review guards g1 (Makefile
+  inputs) and g2 (`nm build/langc-serve`) keep `src/main.c`, the crypto
+  layer, the seal worker, and pontoond out of `build/langc-serve`.
+- Split (Q-S17-15 (a)): S17b2 (the `--integration` and `--negative` gate
+  rows, `docs/SERVE.md`, and the mutant run) is NEXT.
+
 ## 13. Open items
 
 - OI-1 CLOSED (S17a1, Q-S17-3 (a), Q-S17-9 (a)). Checked against the x402
