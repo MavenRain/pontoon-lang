@@ -106,7 +106,10 @@ The plan is `docs/PLAN.md`.
 `docs/host/README.md` section "CLI" gives the codes, the JSON keys and the
 exit status. `docs/MCP.md` specifies `langc mcp`, its 11 tools, reply shapes,
 error codes and limits. `docs/SERVE.md` specifies `langc serve`, its routes,
-the x402 payment flow and the count log. `server.json`, `openapi.yaml`,
+the x402 payment flow, the count log, and the fail-closed `make check-testnet`
+public test-network row (S19; tested offline in `make check` via
+`build/servetool --testnet-selftest`; no live run is planned under
+Q-S19-2 (c)). `server.json`, `openapi.yaml`,
 `llms.txt`, `funding.json`, and `.github/FUNDING.yml` provide discovery and
 funding metadata (S18), verified offline by `build/metatool`.
 `skills/pontoon-lang/SKILL.md` is the Agent Skill

@@ -247,9 +247,152 @@ harnesses:
 - `build/servetool --negative KIND` (`bad-402`, `bad-replay`, `bad-path`)
   must exit 1 with its matching `FAIL: serve negative KIND: ...` diagnostic.
   The gate checks all three controls and prints `serve negatives: 3 of 3`.
+- `build/servetool --testnet-selftest SERVE LANGC PONTOOND X402STUB T1.wasm FIXTURES COUNT_LOG`
+  runs the 4 checks of the public test-network row with `build/x402stub` as
+  the facilitator and prints 6 offline rows: `serve testnet selftest: 4 of 4`,
+  `serve testnet stub stats: 1 of 1`, `serve testnet count log: 1 of 1`,
+  `serve testnet stop rule: 1 of 1`, `serve testnet guards: 37 of 37`,
+  `serve testnet redaction: 1 of 1`. It reads no environment variable.
+- `build/servetool --testnet SERVE LANGC PONTOOND T1.wasm PRICE_LOG COUNT_LOG`
+  is the public test-network row (`make check-testnet`, below). The gate runs
+  it only with the 3 environment inputs unset, where it must stop before the
+  first request (`serve testnet absent input: 1 of 1`).
+- `build/servetool --negative KIND` (S19 kinds: `testnet-mainnet`,
+  `testnet-overcap`, `testnet-replay`, `testnet-leak`) must exit 1 with its
+  matching `FAIL: serve negative KIND: ...` diagnostic. The gate checks all
+  four controls and prints `serve testnet negatives: 4 of 4`.
+
+`make check` and `test/gate.sh` stay fully offline: zero requests leave
+`127.0.0.1`.
 
 Review guards in `test/review.sh`: `:157`/`:161` keep network, libcurl and
 `pontoond` out of `build/langc`; `g1`/`g2` keep crypto and `pontoond` out of
 `build/langc-serve` and require `curl_easy`; `g3` limits sockets and `curl_`
 to the allow list; `g4` pins the 40-hex literal count to `1`; `g5` bans
 `default:` arms across `src/serve`, `test/servetool.c` and `test/x402stub.c`.
+
+## The public test-network row
+
+`make check-testnet` builds `build/t1-testnet.wasm` from `domain/t1.lang` and
+runs `build/servetool --testnet` against `test/serve/prices-genesis.log` and
+`build/testnet-count.tsv` (S19, Q-S19-1 (a), Q-S19-3 (a)). It is the only test
+target that sends requests to a public facilitator on `base-sepolia`. It is
+not a part of `make check`. It fails closed when any input or the network is
+absent. The repository has no default for these inputs (OI-5).
+
+| Variable | Rule |
+|---|---|
+| `PONTOON_PAY_TO` | Required. Receiver address (`0x` and 40 hex digits, `x402_address_ok`). Passed to `langc-serve` as `--pay-to`. |
+| `PONTOON_FACILITATOR_URL` | Required. `http://` or `https://` base URL (`x402_facilitator_url_ok`). Passed to `langc-serve` as `--facilitator`. |
+| `PONTOON_TESTNET_PAYMENT` | Required. One externally signed `PAYMENT-SIGNATURE` value (see `The payment value`). |
+
+`src/serve/x402.c` uses libcurl directly for `http://` and `https://`, so no
+local TLS proxy is needed for HTTPS facilitators. However, `src/serve/x402.c`
+sends only the `Content-Type: application/json` request header and sends no
+`Authorization` header. A facilitator that needs an API key (for example, the
+CDP facilitator) needs a code change in `src/serve/x402.c` (or an external
+local proxy that adds the header).
+
+Before the first request, `build/servetool --testnet` runs 21 input checks:
+each of the 3 environment variables is present and non-empty; `PONTOON_PAY_TO`
+passes `x402_address_ok`; `PONTOON_FACILITATOR_URL` passes
+`x402_facilitator_url_ok`; the network is locked to `base-sepolia`
+(`eip155:84532`) and mainnet (`eip155:8453`) is refused; `pontoond replay`
+loads the governed prices from `T1.wasm` and `PRICE_LOG` and the governed
+offer amount of `list-base` is at most `10000` atomic units (1 cent, spend
+cap); `PONTOON_TESTNET_PAYMENT` is at most `X402_HEADER_MAX` bytes, decodes as
+Base64 JSON, passes `x402_payment_check` against the governed offer, and
+matches the EIP-3009 fields (`authorization.to == PONTOON_PAY_TO`, valid
+`authorization.from != PONTOON_PAY_TO`, `authorization.value <= 10000` equal
+to the offer amount, `validAfter <= now`, `validBefore >= now + 60`, 32-byte
+hex `nonce`, and 65-byte or longer hex `signature`). If any check fails, the
+tool sends 0 requests, writes no count log, prints
+`FAIL: serve testnet: TEXT` on stderr and `serve testnet: 0 of 4` on stdout,
+and exits 1.
+
+### The 4 checks
+
+The tool starts `build/langc-serve` with `--network base-sepolia`, `--port 0`,
+`--max-requests 4`, `--price-module T1.wasm`, and `--price-log PRICE_LOG`,
+then sends 4 requests to `POST /v1/tools/list-base` (the cheapest governed
+tool, Tier 1) with body `{}`.
+
+| Check | Request | Pass condition | Spend |
+|---|---|---|---|
+| 1 `unpaid 402` | No `PAYMENT-SIGNATURE` header | HTTP 402 with `Cache-Control: no-store` and one `accepts` item: `exact`, `eip155:84532`, governed amount `10000` (`<= 10000` cap), Base Sepolia test USDC asset, and `payTo == PONTOON_PAY_TO` | 0 |
+| 2 `verify refusal` | Valid offer header with a bogus signature from a different signer | HTTP 402 with an error text that is not a local `x402_payment_check` fault (proving the request reached `/verify` at the facilitator and was refused there) | 0 |
+| 3 `paid call` | `PONTOON_TESTNET_PAYMENT` | HTTP 200 with the `list-base` tool output (`isError: false`, `Amount` present) and a `PAYMENT-RESPONSE` receipt (`success: true`, `network: "eip155:84532"`, 32-byte hex `transaction`) | `10000` (1 cent) |
+| 4 `replay refusal` | Same `PONTOON_TESTNET_PAYMENT` again | HTTP 402 refusal and no tool output | 0 |
+
+The spend cap for one run is `10000` atomic units (1 cent, 0.01 test USDC).
+The first failed check stops the sequence and every later check prints
+`not run`. Check 3 runs only after checks 1 and 2 pass, so an unreachable
+facilitator or wrong configuration costs 0. The tool sends each request once.
+
+The count log must have 4 rows for `POST /v1/tools/list-base` (`list-base`)
+with states `challenge`, `verify_fail`, `settled`, and `verify_fail` or
+`settle_fail`, and cents `0`, `0`, `1`, and `0` (zero addresses, zero headers,
+zero hex runs).
+
+### The payment value
+
+`PONTOON_TESTNET_PAYMENT` is the RFC 4648 Base64 encoding (with `=` padding,
+single line) of this JSON object:
+
+```text
+{"x402Version":2,"accepted":A,"payload":{"signature":"SIG","authorization":{"from":"PAYER","to":"PAY_TO","value":"10000","validAfter":"0","validBefore":"T1","nonce":"NONCE"}}}
+```
+
+- `A` is the `accepts[0]` object from the `402` challenge (check 1), byte for
+  byte.
+- `SIG` is the EIP-712 signature of
+  `TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)`
+  for domain `name` `"USDC"`, `version` `"2"`, `chainId` `84532`, and
+  `verifyingContract` equal to the `base-sepolia` test USDC asset in
+  `x402 payment flow`.
+- `T1` is the signing time plus 600 (decimal Unix seconds). `NONCE` is `0x`
+  and 64 random hex digits. `PAYER` holds at least `10000` atomic units of
+  test USDC and is not `PAY_TO`.
+- Sign outside the repository with a keystore tool. Never write a private key,
+  API key, or signed payment payload to the repository, a log, or a terminal.
+- One payment is valid for one run. A run that fails after check 3 needs a new
+  signed payment.
+
+### Output and exit codes
+
+On a full pass, stdout has these 6 rows and stderr is empty:
+
+```text
+serve testnet check 1 unpaid 402: ok
+serve testnet check 2 verify refusal: ok
+serve testnet check 3 paid call: ok tx_format=ok amount=10000
+serve testnet check 4 replay refusal: ok refused_at=verify
+serve testnet count log: 1 of 1
+serve testnet: 4 of 4
+```
+
+`refused_at` is `verify` or `settle`. A failed check prints
+`serve testnet check N NAME: FAIL` on stdout and `FAIL: serve testnet: NAME`
+on stderr.
+
+Output is pass and fail rows only. The tool never prints the payment value,
+payer, `payTo`, signature, `PAYMENT-RESPONSE` receipt, transaction hash,
+facilitator URL, request body, or reply body. It checks the transaction hash
+in memory and prints `tx_format=ok`. If any line matches a secret, `0x`, or 16
+or more contiguous hex digits, the tool replaces the line with
+`FAIL: serve testnet: redaction` and fails the run.
+
+| Exit code | Condition |
+|---|---|
+| 0 | `serve testnet: 4 of 4`, `serve testnet count log: 1 of 1`, and zero redaction faults |
+| 1 | Any input check, live check, count log check, or redaction check failed |
+| 2 | Usage error |
+
+### The recorded run
+
+No live run is recorded and no live run is planned (Q-S19-2 (c),
+`docs/PLAN.md`, section 12). S19 closes with the offline rows only:
+`make check` runs the 4 checks against `build/x402stub`
+(`serve testnet selftest: 4 of 4`). An operator can do the live run with the
+operator's own inputs: the subsections above give the environment variables,
+the payment value, the output and the exit codes.

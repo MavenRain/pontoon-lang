@@ -237,6 +237,11 @@ Status: S16b DONE (2026-12-07): the Agent Skill and its driver (`skills/pontoon-
 | 2026-12-08 | Q-S18-5 (a): Write `llms.txt` v2.1 with repository-relative links, 3 H2 sections, and links to finished files only (no S0 drafts). Edits: sections 9, 12. | USER, S18 |
 | 2026-12-08 | Q-S18-6 (a): Split S18 into two commits below the 2,900-line cap, each with its own close gate: S18a (the 5 metadata files and docs rows) and S18b (`test/metatool.c` / `build/metatool`, `Makefile` wiring, `meta` gate rows, and mutants). Edits: section 12. | USER, S18 |
 | 2026-12-09 | Q-S18b-s3-1 (a): Accept `e5d6726` (S18a, tree `a94acf4e`) as the S18b base. In `openapi.yaml`, each tier 402 `amount` uses `examples` (count 1, genesis default) with no `const`, and the base `PaymentRequirements.properties.amount` uses pattern `^([1-9]|1[0-9]|20)0000$` with no `enum` or `const`. Edits: section 12. | USER, S18b |
+| 2026-12-09 | Q-S19-0 (a): Accept `d981f5d` (S18b, tree `655bc38e`, equal to the staged tree and `origin/main`) as the S19 base. Edits: section 12. | USER, S19 |
+| 2026-12-09 | Q-S19-1 (a): Add a new fail-closed `make check-testnet` target for the public `base-sepolia` row. Keep `make check` and `test/gate.sh` 100% offline with 8 offline `serve testnet` rows (self-test against `build/x402stub`, absent-input refusal, and 4 negative controls). Edits: sections 10, 12, `docs/SERVE.md`. | USER, S19 |
+| 2026-12-09 | Q-S19-2 (c): Withdraw the live run now (no S19b slice; 0 live network requests). Record in `docs/PLAN.md` and `docs/SERVE.md` that no live run is planned and that an operator can run `make check-testnet` with the operator's own inputs. Edits: sections 10, 12, `docs/SERVE.md`. | USER, S19 |
+| 2026-12-09 | Q-S19-3 (a): Read 3 environment inputs (`PONTOON_PAY_TO`, `PONTOON_FACILITATOR_URL`, `PONTOON_TESTNET_PAYMENT`, an externally signed `PAYMENT-SIGNATURE` value). Enforce a 10000 atomic unit (1 cent) spend cap on the cheapest governed tool (`list-base`). Output pass and fail rows only: never print the header value, payer, `payTo`, signature, receipt, tx hash, facilitator URL, or reply body. Edits: section 12, 13 (OI-5), `docs/SERVE.md`. | USER, S19 |
+| 2026-12-09 | Q-S19-4 (a): Land S19 as one commit below the 2,900-line diff cap (`test/servetool.c`, `test/gate.sh`, `Makefile`, `docs/SERVE.md`, `docs/PLAN.md`, `AGENTS.md`, `README.md`), official `make -B` mutants, and one close gate. Edits: section 12. | USER, S19 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1873,7 +1878,7 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S16b | `skills/pontoon-lang/SKILL.md`, 5 graded examples (`examples/skill/g1..g5-*.lang`, `kit.txt`), `build/skilltool` (`test/skilltool.c`) and 3 negative fixtures (Q-S16-5 (a), Q-S16-6 (a)); 4 gate count lines (`skill negatives: 4 of 4`); 12 of 13 `make -B` mutant rows KILLED, OI-39 OPEN | DONE |
 | S17 | `langc serve` and x402 with the C stub facilitator: S17a1 (x402 version 2 wire layer), S17a2 (facilitator client and governed price loader), S17b1 (`build/langc-serve`), S17b2 (integration and negative gate rows, `docs/SERVE.md`); Q-S17-1 to Q-S17-15 | DONE |
 | S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` (Q-S18-0 to Q-S18-6 (a), Q-S18b-s3-1 (a)): S18a (the 5 metadata files, offline schema cross-check PASS, OI-2 and OI-3 CLOSED) and S18b (`test/metatool.c` / `build/metatool`, `Makefile` wiring, 6 `meta` gate rows, 18 of 18 `make -B` mutants KILLED) | DONE |
-| S19 | The public test-network row (Q-S0-38 (a)) | |
+| S19 | The public test-network row (Q-S0-38 (a), Q-S19-0 to Q-S19-4 (a), Q-S19-2 (c)): `build/servetool --testnet` and fail-closed `make check-testnet` (4 live checks on `POST /v1/tools/list-base` over direct libcurl HTTPS on `base-sepolia` only, governed spend cap 10000 atomic units / 1 cent via `pontoond replay`, 21 preflight input checks, pass/fail rows only with redaction); `build/servetool --testnet-selftest` against `build/x402stub`, 4 new `--negative` kinds (`testnet-mainnet`, `testnet-overcap`, `testnet-replay`, `testnet-leak`), and 8 offline `serve testnet` rows in `test/gate.sh`; 14 of 14 `make -B` mutants KILLED; live run WITHDRAWN now (no S19b; operator-only, `docs/SERVE.md`); zero edits under `src/` | DONE |
 | S20 | Token comparison against Python and Rust | |
 | S21 | README and AGENTS final, the demo, candidate milestones, the R2 gate row | |
 | S22 | Close | |
@@ -2643,7 +2648,19 @@ The S18b summary (Q-S18-6 (a), Q-S18b-s3-1 (a)):
   and route-count facts, `funding.json` plan amount and escaped OI-5
   address, `.github/FUNDING.yml` comment OI-5 address, and gate fail-closed
   row/exit checks).
-- S18 is complete. S19 (the public test-network row, Q-S0-38 (a)) is NEXT.
+- S18 is complete.
+
+The S19 summary (Q-S19-0 to Q-S19-4 (a), Q-S19-2 (c)):
+- Base: HEAD `d981f5d` (S18b; tree `655bc38e`, Q-S19-0 (a)). Zero edits under `src/`, `domain/`, `skills/`, or the S18 metadata files.
+- `test/servetool.c`:
+  - `--testnet SERVE LANGC PONTOOND T1.wasm PRICE_LOG COUNT_LOG`: reads `PONTOON_PAY_TO`, `PONTOON_FACILITATOR_URL`, `PONTOON_TESTNET_PAYMENT`; runs 21 preflight checks before the first request (presence, `x402_address_ok`, `x402_facilitator_url_ok`, fixed `base-sepolia` / `eip155:84532` network lock, governed offer price `<= 10000` atomic via `pontoond replay`, `X402_HEADER_MAX`, Base64 JSON + `x402_payment_check`, EIP-3009 authorization fields, signature length); runs 4 checks on `POST /v1/tools/list-base` (`unpaid 402`, `verify refusal`, `paid call`, `replay refusal`) with stop-on-first-failure, count-log check (`cents` `0, 0, 1, 0`), and redaction guard (`FAIL: serve testnet: redaction`).
+  - `--testnet-selftest SERVE LANGC PONTOOND X402STUB T1.wasm FIXTURES COUNT_LOG`: runs the same code path against `build/x402stub`, plus stub stats (`3, 1, 1`), stop rule against a closed loopback port, 37 guard checks (including live `prices-amend.log` overcap and `prices-bad.log` refusal), and output redaction check.
+  - 4 new `--negative` kinds (`testnet-mainnet`, `testnet-overcap`, `testnet-replay`, `testnet-leak`). Zero `default:` arms (`g5`), 40-hex literal count stays 1 (`g4`), 0 Clang `-Wextra -Wswitch-enum -Werror` diagnostics.
+- `Makefile`: `.PHONY` fail-closed `check-testnet` target building `build/t1-testnet.wasm` and running `build/servetool --testnet`. Not in `make check`.
+- `test/gate.sh`: 8 offline `serve testnet` rows (`serve testnet selftest: 4 of 4`, `serve testnet stub stats: 1 of 1`, `serve testnet count log: 1 of 1`, `serve testnet stop rule: 1 of 1`, `serve testnet guards: 37 of 37`, `serve testnet redaction: 1 of 1`, `serve testnet absent input: 1 of 1`, `serve testnet negatives: 4 of 4`).
+- `docs/SERVE.md`, `AGENTS.md`, `README.md`: document `make check-testnet`, the 3 inputs, the 1 cent cap, direct libcurl HTTPS with no `Authorization` header, the payment value shape, redaction, and the withdrawn live run (Q-S19-2 (c): no live run is planned; no S19b; an operator can run it with the operator's own inputs).
+- Mutants M01 to M14: 14 of 14 `make -B` rows KILLED against the extracted `test/gate.sh` S19 block and fail-closed `make check-testnet` check, 0 bad restores (sha256 verified), covering governed and authorization spend caps, network lock, every input check class (`pay_to`, facilitator URL, `X402_HEADER_MAX`, `x402_payment_check`, `validBefore`, signature length), redaction (payment value printed and guard disabled), self-test pass path, `testnet-replay`, and fail-closed `check-testnet`.
+- S19 is complete (0 live network requests; live run withdrawn under Q-S19-2 (c)). S20 (token comparison against Python and Rust) is NEXT.
 
 ## 13. Open items
 
@@ -2668,7 +2685,10 @@ The S18b summary (Q-S18-6 (a), Q-S18b-s3-1 (a)):
   (`openapi.yaml` names only the built-in Base Sepolia test USDC address of
   `src/serve/x402.c`). S18b: `build/metatool` enforces OI-5 across all 5
   metadata files (including JSON-escaped strings and YAML comments) and
-  tests it with `--negative bad-oi5-address`.
+  tests it with `--negative bad-oi5-address`. S19: `make check-testnet` reads
+  `PONTOON_PAY_TO`, `PONTOON_FACILITATOR_URL`, and `PONTOON_TESTNET_PAYMENT`
+  from the environment at run time; the repository has no default and stores
+  zero secrets.
 - OI-6 Committee key generation (DKG), with the TFHE keys of Q-S0-23 (a):
   EXTERNAL or a USER step.
 - OI-7 The share of each member of a batch: a pro-rata split multiplies two

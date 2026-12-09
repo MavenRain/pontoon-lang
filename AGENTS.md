@@ -1,6 +1,6 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S18 (`docs/PLAN.md` section 12; S19 is next). `langc`
+pontoon-lang is at S19 (`docs/PLAN.md` section 12; S20 is next). `langc`
 checks and evaluates the domain types and the operations of `design/DESIGN.md`,
 lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm`, the 19 WRK party
 entries of `domain/wrk.lang` to `wrk.wasm` and the 8 sealed-settlement entries
@@ -116,7 +116,15 @@ sibling languages for other jobs.
   count log.
 - `build/servetool --integration ...` starts `build/langc-serve` and
   `build/x402stub` on loopback ports and gives 6 count rows.
-  `build/servetool --negative KIND` is a control that must exit 1 (S17b2).
+  `build/servetool --negative KIND` is a control that must exit 1 (S17b2,
+  extended in S19 with `testnet-mainnet`, `testnet-overcap`, `testnet-replay`,
+  `testnet-leak`).
+- `build/servetool --testnet-selftest ...` and `test/gate.sh` (S19, Q-S19-1
+  to Q-S19-4) run 8 offline `serve testnet` rows against `build/x402stub`.
+  `make check-testnet` (`build/servetool --testnet ...`) is the fail-closed
+  public `base-sepolia` row (3 env inputs, 1 cent cap, redacted pass/fail
+  rows only, not in `make check`). No live run is planned (Q-S19-2 (c)); an
+  operator can run it with the operator's own inputs (`docs/SERVE.md`).
 - `docs/host/README.md` section "CLI" gives the codes and the JSON keys.
   `docs/MCP.md` specifies `langc mcp`, its 11 tools, errors, and limits.
   `skills/pontoon-lang/SKILL.md` is the Agent Skill: 5 graded examples with

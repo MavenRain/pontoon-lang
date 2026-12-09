@@ -39,7 +39,7 @@ PONTOOND = src/pontoond/main.c src/pontoond/member.c $(PONTOOND_LIB)
 PONTOOND_TEST = test/pontoond/host.c $(PONTOOND_LIB)
 HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/pontoond/*.h src/serve/*.h)
 
-.PHONY: build check check-clang clean
+.PHONY: build check check-clang check-testnet clean
 
 build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/pontoond build/pontoond-test build/x402stub build/servetool build/langc-serve build/metatool
 
@@ -148,6 +148,14 @@ check: build/langc build/fronttool build/pathtool build/notraptool build/cryptot
 	build/t3tool
 	build/metatool --unit
 	build/metatool --check
+
+build/t1-testnet.wasm: build/langc domain/t1.lang
+	build/langc --kit build domain/t1.lang -o build/t1-testnet.wasm
+
+# The public base-sepolia row (S19, Q-S19-1 (a), Q-S19-2 (c)). It needs the
+# network and 3 USER inputs (docs/SERVE.md). It is not a part of `make check`.
+check-testnet: build/langc build/langc-serve build/pontoond build/servetool build/t1-testnet.wasm
+	build/servetool --testnet build/langc-serve build/langc build/pontoond build/t1-testnet.wasm test/serve/prices-genesis.log build/testnet-count.tsv
 
 clean:
 	rm -rf build
