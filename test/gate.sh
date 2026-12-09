@@ -2318,6 +2318,49 @@ if [ "$status" -ne 0 ] || ! rg -q -x -F 'serve prices: 6 of 6' "$tmp/serve.price
   echo "FAIL serve prices: build/servetool --prices exit $status"
   fail=$((fail + 1))
 fi
+# The server rows (S17b2, Q-S17-1 (a), Q-S17-11 (a) to Q-S17-15 (a)):
+# build/servetool starts build/langc-serve and build/x402stub on loopback
+# ports and sends the requests as an HTTP client. The 6 count rows are the
+# startup refusals, the routes, the HTTP/1.1 subset, the x402 flow, the /mcp
+# route and the count log.
+status=0
+build/servetool --integration build/langc-serve build/langc build/pontoond build/x402stub "$tmp/t1r.wasm" test/serve domain/domain.lang "$tmp/serve-count.tsv" >"$tmp/serve.int" 2>&1 || status=$?
+cat "$tmp/serve.int"
+if [ "$status" -ne 0 ]; then
+  echo "FAIL serve integration: build/servetool --integration exit $status"
+  fail=$((fail + 1))
+fi
+# serve_row LINE: the --integration output has LINE as a full line.
+serve_row() {
+  if ! rg -q -x -F -- "$1" "$tmp/serve.int"; then
+    echo "FAIL serve integration: no row '$1'"
+    fail=$((fail + 1))
+  fi
+}
+serve_row 'serve startup: 7 of 7'
+serve_row 'serve routes: 13 of 13'
+serve_row 'serve http: 9 of 9'
+serve_row 'serve x402: 12 of 12'
+serve_row 'serve mcp: 6 of 6'
+serve_row 'serve count log: 2 of 2'
+# serve_negative KIND LINE: build/servetool --negative KIND exits 1 and
+# writes LINE as a full line. The output stays in a file, because it has a
+# FAIL row when the control is good.
+serve_negative() {
+  status=0
+  build/servetool --negative "$1" >"$tmp/serve.neg" 2>&1 || status=$?
+  if [ "$status" -eq 1 ] && rg -q -x -F -- "$2" "$tmp/serve.neg"; then
+    neg=$((neg + 1))
+  else
+    echo "FAIL serve negative $1: exit $status"
+    fail=$((fail + 1))
+  fi
+}
+neg=0
+serve_negative bad-402 'FAIL: serve negative bad-402: PAYMENT-REQUIRED mismatch detected'
+serve_negative bad-replay 'FAIL: serve negative bad-replay: replay accepted instead of 402'
+serve_negative bad-path 'FAIL: serve negative bad-path: host path regression detected'
+echo "serve negatives: $neg of 3"
 # serve pay rows: end
 
 status=0

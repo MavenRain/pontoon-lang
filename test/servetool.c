@@ -1423,8 +1423,1522 @@ static int run_prices(const char *pontoond_path, const char *module_path, const 
   return passed == PRICES_CHECKS ? 0 : 1;
 }
 
+/* ---- S17b2: mock child, HTTP client, --integration and --negative ---- */
+
+#define STARTUP_CHECKS 7
+#define ROUTE_CHECKS 13
+#define HTTP_CHECKS 9
+#define X402_INT_CHECKS 12
+#define MCP_INT_CHECKS 6
+#define COUNTLOG_CHECKS 2
+#define HTTP_RESP_MAX ((size_t)10 << 20)
+
+static int run_mock_mcp_child(void) {
+  const char *log_path = getenv("PONTOON_TEST_CHILD_LOG");
+  const char *mode = getenv("PONTOON_TEST_CHILD_MODE");
+  if (log_path != NULL && log_path[0] != '\0') {
+    FILE *f = fopen(log_path, "a");
+    if (f != NULL) {
+      fputs("called\n", f);
+      fclose(f);
+    }
+  }
+  if (mode != NULL && strcmp(mode, "fail") == 0) return 2;
+  if (mode != NULL && strcmp(mode, "sleep") == 0) {
+    sleep_ms(5000);
+    return 0;
+  }
+  char buf[4096];
+  while (fgets(buf, sizeof buf, stdin) != NULL) {
+    if (strchr(buf, '\n') != NULL) break;
+  }
+  fputs("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"mock-ok\"}],\"isError\":false}}\n",
+        stdout);
+  fflush(stdout);
+  return 0;
+}
+
+typedef struct {
+  int status;
+  char *body;
+  size_t body_len;
+  char *hdr_required;
+  char *hdr_response;
+  char hdr_allow[64];
+  char hdr_cache[64];
+  char hdr_ctype[128];
+} HttpResp;
+
+static void http_resp_free(HttpResp *r) {
+  free(r->body);
+  free(r->hdr_required);
+  free(r->hdr_response);
+  memset(r, 0, sizeof *r);
+}
+
+static int ieq_n(const char *a, size_t n, const char *lower) {
+  if (strlen(lower) != n) return 0;
+  for (size_t i = 0; i < n; i++) {
+    char c = a[i] >= 'A' && a[i] <= 'Z' ? (char)(a[i] - 'A' + 'a') : a[i];
+    if (c != lower[i]) return 0;
+  }
+  return 1;
+}
+
+static int http_raw_exchange(unsigned port, const char *req, size_t req_len, HttpResp *out) {
+  int fd;
+  struct sockaddr_in sa;
+  size_t cap = 4096;
+  size_t raw_len = 0;
+  char *raw = NULL;
+  size_t sent = 0;
+  int wflags;
+  memset(out, 0, sizeof *out);
+  fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return 0;
+  memset(&sa, 0, sizeof sa);
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons((uint16_t)port);
+  if (inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr) != 1 || connect(fd, (struct sockaddr *)&sa, sizeof sa) != 0) {
+    close(fd);
+    return 0;
+  }
+  wflags = fcntl(fd, F_GETFL);
+  if (wflags >= 0) (void)fcntl(fd, F_SETFL, wflags | O_NONBLOCK);
+  raw = malloc(cap);
+  if (raw == NULL) {
+    close(fd);
+    return 0;
+  }
+  {
+    long long deadline = tool_now_ms() + 30000;
+    int write_done = 0;
+    int read_done = 0;
+    while (!read_done) {
+      long long rem = deadline - tool_now_ms();
+      struct pollfd p;
+      int pr;
+      if (rem <= 0) {
+        free(raw);
+        close(fd);
+        return 0;
+      }
+      p.fd = fd;
+      p.events = (short)(POLLIN | (!write_done ? POLLOUT : 0));
+      p.revents = 0;
+      pr = poll(&p, 1, rem > 500 ? 500 : (int)rem);
+      if (pr < 0) {
+        if (errno == EINTR) continue;
+        free(raw);
+        close(fd);
+        return 0;
+      }
+      if (pr == 0) continue;
+      if (!write_done && (p.revents & (POLLOUT | POLLERR | POLLHUP))) {
+        ssize_t w = write(fd, req + sent, req_len - sent);
+        if (w > 0) {
+          sent += (size_t)w;
+          if (sent == req_len) write_done = 1;
+        } else if (w < 0 && errno != EAGAIN && errno != EINTR) {
+          /* Early error reply may close write side before full body is sent. */
+          write_done = 1;
+        }
+      }
+      if (p.revents & (POLLIN | POLLHUP | POLLERR)) {
+        char chunk[8192];
+        ssize_t n = read(fd, chunk, sizeof chunk);
+        if (n > 0) {
+          if ((size_t)n > HTTP_RESP_MAX - raw_len) {
+            free(raw);
+            close(fd);
+            return 0;
+          }
+          if (raw_len + (size_t)n + 1 > cap) {
+            size_t ncap = cap;
+            while (ncap < raw_len + (size_t)n + 1) ncap *= 2;
+            char *nr = realloc(raw, ncap);
+            if (nr == NULL) {
+              free(raw);
+              close(fd);
+              return 0;
+            }
+            raw = nr;
+            cap = ncap;
+          }
+          memcpy(raw + raw_len, chunk, (size_t)n);
+          raw_len += (size_t)n;
+        } else if (n == 0) {
+          read_done = 1;
+        } else if (errno != EAGAIN && errno != EINTR) {
+          read_done = 1;
+        }
+      }
+    }
+  }
+  close(fd);
+  raw[raw_len] = '\0';
+  {
+    const char *sep = strstr(raw, "\r\n\r\n");
+    const char *p;
+    const char *hend;
+    size_t blen;
+    if (sep == NULL || sscanf(raw, "HTTP/1.%*d %d", &out->status) != 1) {
+      free(raw);
+      return 0;
+    }
+    hend = sep + 2;
+    p = strstr(raw, "\r\n");
+    if (p != NULL) p += 2;
+    while (p != NULL && p < hend) {
+      const char *eol = strstr(p, "\r\n");
+      const char *col;
+      if (eol == NULL || eol > hend) break;
+      col = memchr(p, ':', (size_t)(eol - p));
+      if (col != NULL) {
+        size_t nlen = (size_t)(col - p);
+        const char *v = col + 1;
+        size_t vlen = (size_t)(eol - v);
+        while (vlen > 0 && (*v == ' ' || *v == '\t')) {
+          v++;
+          vlen--;
+        }
+        while (vlen > 0 && (v[vlen - 1] == ' ' || v[vlen - 1] == '\t')) vlen--;
+        if (ieq_n(p, nlen, "payment-required")) {
+          free(out->hdr_required);
+          out->hdr_required = malloc(vlen + 1);
+          if (out->hdr_required != NULL) {
+            memcpy(out->hdr_required, v, vlen);
+            out->hdr_required[vlen] = '\0';
+          }
+        } else if (ieq_n(p, nlen, "payment-response")) {
+          free(out->hdr_response);
+          out->hdr_response = malloc(vlen + 1);
+          if (out->hdr_response != NULL) {
+            memcpy(out->hdr_response, v, vlen);
+            out->hdr_response[vlen] = '\0';
+          }
+        } else if (ieq_n(p, nlen, "allow") && vlen < sizeof out->hdr_allow) {
+          memcpy(out->hdr_allow, v, vlen);
+          out->hdr_allow[vlen] = '\0';
+        } else if (ieq_n(p, nlen, "cache-control") && vlen < sizeof out->hdr_cache) {
+          memcpy(out->hdr_cache, v, vlen);
+          out->hdr_cache[vlen] = '\0';
+        } else if (ieq_n(p, nlen, "content-type") && vlen < sizeof out->hdr_ctype) {
+          memcpy(out->hdr_ctype, v, vlen);
+          out->hdr_ctype[vlen] = '\0';
+        }
+      }
+      p = eol + 2;
+    }
+    sep += 4;
+    blen = raw_len - (size_t)(sep - raw);
+    out->body = malloc(blen + 1);
+    if (out->body == NULL) {
+      free(raw);
+      http_resp_free(out);
+      return 0;
+    }
+    memcpy(out->body, sep, blen);
+    out->body[blen] = '\0';
+    out->body_len = blen;
+  }
+  free(raw);
+  return 1;
+}
+
+static int http_raw_str(unsigned port, const char *req, HttpResp *out) {
+  return http_raw_exchange(port, req, strlen(req), out);
+}
+
+static int http_post_json(unsigned port, const char *path, const char *pay_hdr, const char *body, size_t body_len,
+                          HttpResp *out) {
+  size_t hcap = 512 + (pay_hdr != NULL ? strlen(pay_hdr) + 32 : 0);
+  char *req = malloc(hcap + body_len + 1);
+  int hn;
+  int ok;
+  if (req == NULL) return 0;
+  if (pay_hdr != NULL) {
+    hn = snprintf(req, hcap,
+                  "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                  "Content-Length: %lu\r\nPAYMENT-SIGNATURE: %s\r\nConnection: close\r\n\r\n",
+                  path, (unsigned long)body_len, pay_hdr);
+  } else {
+    hn = snprintf(req, hcap,
+                  "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                  "Content-Length: %lu\r\nConnection: close\r\n\r\n",
+                  path, (unsigned long)body_len);
+  }
+  if (hn <= 0 || (size_t)hn >= hcap) {
+    free(req);
+    return 0;
+  }
+  memcpy(req + hn, body, body_len);
+  ok = http_raw_exchange(port, req, (size_t)hn + body_len, out);
+  free(req);
+  return ok;
+}
+
+static int make_payment_hdr(const X402Offer *offer, const char *sig, const char *from, const char *nonce,
+                            const char *val, char *dst, size_t cap) {
+  char pjson[2048];
+  size_t plen = 0;
+  size_t hlen = 0;
+  return make_payment_json(offer, sig, from, nonce, val, pjson, sizeof pjson, &plen) &&
+         x402_header_encode(pjson, plen, dst, cap, &hlen);
+}
+
+static int check_402_reply(const HttpResp *r, const X402Offer *offer, const char *want_url, const char *want_err) {
+  unsigned char dec[X402_BODY_MAX + 1];
+  size_t dlen = 0;
+  Doc doc;
+  int ok;
+  if (r->status != 402 || strcmp(r->hdr_cache, "no-store") != 0 || r->hdr_required == NULL) return 0;
+  if (!b64_decode(r->hdr_required, strlen(r->hdr_required), dec, sizeof dec - 1, &dlen)) return 0;
+  if (dlen != r->body_len || memcmp(dec, r->body, dlen) != 0) return 0;
+  doc_open(&doc, r->body, r->body_len);
+  ok = doc.ok && json_u64_is(&doc.root, "x402Version", X402_VERSION);
+  if (ok && want_err != NULL) ok = json_str_is(&doc.root, "error", want_err);
+  if (ok && want_url != NULL) {
+    const JsonValue *res = json_member(&doc.root, "resource");
+    ok = res != NULL && res->kind == JSON_OBJECT && json_str_is(res, "url", want_url);
+  }
+  if (ok) {
+    const JsonValue *acc = json_member(&doc.root, "accepts");
+    ok = acc != NULL && acc->kind == JSON_ARRAY && acc->count == 1 && requirements_match(acc->first, offer);
+  }
+  doc_close(&doc);
+  return ok;
+}
+
+static int check_200_receipt(const HttpResp *r, const X402Offer *offer) {
+  unsigned char dec[4096];
+  size_t dlen = 0;
+  Doc doc;
+  int ok;
+  if (r->status != 200 || r->hdr_response == NULL) return 0;
+  if (!b64_decode(r->hdr_response, strlen(r->hdr_response), dec, sizeof dec - 1, &dlen)) return 0;
+  dec[dlen] = '\0';
+  doc_open(&doc, (const char *)dec, dlen);
+  {
+    const JsonValue *suc = json_member(&doc.root, "success");
+    const char *tx = json_get_string(json_member(&doc.root, "transaction"));
+    ok = doc.ok && suc != NULL && suc->kind == JSON_TRUE && is_tx_hex64(tx) &&
+         json_str_is(&doc.root, "network", offer->network);
+  }
+  doc_close(&doc);
+  return ok;
+}
+
+static int check_path_blocked(const HttpResp *r, int is_mcp) {
+  Doc doc;
+  int ok;
+  if (!is_mcp) {
+    if (r->status != 400) return 0;
+    doc_open(&doc, r->body, r->body_len);
+    ok = doc.ok && json_get_string(json_member(&doc.root, "error")) != NULL;
+    doc_close(&doc);
+    return ok;
+  }
+  if (r->status != 200) return 0;
+  doc_open(&doc, r->body, r->body_len);
+  {
+    const JsonValue *e = json_member(&doc.root, "error");
+    const JsonValue *code = e != NULL ? json_member(e, "code") : NULL;
+    ok = doc.ok && code != NULL && code->kind == JSON_NUMBER && strcmp(code->text, "-32602") == 0;
+  }
+  doc_close(&doc);
+  return ok;
+}
+
+static int read_file_all(const char *path, char **out, size_t *out_len) {
+  FILE *f = fopen(path, "rb");
+  long sz;
+  char *buf;
+  *out = NULL;
+  *out_len = 0;
+  if (f == NULL) return 0;
+  if (fseek(f, 0, SEEK_END) != 0 || (sz = ftell(f)) < 0 || fseek(f, 0, SEEK_SET) != 0) {
+    fclose(f);
+    return 0;
+  }
+  buf = malloc((size_t)sz + 1);
+  if (buf == NULL) {
+    fclose(f);
+    return 0;
+  }
+  if (sz > 0 && fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+    free(buf);
+    fclose(f);
+    return 0;
+  }
+  fclose(f);
+  buf[sz] = '\0';
+  *out = buf;
+  *out_len = (size_t)sz;
+  return 1;
+}
+
+static int build_source_body(const char *src, size_t src_len, const char *extra_tail, char **out, size_t *out_len) {
+  FILE *mem = open_memstream(out, out_len);
+  if (mem == NULL) return 0;
+  fputs("{\"source\":\"", mem);
+  for (size_t i = 0; i < src_len; i++) {
+    unsigned char c = (unsigned char)src[i];
+    if (c == '"' || c == '\\') {
+      fputc('\\', mem);
+      fputc((int)c, mem);
+    } else if (c == '\n') {
+      fputs("\\n", mem);
+    } else if (c == '\r') {
+      fputs("\\r", mem);
+    } else if (c == '\t') {
+      fputs("\\t", mem);
+    } else {
+      fputc((int)c, mem);
+    }
+  }
+  fputc('"', mem);
+  if (extra_tail != NULL && extra_tail[0] != '\0') {
+    fputc(',', mem);
+    fputs(extra_tail, mem);
+  }
+  fputc('}', mem);
+  if (ferror(mem) || fclose(mem) != 0) {
+    free(*out);
+    *out = NULL;
+    return 0;
+  }
+  return 1;
+}
+
+static int decode_result_file(const JsonValue *res_obj, size_t idx, const char *want_name, unsigned char **out_raw,
+                              size_t *out_len) {
+  const JsonValue *files = json_member(res_obj, "files");
+  const JsonValue *item;
+  const char *data;
+  size_t dcap;
+  unsigned char *raw;
+  *out_raw = NULL;
+  *out_len = 0;
+  if (files == NULL || files->kind != JSON_ARRAY || idx >= files->count) return 0;
+  item = files->first;
+  for (size_t i = 0; i < idx && item != NULL; i++) item = item->next;
+  if (item == NULL || item->kind != JSON_OBJECT) return 0;
+  if (!json_str_is(item, "name", want_name) || !json_str_is(item, "encoding", "base64")) return 0;
+  data = json_get_string(json_member(item, "data"));
+  if (data == NULL) return 0;
+  dcap = b64_decoded_max(strlen(data)) + 1;
+  raw = malloc(dcap > 0 ? dcap : 1);
+  if (raw == NULL) return 0;
+  if (!b64_decode(data, strlen(data), raw, dcap, out_len)) {
+    free(raw);
+    return 0;
+  }
+  *out_raw = raw;
+  return 1;
+}
+
+static int run_serve_expect_exit2(const char *exe, char *const *argv) {
+  int pfd[2];
+  pid_t pid;
+  char errbuf[512];
+  size_t elen = 0;
+  int st = 0;
+  if (pipe(pfd) != 0) return 0;
+  pid = fork();
+  if (pid < 0) {
+    close(pfd[0]);
+    close(pfd[1]);
+    return 0;
+  }
+  if (pid == 0) {
+    int devnull = open("/dev/null", O_RDWR);
+    close(pfd[0]);
+    (void)dup2(pfd[1], STDERR_FILENO);
+    close(pfd[1]);
+    if (devnull >= 0) {
+      (void)dup2(devnull, STDIN_FILENO);
+      (void)dup2(devnull, STDOUT_FILENO);
+      close(devnull);
+    }
+    unsetenv("PONTOON_PAY_TO");
+    unsetenv("PONTOON_FACILITATOR_URL");
+    execv(exe, argv);
+    _exit(127);
+  }
+  close(pfd[1]);
+  while (elen + 1 < sizeof errbuf) {
+    ssize_t n = read(pfd[0], errbuf + elen, sizeof errbuf - 1 - elen);
+    if (n <= 0) break;
+    elen += (size_t)n;
+  }
+  close(pfd[0]);
+  errbuf[elen] = '\0';
+  if (!reap_pid(pid, 5000, &st)) {
+    kill(pid, SIGKILL);
+    (void)waitpid(pid, &st, 0);
+    return 0;
+  }
+  return WIFEXITED(st) && WEXITSTATUS(st) == 2 && strstr(errbuf, "USAGE") != NULL;
+}
+
+static int start_serve_proc(StubProc *sp, const char *exe, char *const *argv, const char *child_log,
+                            const char *child_mode) {
+  int pfd[2];
+  pid_t pid;
+  char line[128];
+  unsigned port = 0;
+  memset(sp, 0, sizeof *sp);
+  sp->pid = -1;
+  sp->out_fd = -1;
+  if (pipe(pfd) != 0) return 0;
+  pid = fork();
+  if (pid < 0) {
+    close(pfd[0]);
+    close(pfd[1]);
+    return 0;
+  }
+  if (pid == 0) {
+    int devnull = open("/dev/null", O_RDWR);
+    close(pfd[0]);
+    (void)dup2(pfd[1], STDOUT_FILENO);
+    close(pfd[1]);
+    if (devnull >= 0) {
+      (void)dup2(devnull, STDIN_FILENO);
+      (void)dup2(devnull, STDERR_FILENO);
+      close(devnull);
+    }
+    unsetenv("PONTOON_PAY_TO");
+    unsetenv("PONTOON_FACILITATOR_URL");
+    if (child_log != NULL) setenv("PONTOON_TEST_CHILD_LOG", child_log, 1);
+    if (child_mode != NULL) setenv("PONTOON_TEST_CHILD_MODE", child_mode, 1);
+    execv(exe, argv);
+    _exit(127);
+  }
+  close(pfd[1]);
+  sp->pid = pid;
+  sp->out_fd = pfd[0];
+  if (!read_line_timeout(sp->out_fd, line, sizeof line, 5000) ||
+      sscanf(line, "listening http://127.0.0.1:%u", &port) != 1 || port == 0 || port > 65535u) {
+    kill_stub(sp);
+    return 0;
+  }
+  sp->port = port;
+  snprintf(sp->url, sizeof sp->url, "http://127.0.0.1:%u", port);
+  return 1;
+}
+
+static int check_count_log_file(const char *path, size_t min_lines, const char *pay_to, const char *payer,
+                                size_t *out_lines) {
+  char *text = NULL;
+  size_t len = 0;
+  size_t lines = 0;
+  unsigned long prev_seq = 0;
+  int settled_seen = 0;
+  int ok = 1;
+  if (!read_file_all(path, &text, &len) || len == 0) {
+    free(text);
+    return 0;
+  }
+  if (strstr(text, "0x") != NULL || strstr(text, pay_to) != NULL || strstr(text, payer) != NULL ||
+      strstr(text, "PAYMENT") != NULL) {
+    free(text);
+    return 0;
+  }
+  {
+    const char *p = text;
+    const char *end = text + len;
+    while (p < end) {
+      const char *nl = memchr(p, '\n', (size_t)(end - p));
+      char row[256];
+      size_t rlen;
+      unsigned long seq = 0;
+      char method[16];
+      char route[64];
+      char tool[32];
+      int hst = 0;
+      char state[32];
+      unsigned long cents = 0;
+      if (nl == NULL) {
+        ok = 0;
+        break;
+      }
+      rlen = (size_t)(nl - p);
+      if (rlen == 0 || rlen >= sizeof row) {
+        ok = 0;
+        break;
+      }
+      memcpy(row, p, rlen);
+      row[rlen] = '\0';
+      if (sscanf(row, "%lu\t%15[^\t]\t%63[^\t]\t%31[^\t]\t%d\t%31[^\t]\t%lu", &seq, method, route, tool, &hst, state,
+                 &cents) != 7) {
+        ok = 0;
+        break;
+      }
+      if (seq != prev_seq + 1) ok = 0;
+      prev_seq = seq;
+      if (strcmp(state, "settled") == 0) {
+        if (cents < 1 || cents > 20) ok = 0;
+        settled_seen = 1;
+      } else if (strcmp(state, "free") == 0 || strcmp(state, "challenge") == 0 || strcmp(state, "verify_fail") == 0 ||
+                 strcmp(state, "settle_fail") == 0 || strcmp(state, "upstream_err") == 0) {
+        if (cents != 0) ok = 0;
+      } else {
+        ok = 0;
+      }
+      lines++;
+      p = nl + 1;
+    }
+  }
+  free(text);
+  if (out_lines != NULL) *out_lines = lines;
+  return ok && lines >= min_lines && settled_seen;
+}
+
+static int run_integration(const char *self_bin, const char *serve_bin, const char *langc_bin, const char *pontoond_bin,
+                           const char *stub_bin, const char *t1_wasm, const char *fixtures_dir, const char *domain_lang,
+                           const char *count_log) {
+  char pay_to[X402_ADDRESS_LEN + 1];
+  char payer[X402_ADDRESS_LEN + 1];
+  char asset_addr[X402_ADDRESS_LEN + 1];
+  char path_gen[PRICES_PATH_MAX];
+  char path_am[PRICES_PATH_MAX];
+  char path_bad[PRICES_PATH_MAX];
+  char path_one[PRICES_PATH_MAX];
+  char tmp_price[PRICES_PATH_MAX];
+  char tmp_dir[PRICES_PATH_MAX];
+  char tmp_clog2[PRICES_PATH_MAX];
+  char tmp_child_log[PRICES_PATH_MAX];
+  const char *tmp_base = getenv("TMPDIR");
+  StubProc stub;
+  StubProc srv;
+  char *dom_text = NULL;
+  size_t dom_len = 0;
+  int p_startup = 0;
+  int p_routes = 0;
+  int p_http = 0;
+  int p_x402 = 0;
+  int p_mcp = 0;
+  int p_clog = 0;
+  int ok;
+  unsigned nonce_seq = 1;
+  uint64_t exp_v = 0;
+  uint64_t exp_s = 0;
+  uint64_t exp_n = 0;
+  size_t main_replies = 0;
+
+  if (tmp_base == NULL || tmp_base[0] == '\0') tmp_base = "/tmp";
+  make_runtime_addr(pay_to, '1');
+  make_runtime_addr(payer, '2');
+  make_runtime_addr(asset_addr, '3');
+  snprintf(path_gen, sizeof path_gen, "%s/prices-genesis.log", fixtures_dir);
+  snprintf(path_am, sizeof path_am, "%s/prices-amend.log", fixtures_dir);
+  snprintf(path_bad, sizeof path_bad, "%s/prices-bad.log", fixtures_dir);
+  snprintf(path_one, sizeof path_one, "%s/prices-one.log", fixtures_dir);
+  snprintf(tmp_price, sizeof tmp_price, "%s/pontoon-int-price-%ld.log", tmp_base, (long)getpid());
+  snprintf(tmp_clog2, sizeof tmp_clog2, "%s/pontoon-int-clog2-%ld.tsv", tmp_base, (long)getpid());
+  snprintf(tmp_child_log, sizeof tmp_child_log, "%s/pontoon-int-child-%ld.log", tmp_base, (long)getpid());
+  snprintf(tmp_dir, sizeof tmp_dir, "%s", tmp_base);
+  (void)unlink(count_log);
+  (void)unlink(tmp_clog2);
+  (void)unlink(tmp_child_log);
+  if (!copy_file_bytes(path_gen, tmp_price) || !read_file_all(domain_lang, &dom_text, &dom_len)) {
+    printf("FAIL integration_setup: cannot copy price log or read domain.lang\n");
+    free(dom_text);
+    return 1;
+  }
+  if (!start_stub(&stub, stub_bin, NULL)) {
+    printf("FAIL integration_setup: cannot start x402stub\n");
+    free(dom_text);
+    return 1;
+  }
+
+  /* ---- Group 1: serve startup (7 of 7) ---- */
+  ok = 1;
+  {
+    char *av[] = {(char *)serve_bin, "--facilitator", stub.url, "--network", "base-sepolia", "--pontoond",
+                  (char *)pontoond_bin, "--langc", (char *)langc_bin, "--price-module", (char *)t1_wasm, "--price-log",
+                  tmp_price, "--count-log", tmp_clog2, NULL};
+    NEED(run_serve_expect_exit2(serve_bin, av));
+  }
+  p_startup += check_report("startup_missing_pay_to", ok);
+
+  ok = 1;
+  {
+    char *av[] = {(char *)serve_bin, "--pay-to", "0x1234", "--facilitator", stub.url, "--network", "base-sepolia",
+                  "--pontoond", (char *)pontoond_bin, "--langc", (char *)langc_bin, "--price-module", (char *)t1_wasm,
+                  "--price-log", tmp_price, "--count-log", tmp_clog2, NULL};
+    NEED(run_serve_expect_exit2(serve_bin, av));
+  }
+  p_startup += check_report("startup_bad_pay_to", ok);
+
+  ok = 1;
+  {
+    char *av[] = {(char *)serve_bin, "--pay-to", pay_to, "--network", "base-sepolia", "--pontoond",
+                  (char *)pontoond_bin, "--langc", (char *)langc_bin, "--price-module", (char *)t1_wasm, "--price-log",
+                  tmp_price, "--count-log", tmp_clog2, NULL};
+    NEED(run_serve_expect_exit2(serve_bin, av));
+  }
+  p_startup += check_report("startup_missing_facilitator", ok);
+
+  ok = 1;
+  {
+    char *av[] = {(char *)serve_bin, "--pay-to", pay_to, "--facilitator", stub.url, "--pontoond", (char *)pontoond_bin,
+                  "--langc", (char *)langc_bin, "--price-module", (char *)t1_wasm, "--price-log", tmp_price,
+                  "--count-log", tmp_clog2, NULL};
+    NEED(run_serve_expect_exit2(serve_bin, av));
+  }
+  p_startup += check_report("startup_missing_network", ok);
+
+  ok = 1;
+  {
+    char *av[] = {(char *)serve_bin, "--pay-to", pay_to, "--facilitator", stub.url, "--network", "base-sepolia",
+                  "--pontoond", (char *)pontoond_bin, "--langc", (char *)langc_bin, "--price-module", (char *)t1_wasm,
+                  "--price-log", tmp_price, NULL};
+    NEED(run_serve_expect_exit2(serve_bin, av));
+  }
+  p_startup += check_report("startup_missing_count_log", ok);
+
+  ok = 1;
+  {
+    char *av1[] = {(char *)serve_bin, "--pay-to", pay_to, "--facilitator", stub.url, "--network", "base-sepolia",
+                   "--pontoond", (char *)pontoond_bin, "--langc", (char *)langc_bin, "--price-module", (char *)t1_wasm,
+                   "--price-log", path_bad, "--count-log", tmp_clog2, NULL};
+    char *av2[] = {(char *)serve_bin, "--pay-to", pay_to, "--facilitator", stub.url, "--network", "base-sepolia",
+                   "--pontoond", (char *)pontoond_bin, "--langc", (char *)langc_bin, "--price-module", (char *)t1_wasm,
+                   "--price-log", path_one, "--count-log", tmp_clog2, NULL};
+    NEED(run_serve_expect_exit2(serve_bin, av1));
+    NEED(run_serve_expect_exit2(serve_bin, av2));
+  }
+  p_startup += check_report("startup_bad_price_log", ok);
+
+  ok = 1;
+  {
+    char *av1[] = {(char *)serve_bin, "--pay-to", pay_to, "--facilitator", stub.url, "--network", "base", "--pontoond",
+                   (char *)pontoond_bin, "--langc", (char *)langc_bin, "--price-module", (char *)t1_wasm, "--price-log",
+                   tmp_price, "--count-log", tmp_clog2, NULL};
+    char *av2[] = {(char *)serve_bin, "--pay-to", pay_to, "--facilitator", stub.url, "--network", "base-sepolia",
+                   "--asset", asset_addr, "--asset-name", "USDC", "--pontoond", (char *)pontoond_bin, "--langc",
+                   (char *)langc_bin, "--price-module", (char *)t1_wasm, "--price-log", tmp_price, "--count-log",
+                   tmp_clog2, NULL};
+    NEED(run_serve_expect_exit2(serve_bin, av1));
+    NEED(run_serve_expect_exit2(serve_bin, av2));
+  }
+  p_startup += check_report("startup_asset_rules", ok);
+  printf("serve startup: %d of %d\n", p_startup, STARTUP_CHECKS);
+
+  /* Start main server via `langc serve` execv wrapper (tests src/main.c row too). */
+  {
+    char *av[] = {(char *)langc_bin, "serve", "--pay-to", pay_to, "--facilitator", stub.url, "--network",
+                  "base-sepolia", "--pontoond", (char *)pontoond_bin, "--langc", (char *)langc_bin, "--price-module",
+                  (char *)t1_wasm, "--price-log", tmp_price, "--count-log", (char *)count_log, "--work-dir", tmp_dir,
+                  "--port", "0", NULL};
+    if (!start_serve_proc(&srv, langc_bin, av, NULL, NULL)) {
+      printf("FAIL integration_setup: cannot start langc serve wrapper\n");
+      kill_stub(&stub);
+      free(dom_text);
+      return 1;
+    }
+  }
+
+  /* ---- Group 2: serve routes (13 of 13) ---- */
+  {
+    HttpResp r;
+    ok = 1;
+    NEED(http_raw_str(srv.port, "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", &r));
+    main_replies++;
+    NEED(r.status == 200 && strcmp(r.body, "{\"status\":\"ok\",\"version\":\"S17\"}") == 0);
+    http_resp_free(&r);
+    p_routes += check_report("route_health", ok);
+
+    ok = 1;
+    {
+      static const char init_req[] =
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}";
+      NEED(http_post_json(srv.port, "/mcp", NULL, init_req, sizeof init_req - 1, &r));
+      main_replies++;
+      NEED(r.status == 200 && strstr(r.body, "\"protocolVersion\":\"2025-11-25\"") != NULL);
+      http_resp_free(&r);
+    }
+    p_routes += check_report("route_mcp", ok);
+
+    /* 7 tier-1 tools: check, fmt, explain, list-base, show-law, eval, report */
+    {
+      static const struct {
+        const char *name;
+        const char *route;
+        const char *body;
+        const char *needle;
+      } T1_CASES[] = {
+        {"check", "/v1/tools/check", "{\"source\":\"def x : Unit := unit\\n\"}", "diagnostics"},
+        {"fmt", "/v1/tools/fmt", "{\"source\":\"def   x : Unit := unit\\n\"}", "def x"},
+        {"explain", "/v1/tools/explain", "{\"code\":\"BLOCK_ORDER\"}", "BLOCK_ORDER"},
+        {"list-base", "/v1/tools/list-base", "{}", "Amount"},
+        {"show-law", "/v1/tools/show-law", "{\"law\":\"P1\"}", "P1"},
+        {"eval", "/v1/tools/eval", "{\"source\":\"def x : Unit := unit\\n\",\"name\":\"x\"}", "unit"},
+        {"report", "/v1/tools/report", "{\"source\":\"def x : Unit := unit\\n\"}", "progress"},
+      };
+      for (size_t i = 0; i < sizeof T1_CASES / sizeof T1_CASES[0]; i++) {
+        X402Offer off;
+        char hdr[4096];
+        char nbuf[32];
+        char cname[48];
+        ok = 1;
+        snprintf(nbuf, sizeof nbuf, "rt-n-%u", nonce_seq++);
+        NEED(make_offer(&off, T1_CASES[i].name, 1, pay_to));
+        NEED(make_payment_hdr(&off, "0xok1", payer, nbuf, off.amount, hdr, sizeof hdr));
+        NEED(http_post_json(srv.port, T1_CASES[i].route, hdr, T1_CASES[i].body, strlen(T1_CASES[i].body), &r));
+        main_replies++;
+        exp_v++;
+        exp_s++;
+        exp_n++;
+        NEED(check_200_receipt(&r, &off));
+        NEED(strstr(r.body, "\"isError\":false") != NULL && strstr(r.body, T1_CASES[i].needle) != NULL);
+        http_resp_free(&r);
+        snprintf(cname, sizeof cname, "route_%s", T1_CASES[i].name);
+        p_routes += check_report(cname, ok);
+      }
+    }
+
+    /* build (tier 2 = 5c) -> Base64 module.wasm starting with \0asm */
+    ok = 1;
+    {
+      static const char bbody[] = "{\"source\":\"def x : Unit := unit\\n\",\"target\":\"main\"}";
+      X402Offer off;
+      char hdr[4096];
+      char nbuf[32];
+      Doc doc;
+      unsigned char *raw = NULL;
+      size_t rlen = 0;
+      snprintf(nbuf, sizeof nbuf, "rt-n-%u", nonce_seq++);
+      NEED(make_offer(&off, "build", 5, pay_to));
+      NEED(make_payment_hdr(&off, "0xok1", payer, nbuf, off.amount, hdr, sizeof hdr));
+      NEED(http_post_json(srv.port, "/v1/tools/build", hdr, bbody, sizeof bbody - 1, &r));
+      main_replies++;
+      exp_v++;
+      exp_s++;
+      exp_n++;
+      NEED(check_200_receipt(&r, &off));
+      doc_open(&doc, r.body, r.body_len);
+      NEED(doc.ok && decode_result_file(&doc.root, 0, "module.wasm", &raw, &rlen));
+      NEED(rlen >= 8 && raw[0] == 0x00 && raw[1] == 'a' && raw[2] == 's' && raw[3] == 'm');
+      free(raw);
+      doc_close(&doc);
+      http_resp_free(&r);
+    }
+    p_routes += check_report("route_build", ok);
+
+    /* t2, t3, t4 (tier 3 = 20c) on full domain/domain.lang -> Base64 output files */
+    {
+      static const struct {
+        const char *tool;
+        const char *route;
+        const char *tail;
+        const char *f0;
+        const char *f1;
+        size_t min_f1;
+      } EXPORTS[] = {
+        {"t2", "/v1/tools/t2", "\"name\":\"swap\"", "Nargo.toml", "main.nr", 500},
+        {"t3", "/v1/tools/t3", "\"name\":\"mask\"", "mask.json", "mask.t3", 200},
+        {"t4", "/v1/tools/t4", "\"name\":\"quote\"", "quote.json", "quote.bristol", 3000000},
+      };
+      for (size_t i = 0; i < sizeof EXPORTS / sizeof EXPORTS[0]; i++) {
+        X402Offer off;
+        char hdr[4096];
+        char nbuf[32];
+        char *jbody = NULL;
+        size_t jlen = 0;
+        Doc doc;
+        unsigned char *raw0 = NULL;
+        unsigned char *raw1 = NULL;
+        size_t len0 = 0;
+        size_t len1 = 0;
+        char cname[32];
+        ok = 1;
+        snprintf(nbuf, sizeof nbuf, "rt-n-%u", nonce_seq++);
+        NEED(make_offer(&off, EXPORTS[i].tool, 20, pay_to));
+        NEED(make_payment_hdr(&off, "0xok1", payer, nbuf, off.amount, hdr, sizeof hdr));
+        NEED(build_source_body(dom_text, dom_len, EXPORTS[i].tail, &jbody, &jlen));
+        NEED(http_post_json(srv.port, EXPORTS[i].route, hdr, jbody, jlen, &r));
+        free(jbody);
+        main_replies++;
+        exp_v++;
+        exp_s++;
+        exp_n++;
+        NEED(check_200_receipt(&r, &off));
+        doc_open(&doc, r.body, r.body_len);
+        NEED(doc.ok && decode_result_file(&doc.root, 0, EXPORTS[i].f0, &raw0, &len0) && len0 > 50);
+        NEED(doc.ok && decode_result_file(&doc.root, 1, EXPORTS[i].f1, &raw1, &len1) && len1 >= EXPORTS[i].min_f1);
+        free(raw0);
+        free(raw1);
+        doc_close(&doc);
+        http_resp_free(&r);
+        snprintf(cname, sizeof cname, "route_%s", EXPORTS[i].tool);
+        p_routes += check_report(cname, ok);
+      }
+    }
+  }
+  printf("serve routes: %d of %d\n", p_routes, ROUTE_CHECKS);
+
+  /* ---- Group 3: serve http (9 of 9) ---- */
+  {
+    HttpResp r;
+    ok = 1;
+    NEED(http_raw_str(srv.port, "GET /nope HTTP/1.1\r\nHost: x\r\n\r\n", &r) && r.status == 404);
+    main_replies++;
+    http_resp_free(&r);
+    NEED(http_raw_str(srv.port, "GET /health/ HTTP/1.1\r\nHost: x\r\n\r\n", &r) && r.status == 404);
+    main_replies++;
+    http_resp_free(&r);
+    p_http += check_report("http_404", ok);
+
+    ok = 1;
+    NEED(http_raw_str(srv.port, "POST /health HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n", &r) &&
+         r.status == 405 && strcmp(r.hdr_allow, "GET") == 0);
+    main_replies++;
+    http_resp_free(&r);
+    NEED(http_raw_str(srv.port, "GET /v1/tools/list-base HTTP/1.1\r\nHost: x\r\n\r\n", &r) &&
+         r.status == 405 && strcmp(r.hdr_allow, "POST") == 0);
+    main_replies++;
+    http_resp_free(&r);
+    p_http += check_report("http_405_allow", ok);
+
+    ok = 1;
+    NEED(http_raw_str(srv.port, "POST /v1/tools/list-base HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\r\n",
+                      &r) &&
+         r.status == 411);
+    main_replies++;
+    http_resp_free(&r);
+    p_http += check_report("http_411_length", ok);
+
+    /* 413 exact SERVE_TOOL_BODY_MAX allowed vs +1 refused (kills M24) */
+    ok = 1;
+    {
+      char *exact = malloc(SERVE_TOOL_BODY_MAX + 2);
+      if (exact != NULL) {
+        memset(exact, ' ', SERVE_TOOL_BODY_MAX);
+        exact[0] = '{';
+        exact[SERVE_TOOL_BODY_MAX - 1] = '}';
+        NEED(http_post_json(srv.port, "/v1/tools/list-base", NULL, exact, SERVE_TOOL_BODY_MAX, &r) && r.status == 402);
+        main_replies++;
+        http_resp_free(&r);
+        exact[SERVE_TOOL_BODY_MAX - 1] = ' ';
+        exact[SERVE_TOOL_BODY_MAX] = '}';
+        NEED(http_post_json(srv.port, "/v1/tools/list-base", NULL, exact, SERVE_TOOL_BODY_MAX + 1, &r) &&
+             r.status == 413);
+        main_replies++;
+        http_resp_free(&r);
+        free(exact);
+      } else {
+        ok = 0;
+      }
+    }
+    p_http += check_report("http_413_body_cap", ok);
+
+    ok = 1;
+    {
+      char biguri[SERVE_LINE_MAX + 64];
+      size_t pos = 0;
+      memcpy(biguri, "GET /", 5);
+      pos = 5;
+      memset(biguri + pos, 'a', SERVE_LINE_MAX);
+      pos += SERVE_LINE_MAX;
+      memcpy(biguri + pos, " HTTP/1.1\r\n\r\n", 13);
+      pos += 13;
+      NEED(http_raw_exchange(srv.port, biguri, pos, &r) && r.status == 414);
+      main_replies++;
+      http_resp_free(&r);
+    }
+    p_http += check_report("http_414_uri", ok);
+
+    ok = 1;
+    NEED(http_raw_str(srv.port,
+                      "POST /v1/tools/list-base HTTP/1.1\r\nHost: x\r\nContent-Type: text/plain\r\n"
+                      "Content-Length: 2\r\n\r\n{}",
+                      &r) &&
+         r.status == 415);
+    main_replies++;
+    http_resp_free(&r);
+    NEED(http_raw_str(srv.port,
+                      "POST /v1/tools/list-base HTTP/1.1\r\nHost: x\r\n"
+                      "Content-Type: application/json; charset=utf-8\r\nContent-Length: 2\r\n\r\n{}",
+                      &r) &&
+         r.status == 402);
+    main_replies++;
+    http_resp_free(&r);
+    p_http += check_report("http_415_ctype", ok);
+
+    ok = 1;
+    {
+      char many[4096];
+      size_t pos = (size_t)snprintf(many, sizeof many, "GET /health HTTP/1.1\r\n");
+      for (int i = 0; i < SERVE_HEADER_COUNT_MAX + 1; i++) {
+        pos += (size_t)snprintf(many + pos, sizeof many - pos, "X-H-%d: 1\r\n", i);
+      }
+      pos += (size_t)snprintf(many + pos, sizeof many - pos, "\r\n");
+      NEED(http_raw_exchange(srv.port, many, pos, &r) && r.status == 431);
+      main_replies++;
+      http_resp_free(&r);
+    }
+    p_http += check_report("http_431_head", ok);
+
+    ok = 1;
+    NEED(http_raw_str(srv.port,
+                      "POST /v1/tools/list-base HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+                      &r) &&
+         r.status == 501);
+    main_replies++;
+    http_resp_free(&r);
+    p_http += check_report("http_501_te", ok);
+
+    ok = 1;
+    NEED(http_raw_str(srv.port, "GET /health HTTP/2.0\r\nHost: x\r\n\r\n", &r) && r.status == 505);
+    main_replies++;
+    http_resp_free(&r);
+    NEED(http_raw_str(srv.port,
+                      "POST /v1/tools/list-base HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                      "Content-Length: 2\r\nPAYMENT-SIGNATURE: a\r\npayment-signature: b\r\n\r\n{}",
+                      &r) &&
+         r.status == 400);
+    main_replies++;
+    http_resp_free(&r);
+    NEED(http_post_json(srv.port, "/v1/tools/list-base", NULL, "{\r\n}\r\n", 6, &r) && r.status == 402);
+    main_replies++;
+    http_resp_free(&r);
+    p_http += check_report("http_505_dup_multi", ok);
+  }
+  printf("serve http: %d of %d\n", p_http, HTTP_CHECKS);
+
+  /* ---- Group 4: serve x402 (12 of 12) ---- */
+  {
+    HttpResp r;
+    X402Offer off1;
+    char url_lb[128];
+    char hdr[4096];
+    char hdr_paid[4096];
+    snprintf(url_lb, sizeof url_lb, "%s/v1/tools/list-base", srv.url);
+    (void)make_offer(&off1, "list-base", 1, pay_to);
+
+    /* 1. unpaid 402 (kills M12) */
+    ok = 1;
+    NEED(http_post_json(srv.port, "/v1/tools/list-base", NULL, "{}", 2, &r));
+    main_replies++;
+    NEED(check_402_reply(&r, &off1, url_lb, "payment required"));
+    NEED(check_stats(stub.port, exp_v, exp_s, exp_n));
+    http_resp_free(&r);
+    p_x402 += check_report("x402_unpaid_402", ok);
+
+    /* 2. bad PAYMENT-SIGNATURE -> 402 with 0 /verify calls */
+    ok = 1;
+    NEED(http_post_json(srv.port, "/v1/tools/list-base", "!!!bad!!!", "{}", 2, &r));
+    main_replies++;
+    NEED(check_402_reply(&r, &off1, url_lb, "bad_base64"));
+    NEED(check_stats(stub.port, exp_v, exp_s, exp_n));
+    http_resp_free(&r);
+    p_x402 += check_report("x402_bad_header_no_verify", ok);
+
+    /* 3. verify refusal -> 402, child tool NEVER runs (kills M13) */
+    ok = 1;
+    {
+      StubProc stub_m13;
+      StubProc srv_m13;
+      char clog_m13[PRICES_PATH_MAX];
+      snprintf(clog_m13, sizeof clog_m13, "%s/pontoon-m13-%ld.tsv", tmp_base, (long)getpid());
+      (void)unlink(clog_m13);
+      (void)unlink(tmp_child_log);
+      if (start_stub(&stub_m13, stub_bin, NULL)) {
+        char *av[] = {(char *)serve_bin, "--pay-to", pay_to, "--facilitator", stub_m13.url, "--network", "base-sepolia",
+                      "--pontoond", (char *)pontoond_bin, "--langc", (char *)self_bin, "--price-module",
+                      (char *)t1_wasm, "--price-log", tmp_price, "--count-log", clog_m13, "--work-dir", tmp_dir,
+                      "--port", "0", NULL};
+        if (start_serve_proc(&srv_m13, serve_bin, av, tmp_child_log, "ok")) {
+          NEED(make_payment_hdr(&off1, "0xbad1", payer, "m13-n1", off1.amount, hdr, sizeof hdr));
+          NEED(http_post_json(srv_m13.port, "/v1/tools/list-base", hdr, "{}", 2, &r));
+          NEED(r.status == 402 && strstr(r.body, "invalid_signature") != NULL);
+          NEED(check_stats(stub_m13.port, 1, 0, 0));
+          NEED(access(tmp_child_log, F_OK) != 0);
+          http_resp_free(&r);
+          kill_stub(&srv_m13);
+        } else {
+          ok = 0;
+        }
+        kill_stub(&stub_m13);
+      } else {
+        ok = 0;
+      }
+      (void)unlink(clog_m13);
+      (void)unlink(tmp_child_log);
+    }
+    p_x402 += check_report("x402_verify_refusal_no_tool", ok);
+
+    /* 4. paid 200 + PAYMENT-RESPONSE (kills M17) */
+    ok = 1;
+    NEED(make_payment_hdr(&off1, "0xok1", payer, "x402-paid-1", off1.amount, hdr_paid, sizeof hdr_paid));
+    NEED(http_post_json(srv.port, "/v1/tools/list-base", hdr_paid, "{}", 2, &r));
+    main_replies++;
+    exp_v++;
+    exp_s++;
+    exp_n++;
+    NEED(check_200_receipt(&r, &off1) && strstr(r.body, "Amount") != NULL);
+    NEED(check_stats(stub.port, exp_v, exp_s, exp_n));
+    http_resp_free(&r);
+    p_x402 += check_report("x402_paid_200_receipt", ok);
+
+    /* 5. replay refused 402, no tool output */
+    ok = 1;
+    NEED(http_post_json(srv.port, "/v1/tools/list-base", hdr_paid, "{}", 2, &r));
+    main_replies++;
+    exp_v++;
+    NEED(check_402_reply(&r, &off1, url_lb, "replay") && strstr(r.body, "Amount") == NULL);
+    NEED(check_stats(stub.port, exp_v, exp_s, exp_n));
+    http_resp_free(&r);
+    p_x402 += check_report("x402_replay_402", ok);
+
+    /* 6. settle refusal -> 402, NO result leaked (kills M14) */
+    ok = 1;
+    NEED(make_payment_hdr(&off1, "0xfailsettle1", payer, "x402-fs-1", off1.amount, hdr, sizeof hdr));
+    NEED(http_post_json(srv.port, "/v1/tools/list-base", hdr, "{}", 2, &r));
+    main_replies++;
+    exp_v++;
+    exp_s++;
+    NEED(check_402_reply(&r, &off1, url_lb, "settlement_failed") && strstr(r.body, "Amount") == NULL);
+    NEED(check_stats(stub.port, exp_v, exp_s, exp_n));
+    http_resp_free(&r);
+    p_x402 += check_report("x402_settle_refusal_no_result", ok);
+
+    /* 7. settle transport failure -> 502, NO result leaked (kills M15) */
+    ok = 1;
+    {
+      StubProc stub1;
+      StubProc srv1;
+      char clog1[PRICES_PATH_MAX];
+      snprintf(clog1, sizeof clog1, "%s/pontoon-m15-%ld.tsv", tmp_base, (long)getpid());
+      (void)unlink(clog1);
+      if (start_stub(&stub1, stub_bin, "1")) {
+        char *av[] = {(char *)serve_bin, "--pay-to", pay_to, "--facilitator", stub1.url, "--network", "base-sepolia",
+                      "--pontoond", (char *)pontoond_bin, "--langc", (char *)langc_bin, "--price-module",
+                      (char *)t1_wasm, "--price-log", tmp_price, "--count-log", clog1, "--work-dir", tmp_dir, "--port",
+                      "0", NULL};
+        if (start_serve_proc(&srv1, serve_bin, av, NULL, NULL)) {
+          NEED(make_payment_hdr(&off1, "0xok1", payer, "m15-n1", off1.amount, hdr, sizeof hdr));
+          NEED(http_post_json(srv1.port, "/v1/tools/list-base", hdr, "{}", 2, &r));
+          NEED(r.status == 502 && strstr(r.body, "Amount") == NULL && strstr(r.body, "settle") != NULL);
+          http_resp_free(&r);
+          kill_stub(&srv1);
+        } else {
+          ok = 0;
+        }
+        kill_stub(&stub1);
+      } else {
+        ok = 0;
+      }
+      (void)unlink(clog1);
+    }
+    p_x402 += check_report("x402_settle_upstream_502", ok);
+
+    /* 8. child fail and child timeout -> 500, settle_calls == 0 (kills M16) */
+    ok = 1;
+    {
+      StubProc stub_m16;
+      StubProc srv_f;
+      StubProc srv_t;
+      char clog_m16[PRICES_PATH_MAX];
+      snprintf(clog_m16, sizeof clog_m16, "%s/pontoon-m16-%ld.tsv", tmp_base, (long)getpid());
+      (void)unlink(clog_m16);
+      if (start_stub(&stub_m16, stub_bin, NULL)) {
+        char *av[] = {(char *)serve_bin, "--pay-to", pay_to, "--facilitator", stub_m16.url, "--network", "base-sepolia",
+                      "--pontoond", (char *)pontoond_bin, "--langc", (char *)self_bin, "--price-module",
+                      (char *)t1_wasm, "--price-log", tmp_price, "--count-log", clog_m16, "--work-dir", tmp_dir,
+                      "--tool-timeout", "1", "--port", "0", NULL};
+        if (start_serve_proc(&srv_f, serve_bin, av, NULL, "fail")) {
+          NEED(make_payment_hdr(&off1, "0xok1", payer, "m16-fail", off1.amount, hdr, sizeof hdr));
+          NEED(http_post_json(srv_f.port, "/v1/tools/list-base", hdr, "{}", 2, &r) && r.status == 500);
+          http_resp_free(&r);
+          kill_stub(&srv_f);
+        } else {
+          ok = 0;
+        }
+        if (start_serve_proc(&srv_t, serve_bin, av, NULL, "sleep")) {
+          NEED(make_payment_hdr(&off1, "0xok1", payer, "m16-sleep", off1.amount, hdr, sizeof hdr));
+          NEED(http_post_json(srv_t.port, "/v1/tools/list-base", hdr, "{}", 2, &r) && r.status == 500);
+          http_resp_free(&r);
+          kill_stub(&srv_t);
+        } else {
+          ok = 0;
+        }
+        NEED(check_stats(stub_m16.port, 2, 0, 0));
+        kill_stub(&stub_m16);
+      } else {
+        ok = 0;
+      }
+      (void)unlink(clog_m16);
+    }
+    p_x402 += check_report("x402_child_fail_timeout_no_settle", ok);
+
+    /* 9. isError:true tool result is paid */
+    ok = 1;
+    {
+      X402Offer off_chk;
+      static const char bad_prog[] = "{\"source\":\"not valid pontoon ???\"}";
+      NEED(make_offer(&off_chk, "check", 1, pay_to));
+      NEED(make_payment_hdr(&off_chk, "0xok1", payer, "x402-iserr-1", off_chk.amount, hdr, sizeof hdr));
+      NEED(http_post_json(srv.port, "/v1/tools/check", hdr, bad_prog, sizeof bad_prog - 1, &r));
+      main_replies++;
+      exp_v++;
+      exp_s++;
+      exp_n++;
+      NEED(check_200_receipt(&r, &off_chk) && strstr(r.body, "\"isError\":true") != NULL);
+      NEED(check_stats(stub.port, exp_v, exp_s, exp_n));
+      http_resp_free(&r);
+    }
+    p_x402 += check_report("x402_is_error_paid", ok);
+
+    /* 10. live price amendment mid-server reloads to [2, 6, 15] */
+    ok = 1;
+    {
+      X402Offer off2;
+      NEED(copy_file_bytes(path_am, tmp_price));
+      NEED(make_offer(&off2, "list-base", 2, pay_to));
+      NEED(http_post_json(srv.port, "/v1/tools/list-base", NULL, "{}", 2, &r));
+      main_replies++;
+      NEED(check_402_reply(&r, &off2, url_lb, "payment required"));
+      http_resp_free(&r);
+      NEED(make_payment_hdr(&off2, "0xok1", payer, "x402-am-1", off2.amount, hdr, sizeof hdr));
+      NEED(http_post_json(srv.port, "/v1/tools/list-base", hdr, "{}", 2, &r));
+      main_replies++;
+      exp_v++;
+      exp_s++;
+      exp_n++;
+      NEED(check_200_receipt(&r, &off2));
+      http_resp_free(&r);
+    }
+    p_x402 += check_report("x402_live_price_amend", ok);
+
+    /* 11. broken/missing price log mid-server -> 503, no stale price */
+    ok = 1;
+    NEED(copy_file_bytes(path_bad, tmp_price));
+    NEED(http_post_json(srv.port, "/v1/tools/list-base", NULL, "{}", 2, &r) && r.status == 503);
+    main_replies++;
+    http_resp_free(&r);
+    NEED(unlink(tmp_price) == 0);
+    NEED(http_post_json(srv.port, "/v1/tools/list-base", NULL, "{}", 2, &r) && r.status == 503);
+    main_replies++;
+    http_resp_free(&r);
+    NEED(copy_file_bytes(path_gen, tmp_price));
+    NEED(http_post_json(srv.port, "/v1/tools/list-base", NULL, "{}", 2, &r) &&
+         check_402_reply(&r, &off1, url_lb, "payment required"));
+    main_replies++;
+    http_resp_free(&r);
+    NEED(check_stats(stub.port, exp_v, exp_s, exp_n));
+    p_x402 += check_report("x402_broken_price_503", ok);
+
+    /* 12. client path, \u0070ath, out, out_dir refused 400 free (kills M20) */
+    ok = 1;
+    {
+      static const char p1[] = "{\"path\":\"domain/t1.lang\"}";
+      static const char p2[] = "{\"\\u0070ath\":\"domain/t1.lang\"}";
+      static const char p3[] = "{\"source\":\"def x : Unit := unit\\n\",\"target\":\"main\",\"out\":\"/tmp/x.wasm\"}";
+      static const char p4[] = "{\"source\":\"def x : Unit := unit\\n\",\"name\":\"swap\",\"out_dir\":\"/tmp\"}";
+      NEED(http_post_json(srv.port, "/v1/tools/check", NULL, p1, sizeof p1 - 1, &r) && check_path_blocked(&r, 0));
+      main_replies++;
+      http_resp_free(&r);
+      NEED(http_post_json(srv.port, "/v1/tools/check", NULL, p2, sizeof p2 - 1, &r) && check_path_blocked(&r, 0));
+      main_replies++;
+      http_resp_free(&r);
+      NEED(http_post_json(srv.port, "/v1/tools/build", NULL, p3, sizeof p3 - 1, &r) && check_path_blocked(&r, 0));
+      main_replies++;
+      http_resp_free(&r);
+      NEED(http_post_json(srv.port, "/v1/tools/t2", NULL, p4, sizeof p4 - 1, &r) && check_path_blocked(&r, 0));
+      main_replies++;
+      http_resp_free(&r);
+      NEED(check_stats(stub.port, exp_v, exp_s, exp_n));
+    }
+    p_x402 += check_report("x402_forbidden_paths_free", ok);
+  }
+  printf("serve x402: %d of %d\n", p_x402, X402_INT_CHECKS);
+
+  /* ---- Group 5: serve mcp (6 of 6) ---- */
+  {
+    HttpResp r;
+    static const char m_init[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\"}}";
+    static const char m_ping[] = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}";
+    static const char m_list[] = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}";
+    static const char m_note[] = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}";
+    static const char m_call[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":\"m1\",\"method\":\"tools/call\",\"params\":{\"name\":\"list-base\",\"arguments\":{}}}";
+    static const char m_path[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"check\",\"arguments\":{\"path\":\"domain/t1.lang\"}}}";
+    static const char m_out[] =
+      "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"build\",\"arguments\":{\"source\":\"def x : Unit := unit\\n\",\"target\":\"main\",\"out\":\"/tmp/z.wasm\"}}}";
+
+    ok = 1;
+    NEED(http_post_json(srv.port, "/mcp", NULL, m_init, sizeof m_init - 1, &r) && r.status == 200 &&
+         strstr(r.body, "2025-11-25") != NULL && check_stats(stub.port, exp_v, exp_s, exp_n));
+    main_replies++;
+    http_resp_free(&r);
+    p_mcp += check_report("mcp_initialize_free", ok);
+
+    ok = 1;
+    NEED(http_post_json(srv.port, "/mcp", NULL, m_ping, sizeof m_ping - 1, &r) && r.status == 200 &&
+         strstr(r.body, "\"result\":{}") != NULL && check_stats(stub.port, exp_v, exp_s, exp_n));
+    main_replies++;
+    http_resp_free(&r);
+    p_mcp += check_report("mcp_ping_free", ok);
+
+    ok = 1;
+    NEED(http_post_json(srv.port, "/mcp", NULL, m_list, sizeof m_list - 1, &r) && r.status == 200 &&
+         strstr(r.body, "\"name\":\"t4\"") != NULL && check_stats(stub.port, exp_v, exp_s, exp_n));
+    main_replies++;
+    http_resp_free(&r);
+    p_mcp += check_report("mcp_tools_list_free", ok);
+
+    ok = 1;
+    NEED(http_post_json(srv.port, "/mcp", NULL, m_note, sizeof m_note - 1, &r) && r.status == 202 && r.body_len == 0 &&
+         check_stats(stub.port, exp_v, exp_s, exp_n));
+    main_replies++;
+    http_resp_free(&r);
+    p_mcp += check_report("mcp_notification_202", ok);
+
+    ok = 1;
+    {
+      X402Offer off1;
+      X402Offer off_b;
+      char hdr[4096];
+      char url_mcp[128];
+      static const char m_build[] =
+        "{\"jsonrpc\":\"2.0\",\"id\":\"mb\",\"method\":\"tools/call\",\"params\":{\"name\":\"build\","
+        "\"arguments\":{\"source\":\"def x : Unit := unit\\n\",\"target\":\"main\"}}}";
+      Doc doc;
+      unsigned char *raw = NULL;
+      size_t rlen = 0;
+      snprintf(url_mcp, sizeof url_mcp, "%s/mcp", srv.url);
+      NEED(make_offer(&off1, "list-base", 1, pay_to));
+      NEED(http_post_json(srv.port, "/mcp", NULL, m_call, sizeof m_call - 1, &r) &&
+           check_402_reply(&r, &off1, url_mcp, "payment required"));
+      main_replies++;
+      http_resp_free(&r);
+      NEED(make_payment_hdr(&off1, "0xok1", payer, "mcp-n-1", off1.amount, hdr, sizeof hdr));
+      NEED(http_post_json(srv.port, "/mcp", hdr, m_call, sizeof m_call - 1, &r));
+      main_replies++;
+      exp_v++;
+      exp_s++;
+      exp_n++;
+      NEED(check_200_receipt(&r, &off1) && strstr(r.body, "\"id\":\"m1\"") != NULL &&
+           strstr(r.body, "Amount") != NULL);
+      http_resp_free(&r);
+      NEED(make_offer(&off_b, "build", 5, pay_to));
+      NEED(make_payment_hdr(&off_b, "0xok1", payer, "mcp-n-2", off_b.amount, hdr, sizeof hdr));
+      NEED(http_post_json(srv.port, "/mcp", hdr, m_build, sizeof m_build - 1, &r));
+      main_replies++;
+      exp_v++;
+      exp_s++;
+      exp_n++;
+      NEED(check_200_receipt(&r, &off_b));
+      doc_open(&doc, r.body, r.body_len);
+      {
+        const JsonValue *res = json_member(&doc.root, "result");
+        NEED(doc.ok && res != NULL && decode_result_file(res, 0, "module.wasm", &raw, &rlen) && rlen >= 8);
+      }
+      free(raw);
+      doc_close(&doc);
+      http_resp_free(&r);
+    }
+    p_mcp += check_report("mcp_tools_call_paid", ok);
+
+    ok = 1;
+    NEED(http_post_json(srv.port, "/mcp", NULL, m_path, sizeof m_path - 1, &r) && check_path_blocked(&r, 1));
+    main_replies++;
+    http_resp_free(&r);
+    NEED(http_post_json(srv.port, "/mcp", NULL, m_out, sizeof m_out - 1, &r) && check_path_blocked(&r, 1));
+    main_replies++;
+    http_resp_free(&r);
+    NEED(check_stats(stub.port, exp_v, exp_s, exp_n));
+    p_mcp += check_report("mcp_forbidden_path_rpc_error", ok);
+  }
+  printf("serve mcp: %d of %d\n", p_mcp, MCP_INT_CHECKS);
+
+  kill_stub(&srv);
+
+  /* ---- Group 6: serve count log (2 of 2) ---- */
+  {
+    size_t lines_first = 0;
+    ok = 1;
+    NEED(check_count_log_file(count_log, main_replies, pay_to, payer, &lines_first));
+    NEED(lines_first == main_replies);
+    p_clog += check_report("count_log_format_and_no_pii", ok);
+
+    /* Restart server on SAME count_log and verify O_APPEND preserves prior rows (kills M23) */
+    ok = 1;
+    {
+      StubProc srv2;
+      HttpResp r;
+      char *av[] = {(char *)serve_bin, "--pay-to", pay_to, "--facilitator", stub.url, "--network", "base-sepolia",
+                    "--pontoond", (char *)pontoond_bin, "--langc", (char *)langc_bin, "--price-module",
+                    (char *)t1_wasm, "--price-log", tmp_price, "--count-log", (char *)count_log, "--work-dir", tmp_dir,
+                    "--port", "0", "--max-requests", "1", NULL};
+      if (start_serve_proc(&srv2, serve_bin, av, NULL, NULL)) {
+        int ec = -1;
+        char *text = NULL;
+        size_t len = 0;
+        size_t nl_cnt = 0;
+        NEED(http_raw_str(srv2.port, "GET /health HTTP/1.1\r\nHost: x\r\n\r\n", &r) && r.status == 200);
+        http_resp_free(&r);
+        NEED(wait_stub_exit(&srv2, 5000, &ec) && ec == 0);
+        NEED(read_file_all(count_log, &text, &len));
+        if (text != NULL) {
+          for (size_t i = 0; i < len; i++) nl_cnt += text[i] == '\n' ? 1 : 0;
+          NEED(nl_cnt == lines_first + 1);
+          NEED(strstr(text, "\n1\tGET\t/health\t-\t200\tfree\t0\n") != NULL);
+          free(text);
+        }
+      } else {
+        ok = 0;
+      }
+    }
+    p_clog += check_report("count_log_append_no_trunc", ok);
+  }
+  printf("serve count log: %d of %d\n", p_clog, COUNTLOG_CHECKS);
+
+  kill_stub(&stub);
+  (void)unlink(tmp_price);
+  (void)unlink(tmp_clog2);
+  free(dom_text);
+  return (p_startup == STARTUP_CHECKS && p_routes == ROUTE_CHECKS && p_http == HTTP_CHECKS &&
+          p_x402 == X402_INT_CHECKS && p_mcp == MCP_INT_CHECKS && p_clog == COUNTLOG_CHECKS)
+           ? 0
+           : 1;
+}
+
+static int run_negative(const char *kind) {
+  char pay_to[X402_ADDRESS_LEN + 1];
+  X402Offer off;
+  X402Challenge ch;
+  make_runtime_addr(pay_to, '1');
+  if (!make_offer(&off, "list-base", 1, pay_to)) return 2;
+
+  if (strcmp(kind, "bad-402") == 0) {
+    static const char url[] = "http://127.0.0.1:8080/v1/tools/list-base";
+    HttpResp r;
+    const char *b64;
+    size_t blen;
+    memset(&r, 0, sizeof r);
+    if (!x402_build_challenge(&off, url, NULL, NULL, &ch)) return 2;
+    b64 = ch.header + strlen("PAYMENT-REQUIRED: ");
+    blen = ch.header_len - strlen("PAYMENT-REQUIRED: ") - 2;
+    r.status = 402;
+    snprintf(r.hdr_cache, sizeof r.hdr_cache, "no-store");
+    r.body = malloc(ch.body_len + 1);
+    r.hdr_required = malloc(blen + 1);
+    if (r.body == NULL || r.hdr_required == NULL) {
+      http_resp_free(&r);
+      return 2;
+    }
+    memcpy(r.body, ch.body, ch.body_len + 1);
+    r.body_len = ch.body_len;
+    memcpy(r.hdr_required, b64, blen);
+    r.hdr_required[blen] = '\0';
+    if (!check_402_reply(&r, &off, url, "payment required")) {
+      http_resp_free(&r);
+      fprintf(stderr, "FAIL: serve negative bad-402: baseline failed\n");
+      return 2;
+    }
+    r.hdr_required[0] = r.hdr_required[0] == 'A' ? 'B' : 'A';
+    if (!check_402_reply(&r, &off, url, "payment required")) {
+      http_resp_free(&r);
+      fprintf(stderr, "FAIL: serve negative bad-402: PAYMENT-REQUIRED mismatch detected\n");
+      return 1;
+    }
+    http_resp_free(&r);
+    return 0;
+  }
+
+  if (strcmp(kind, "bad-replay") == 0) {
+    static const char url[] = "http://127.0.0.1:8080/v1/tools/list-base";
+    HttpResp good;
+    HttpResp bad200;
+    const char *b64;
+    size_t blen;
+    memset(&good, 0, sizeof good);
+    memset(&bad200, 0, sizeof bad200);
+    if (!x402_build_challenge(&off, url, NULL, "replay", &ch)) return 2;
+    b64 = ch.header + strlen("PAYMENT-REQUIRED: ");
+    blen = ch.header_len - strlen("PAYMENT-REQUIRED: ") - 2;
+    good.status = 402;
+    snprintf(good.hdr_cache, sizeof good.hdr_cache, "no-store");
+    good.body = malloc(ch.body_len + 1);
+    good.hdr_required = malloc(blen + 1);
+    if (good.body == NULL || good.hdr_required == NULL) {
+      http_resp_free(&good);
+      return 2;
+    }
+    memcpy(good.body, ch.body, ch.body_len + 1);
+    good.body_len = ch.body_len;
+    memcpy(good.hdr_required, b64, blen);
+    good.hdr_required[blen] = '\0';
+    if (!check_402_reply(&good, &off, url, "replay")) {
+      http_resp_free(&good);
+      return 2;
+    }
+    http_resp_free(&good);
+    bad200.status = 200;
+    bad200.body = malloc(64);
+    if (bad200.body == NULL) return 2;
+    snprintf(bad200.body, 64, "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"isError\":false}");
+    bad200.body_len = strlen(bad200.body);
+    if (!check_402_reply(&bad200, &off, url, "replay")) {
+      http_resp_free(&bad200);
+      fprintf(stderr, "FAIL: serve negative bad-replay: replay accepted instead of 402\n");
+      return 1;
+    }
+    http_resp_free(&bad200);
+    return 0;
+  }
+
+  if (strcmp(kind, "bad-path") == 0) {
+    HttpResp blocked;
+    HttpResp allowed;
+    memset(&blocked, 0, sizeof blocked);
+    memset(&allowed, 0, sizeof allowed);
+    blocked.status = 400;
+    blocked.body = malloc(64);
+    allowed.status = 200;
+    allowed.body = malloc(64);
+    if (blocked.body == NULL || allowed.body == NULL) {
+      http_resp_free(&blocked);
+      http_resp_free(&allowed);
+      return 2;
+    }
+    snprintf(blocked.body, 64, "{\"error\":\"host paths are refused\"}");
+    blocked.body_len = strlen(blocked.body);
+    snprintf(allowed.body, 64, "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"isError\":false}");
+    allowed.body_len = strlen(allowed.body);
+    if (!check_path_blocked(&blocked, 0)) {
+      http_resp_free(&blocked);
+      http_resp_free(&allowed);
+      return 2;
+    }
+    if (!check_path_blocked(&allowed, 0)) {
+      http_resp_free(&blocked);
+      http_resp_free(&allowed);
+      fprintf(stderr, "FAIL: serve negative bad-path: host path regression detected\n");
+      return 1;
+    }
+    http_resp_free(&blocked);
+    http_resp_free(&allowed);
+    return 0;
+  }
+
+  fprintf(stderr, "usage: servetool --negative bad-402|bad-replay|bad-path\n");
+  return 2;
+}
+
 int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
+  if ((argc == 2 && strcmp(argv[1], "mcp") == 0) ||
+      (argc == 3 && strcmp(argv[1], "--kit") == 0 && strcmp(argv[2], "mcp") == 0)) {
+    return run_mock_mcp_child();
+  }
   if (argc == 2 && strcmp(argv[1], "--unit") == 0) {
     return run_unit();
   }
@@ -1434,6 +2948,15 @@ int main(int argc, char **argv) {
   if (argc == 5 && strcmp(argv[1], "--prices") == 0) {
     return run_prices(argv[2], argv[3], argv[4]);
   }
-  fprintf(stderr, "usage: servetool --unit | --stub X402STUB | --prices PONTOOND MODULE.wasm FIXTURES_DIR\n");
+  if (argc == 10 && strcmp(argv[1], "--integration") == 0) {
+    return run_integration(argv[0], argv[2], argv[3], argv[4], argv[5], argv[6], argv[7], argv[8], argv[9]);
+  }
+  if (argc == 3 && strcmp(argv[1], "--negative") == 0) {
+    return run_negative(argv[2]);
+  }
+  fprintf(stderr,
+          "usage: servetool --unit | --stub X402STUB | --prices PONTOOND T1.wasm FIXTURES |\n"
+          "       --integration SERVE LANGC PONTOOND X402STUB T1.wasm FIXTURES DOMAIN COUNT_LOG |\n"
+          "       --negative bad-402|bad-replay|bad-path\n");
   return 2;
 }

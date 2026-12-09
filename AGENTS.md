@@ -1,6 +1,6 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S17b1 (`docs/PLAN.md` section 12; S17b2 is next). `langc`
+pontoon-lang is at S17b2 (`docs/PLAN.md` section 12; S18 is next). `langc`
 checks and evaluates the domain types and the operations of `design/DESIGN.md`,
 lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm`, the 19 WRK party
 entries of `domain/wrk.lang` to `wrk.wasm` and the 8 sealed-settlement entries
@@ -108,6 +108,13 @@ sibling languages for other jobs.
   HTTP server of `langc serve`. `langc serve` starts it with `execv`. It
   runs each tool as a child `langc mcp` process. Only `build/servetool`
   and `build/langc-serve` link libcurl.
+- `langc serve` (S17): the 11 `langc mcp` tools over HTTP behind x402
+  version 2, on `POST /v1/tools/*` and `POST /mcp`. `docs/SERVE.md`
+  specifies the flags, the routes, the payment flow, the limits, and the
+  count log.
+- `build/servetool --integration ...` starts `build/langc-serve` and
+  `build/x402stub` on loopback ports and gives 6 count rows.
+  `build/servetool --negative KIND` is a control that must exit 1 (S17b2).
 - `docs/host/README.md` section "CLI" gives the codes and the JSON keys.
   `docs/MCP.md` specifies `langc mcp`, its 11 tools, errors, and limits.
   `skills/pontoon-lang/SKILL.md` is the Agent Skill: 5 graded examples with
@@ -115,9 +122,7 @@ sibling languages for other jobs.
 
 ## Tools for agents (planned)
 
-- `langc serve`: the same tools over HTTP behind x402. S17b1 has the
-  server (`build/langc-serve`); the integration gate rows and
-  `docs/SERVE.md` come with S17b2.
+- `server.json` (the MCP Registry entry) and `openapi.yaml` (S18).
 
 ## Funding
 

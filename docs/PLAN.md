@@ -1751,6 +1751,16 @@ are USER inputs; `langc serve` does not start without them (OI-5). The x402
 shape follows mandate-lang `docs/VALIDATION.md` "The x402 route (S8)". Field
 names are checked against the x402 text in S17 (OI-1).
 
+S17 result (S17b2): `build/langc-serve` gives the 11 tools of `langc mcp`
+on `POST /v1/tools/*` and on `POST /mcp`. A paid call follows the order of
+the mandate-lang shape: read the governed price, send a 402 response with
+the price if the request has no payment, verify the payment with the
+facilitator, run the tool, then settle the payment. The properties are: a
+request that is refused before the tool runs pays nothing; a tool process
+that fails or does not reply in time gets no settle call; a refused settle
+call gets no tool result; only a settled call gets a `PAYMENT-RESPONSE`
+header. `docs/SERVE.md` specifies the routes, the limits and the count log.
+
 ### 8.5 The demo
 
 Two domains, one pool on each. Two deposits are attested and settle in a
@@ -1853,7 +1863,7 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S14b2 | Sealed reserves part 2 (Q-S14b-1 (a) to Q-S14b-3 (a), Q-S14b2-1 (a) to Q-S14b2-4 (a), base `f9aeaf0`, OI-37 OPEN, law C4 stays ASSUMED): `domain/seal.lang` (`build/seal.wasm`, 8 share, combine, flow, message, signature and certificate entries), 7 read-only T3 DAG accessors, native C99 member worker `build/sealworker` (full `mask` DAG with 144 real PBS, `mux64` sample with 24 real PBS), 134 `pontoond call` parity rows, live member-mode settlement runs (n = 5 and n = 3, 5 `sealCertW` replay rows, 4 cheat rows), 14 `make -B` mutants | DONE |
 | S16a | `langc [--kit] mcp` stdio JSON-RPC 2.0 server (`2025-11-25`, 11 tools, `path` xor `source` with `<source>`, `src/mcp.{h,c}`, `src/jsonin.{h,c}`), CLI verbs `explain`, `base`, `law` (`src/front/codes.c` 71 rows, `src/front/plantab.{h,c}` 27 base + 26 laws synced with `src/front/json.c`), `build/mcptool` (`test/mcptool.c`, 12 rows in `test/mcp/*.{in,out}`), 11 gate rows, 4 `test/review.sh` isolation guards, `docs/MCP.md` (Q-S16-1 (a) to Q-S16-4 (a), Q-S16-6 (a), OI-38 OPEN; base `601180a`, S14b2 `u7` close gate accepted as `u0`) | DONE |
 | S16b | `skills/pontoon-lang/SKILL.md`, 5 graded examples (`examples/skill/g1..g5-*.lang`, `kit.txt`), `build/skilltool` (`test/skilltool.c`) and 3 negative fixtures (Q-S16-5 (a), Q-S16-6 (a)); 4 gate count lines (`skill negatives: 4 of 4`); 12 of 13 `make -B` mutant rows KILLED, OI-39 OPEN | DONE |
-| S17 | `langc serve` and x402 with the C stub facilitator | |
+| S17 | `langc serve` and x402 with the C stub facilitator: S17a1 (x402 version 2 wire layer), S17a2 (facilitator client and governed price loader), S17b1 (`build/langc-serve`), S17b2 (integration and negative gate rows, `docs/SERVE.md`); Q-S17-1 to Q-S17-15 | DONE |
 | S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` | |
 | S19 | The public test-network row (Q-S0-38 (a)) | |
 | S20 | Token comparison against Python and Rust | |
@@ -2536,6 +2546,24 @@ The S17b1 summary (Q-S17-1 (a), Q-S17-11 (a) to Q-S17-15 (a)):
   layer, the seal worker, and pontoond out of `build/langc-serve`.
 - Split (Q-S17-15 (a)): S17b2 (the `--integration` and `--negative` gate
   rows, `docs/SERVE.md`, and the mutant run) is NEXT.
+
+The S17b2 summary (Q-S17-15 (a)):
+- Base: HEAD `9618165` (S17b1; `make check` passed with 0 gate failures,
+  10 of 10 serve unit checks, 10 of 10 facilitator stub checks, and
+  6 of 6 governed price checks).
+- `test/servetool.c` has 2 new modes. `--integration` starts
+  `build/langc-serve` and `build/x402stub` on loopback ports and sends the
+  requests as an HTTP client. `--negative KIND` (`bad-402`, `bad-replay`,
+  `bad-path`) is a control: each kind must exit 1.
+- Gate rows: `serve startup: 7 of 7`, `serve routes: 13 of 13`,
+  `serve http: 9 of 9`, `serve x402: 12 of 12`, `serve mcp: 6 of 6`,
+  `serve count log: 2 of 2`, and `serve negatives: 3 of 3`.
+- `docs/SERVE.md` specifies `langc serve`: the flags, the governed prices,
+  the routes, the HTTP/1.1 subset, the x402 version 2 payment flow, the
+  count log, and the test tools.
+- Mutants M12 to M25: 15 of 15 `make -B` rows KILLED.
+- S17 is complete. S18 (`server.json`, `openapi.yaml`, `llms.txt`,
+  `funding.json`, `.github/FUNDING.yml`) is NEXT.
 
 ## 13. Open items
 

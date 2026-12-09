@@ -27,6 +27,7 @@ The plan is `docs/PLAN.md`.
 | `design/pool-bridge-design.md` | The pool and bridge design of the USER. |
 | `docs/PLAN.md` | Readings, route, slices, open questions. |
 | `docs/MCP.md` | MCP `2025-11-25` stdio server (`langc mcp`), 11 tools, errors, limits. |
+| `docs/SERVE.md` | HTTP server (`langc serve`): routes, x402 version 2 payment flow, governed prices, limits, count log. |
 | `skills/pontoon-lang/SKILL.md` | Agent Skill: 5 graded examples with commands, outputs and exit codes. |
 | `examples/skill/` | The 5 graded example programs of the skill and `kit.txt`. |
 | `AGENTS.md` | Notes for coding agents. |
@@ -68,6 +69,10 @@ The plan is `docs/PLAN.md`.
   server exposing 11 tools (`check`, `fmt`, `explain`, `list-base`, `show-law`,
   `eval`, `report`, `build`, `t2`, `t3`, `t4`) with `path` xor inline `source`
   (`<source>`). See `docs/MCP.md`.
+- `build/langc [--kit] serve --pay-to ADDR --facilitator URL --network NET
+  --price-module T1.wasm --price-log LOG --count-log PATH` starts
+  `build/langc-serve`, the HTTP server that gives the same 11 tools behind
+  x402 version 2 (`POST /v1/tools/*` and `POST /mcp`). See `docs/SERVE.md`.
 - `build/skilltool` (`test/skilltool.c`, a test tool) compares
   `skills/pontoon-lang/SKILL.md` with the files of `examples/skill/` and with
   the outputs and exit codes of `build/langc`.
@@ -92,8 +97,9 @@ The plan is `docs/PLAN.md`.
 
 `docs/host/README.md` section "CLI" gives the codes, the JSON keys and the
 exit status. `docs/MCP.md` specifies `langc mcp`, its 11 tools, reply shapes,
-error codes and limits. `skills/pontoon-lang/SKILL.md` is the Agent Skill for
-coding agents.
+error codes and limits. `docs/SERVE.md` specifies `langc serve`, its routes,
+the x402 payment flow and the count log. `skills/pontoon-lang/SKILL.md` is the
+Agent Skill for coding agents.
 
 ## License
 
