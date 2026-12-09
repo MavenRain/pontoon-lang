@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.MavenRain/pontoon-lang",
+  "title": "pontoon-lang",
+  "description": "Check, evaluate, build, and export pontoon-lang liquidity bridge programs with langc MCP tools.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/MavenRain/pontoon-lang",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/MavenRain/pontoon-lang"
+}

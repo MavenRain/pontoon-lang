@@ -1,0 +1,61 @@
+{
+  "$schema": "https://fundingjson.org/schema/v1.1.1.json",
+  "version": "v1.1.1",
+  "entity": {
+    "type": "individual",
+    "role": "owner",
+    "name": "MavenRain",
+    "email": "",
+    "description": "Independent maintainer of pontoon-lang and related formal verification DSLs.",
+    "webpageUrl": {
+      "url": "https://github.com/MavenRain"
+    }
+  },
+  "projects": [
+    {
+      "guid": "pontoon-lang",
+      "name": "pontoon-lang",
+      "description": "Cubical TT language and TinyCC toolchain for an off-chain liquidity bridge with AMM pools and a self-amending threshold authority, with Wasm replay, ZK/FHE/MPC circuit exports, MCP tools, and x402 HTTP routes.",
+      "webpageUrl": {
+        "url": "https://github.com/MavenRain/pontoon-lang"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/MavenRain/pontoon-lang"
+      },
+      "licenses": [
+        "spdx:MIT OR Apache-2.0"
+      ],
+      "tags": [
+        "cryptography",
+        "finance",
+        "programming",
+        "developer-tools",
+        "server"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "github-sponsors",
+        "type": "payment-provider",
+        "address": "https://github.com/sponsors/MavenRain",
+        "description": "GitHub Sponsors for MavenRain."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "general-sponsorship",
+        "status": "active",
+        "name": "Sponsor pontoon-lang",
+        "description": "One-time or recurring sponsorship for pontoon-lang maintenance and verification tooling.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "other",
+        "channels": [
+          "github-sponsors"
+        ]
+      }
+    ]
+  }
+}

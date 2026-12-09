@@ -28,6 +28,10 @@ The plan is `docs/PLAN.md`.
 | `docs/PLAN.md` | Readings, route, slices, open questions. |
 | `docs/MCP.md` | MCP `2025-11-25` stdio server (`langc mcp`), 11 tools, errors, limits. |
 | `docs/SERVE.md` | HTTP server (`langc serve`): routes, x402 version 2 payment flow, governed prices, limits, count log. |
+| `server.json` | MCP Registry manifest (`2025-12-11`) for `io.github.MavenRain/pontoon-lang`. |
+| `openapi.yaml` | OpenAPI 3.1.0 contract (JSON/YAML 1.2) for all 13 `langc serve` routes and x402 v2 402 replies. |
+| `llms.txt` | Discovery index with repository-relative links to finished files. |
+| `funding.json`, `.github/FUNDING.yml` | Funding metadata (`funding.json` `v1.1.1`, GitHub Sponsors channel only). |
 | `skills/pontoon-lang/SKILL.md` | Agent Skill: 5 graded examples with commands, outputs and exit codes. |
 | `examples/skill/` | The 5 graded example programs of the skill and `kit.txt`. |
 | `AGENTS.md` | Notes for coding agents. |
@@ -98,8 +102,10 @@ The plan is `docs/PLAN.md`.
 `docs/host/README.md` section "CLI" gives the codes, the JSON keys and the
 exit status. `docs/MCP.md` specifies `langc mcp`, its 11 tools, reply shapes,
 error codes and limits. `docs/SERVE.md` specifies `langc serve`, its routes,
-the x402 payment flow and the count log. `skills/pontoon-lang/SKILL.md` is the
-Agent Skill for coding agents.
+the x402 payment flow and the count log. `server.json`, `openapi.yaml`,
+`llms.txt`, `funding.json`, and `.github/FUNDING.yml` provide discovery and
+funding metadata (S18a). `skills/pontoon-lang/SKILL.md` is the Agent Skill
+for coding agents.
 
 ## License
 

@@ -229,6 +229,13 @@ Status: S16b DONE (2026-12-07): the Agent Skill and its driver (`skills/pontoon-
 | 2026-12-07 | Q-S16-5 (a), `SKILL.md` path and harness (the recommendation): `skills/pontoon-lang/SKILL.md` + `examples/skill/g1..g5-*.lang` + `examples/skill/kit.txt` + `test/skilltool.c` + 3 negative fixtures (permit-lang form, landed in S16b). Edits: sections 1.23, 12. | USER, S16 |
 | 2026-12-07 | Q-S16-6 (a), commit split vs 2,900-line diff cap (the recommendation): split into S16a (`langc mcp`, `explain`/`base`/`law`, `test/mcptool.c`, `docs/MCP.md`) and S16b (`skills/pontoon-lang/SKILL.md`, 5 graded examples, `test/skilltool.c`). Edits: sections 1.23, 12. | USER, S16 |
 | 2026-12-07 | S16a base-gate ruling: after three host-load blocks on `u0`, accept the S14b2 `u7` close gate (`rc 0`, `2408 s`, `peak_sum_kb 1949536`, `guard no kill`, 0 `FAIL` rows) as the `u0` base gate for HEAD `601180a` (`git diff f9aeaf0 601180a --diff-filter=M` and full diff hashes match the gated `u7` tree; 11 of 11 `u6-files.sha1` OK). Host load guard remains in force for the S16a `u3` close gate. Edits: sections 1.23, 12. | USER, S16a |
+| 2026-12-08 | Q-S18-0 (a): Accept the committed S17b2 commit `67e3c9d` (tree `c9afe324`; gated tree `66b4f2c0` plus `docs/SERVE.md` +3/-1, which no test or Makefile rule reads) as the S18 base; reuse the S17b2 s12 close gate result. Edits: section 12. | USER, S18 |
+| 2026-12-08 | Q-S18-1 (a): Write `server.json` against the MCP Registry schema `2025-12-11` (`server.schema.json`) with name `io.github.MavenRain/pontoon-lang`, `repository`, and `websiteUrl`, and with no `packages` and no `remotes`. Supersedes Q-S0-32 (a) until a package and a deploy exist. Closes OI-2. Edits: sections 9, 12, 13. | USER, S18 |
+| 2026-12-08 | Q-S18-2 (a): Write `openapi.yaml` as OpenAPI 3.1.0 in JSON text (valid YAML 1.2) with no `x-*` keys, all 13 `langc serve` routes of `docs/SERVE.md`, the exact price of each tier in the 402 reply, and no hardcoded `payTo` or Base mainnet contract constant. Edits: sections 9, 12. | USER, S18 |
+| 2026-12-08 | Q-S18-3 (a): Write `funding.json` `v1.1.1` with entity `MavenRain`, empty `email`, the `github-sponsors` channel only, 5 official FLOSS tags, and zero crypto addresses. Closes OI-3. Edits: sections 9, 12, 13. | USER, S18 |
+| 2026-12-08 | Q-S18-4 (a): Write `.github/FUNDING.yml` as `github: [MavenRain]`. Add no `ai-donate.json` (Q-S0-34 (a)). Edits: sections 9, 12. | USER, S18 |
+| 2026-12-08 | Q-S18-5 (a): Write `llms.txt` v2.1 with repository-relative links, 3 H2 sections, and links to finished files only (no S0 drafts). Edits: sections 9, 12. | USER, S18 |
+| 2026-12-08 | Q-S18-6 (a): Split S18 into two commits below the 2,900-line cap, each with its own close gate: S18a (the 5 metadata files and docs rows) and S18b (`test/metatool.c` / `build/metatool`, `Makefile` wiring, `meta` gate rows, and mutants). Edits: section 12. | USER, S18 |
 
 The seed is `bin/new-lang.sh pontoon-lang tcc-wasm` from lang-template
 5265a2a. The kit gives the parser, the checker, the evaluator, the lowering
@@ -1783,20 +1790,20 @@ an outward step that the USER does.
 | An MCP server in TinyCC (`langc mcp`) | S16 |
 | `AGENTS.md` and a README table on when to use the language | S0 DRAFT, S21 final |
 | Token-count comparison against Python and Rust | S20 (Q-S0-39) |
-| MCP server entry in the public registries | S18 `server.json` (Q-S0-32); submission USER |
-| An OpenAPI description | S18 `openapi.yaml` (Q-S0-33) |
+| MCP server entry in the public registries | S18a `server.json` (DONE, Q-S18-1 (a)); submission USER |
+| An OpenAPI description | S18a `openapi.yaml` (DONE, Q-S18-2 (a)) |
 | The price in the 402 response | S17 (Q-S0-30) |
 | Sec 1: MCP tools and x402 endpoints, price $0.01 to $0.20 | S16, S17 |
 | Sec 1: Agent Skills | S16 |
-| Sec 2: FUNDING.yml, funding.json, llms.txt, ai-donate.json | S18 (Q-S0-34) |
+| Sec 2: FUNDING.yml, funding.json, llms.txt, ai-donate.json | S18a (DONE, Q-S0-34, Q-S18-3 to Q-S18-5; no ai-donate.json) |
 | Sec 2: AGENTS.md or Skills in the repo | S16, S21 |
 | Sec 3: AgentFund milestones | S21 candidates (Q-S0-36); campaign USER |
 | Sec 3: human channels (GitHub Sponsors) | Sponsor flag at the seed; channels USER |
 | Sec 4: frame the value in agent terms | S21 (Q-S0-37) |
-| Start 1: funding metadata | S18 |
+| Start 1: funding metadata | S18a (DONE) |
 | Start 2: one capability as MCP tool or x402 endpoint | S16, S17 |
 | Start 3: a short Skill | S16 |
-| Start 4: list the tool in discovery surfaces | S18 files; listing USER |
+| Start 4: list the tool in discovery surfaces | S18a files (DONE); listing USER |
 | Start 5: measure agent traffic and payments | S17 count log (Q-S0-35); reading USER |
 
 USER steps: each deploy of `langc serve`, the TLS proxy of `langc serve` and
@@ -1864,7 +1871,7 @@ No new node, Python or shell harness. The kit's node differential stays.
 | S16a | `langc [--kit] mcp` stdio JSON-RPC 2.0 server (`2025-11-25`, 11 tools, `path` xor `source` with `<source>`, `src/mcp.{h,c}`, `src/jsonin.{h,c}`), CLI verbs `explain`, `base`, `law` (`src/front/codes.c` 71 rows, `src/front/plantab.{h,c}` 27 base + 26 laws synced with `src/front/json.c`), `build/mcptool` (`test/mcptool.c`, 12 rows in `test/mcp/*.{in,out}`), 11 gate rows, 4 `test/review.sh` isolation guards, `docs/MCP.md` (Q-S16-1 (a) to Q-S16-4 (a), Q-S16-6 (a), OI-38 OPEN; base `601180a`, S14b2 `u7` close gate accepted as `u0`) | DONE |
 | S16b | `skills/pontoon-lang/SKILL.md`, 5 graded examples (`examples/skill/g1..g5-*.lang`, `kit.txt`), `build/skilltool` (`test/skilltool.c`) and 3 negative fixtures (Q-S16-5 (a), Q-S16-6 (a)); 4 gate count lines (`skill negatives: 4 of 4`); 12 of 13 `make -B` mutant rows KILLED, OI-39 OPEN | DONE |
 | S17 | `langc serve` and x402 with the C stub facilitator: S17a1 (x402 version 2 wire layer), S17a2 (facilitator client and governed price loader), S17b1 (`build/langc-serve`), S17b2 (integration and negative gate rows, `docs/SERVE.md`); Q-S17-1 to Q-S17-15 | DONE |
-| S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` | |
+| S18 | `server.json`, `openapi.yaml`, `llms.txt`, `funding.json`, `.github/FUNDING.yml` (Q-S18-0 to Q-S18-6 (a)): S18a (the 5 metadata files, offline schema cross-check PASS, OI-2 and OI-3 CLOSED) DONE; S18b (`test/metatool.c`, `Makefile` wiring, `meta` gate rows, mutants) NEXT | S18a DONE |
 | S19 | The public test-network row (Q-S0-38 (a)) | |
 | S20 | Token comparison against Python and Rust | |
 | S21 | README and AGENTS final, the demo, candidate milestones, the R2 gate row | |
@@ -2563,7 +2570,43 @@ The S17b2 summary (Q-S17-15 (a)):
   count log, and the test tools.
 - Mutants M12 to M25: 15 of 15 `make -B` rows KILLED.
 - S17 is complete. S18 (`server.json`, `openapi.yaml`, `llms.txt`,
-  `funding.json`, `.github/FUNDING.yml`) is NEXT.
+  `funding.json`, `.github/FUNDING.yml`) is split into S18a and S18b
+  (Q-S18-6 (a)).
+
+The S18a summary (Q-S18-0 (a) to Q-S18-6 (a)):
+- Base: HEAD `67e3c9d` (S17b2; tree `c9afe324`, Q-S18-0 (a)).
+- `server.json` (12 lines): MCP Registry schema `2025-12-11`
+  (`server.schema.json`), name `io.github.MavenRain/pontoon-lang`,
+  `repository` and `websiteUrl`, no `packages`, no `remotes` (Q-S18-1 (a),
+  OI-2 CLOSED).
+- `openapi.yaml` (1,997 lines): OpenAPI 3.1.0 as JSON text (valid YAML 1.2),
+  all 13 `langc serve` routes of `docs/SERVE.md` (`GET /health`, `POST /mcp`,
+  and 11 `POST /v1/tools/*`), governed x402 v2 402 tier schemas (`10000`,
+  `50000`, `200000` genesis defaults; governed 1 to 20 cents), `files` array
+  on `ToolResult`, `additionalProperties: false` and host-path refusal
+  (`path`, `out`, `out_dir`), 0 `x-*` keys, no hardcoded `payTo` and no Base
+  mainnet contract constant (Q-S18-2 (a), Q-S17-9 (a), OI-5).
+- `llms.txt` (28 lines): v2.1 shape with 3 H2 sections and 14
+  repository-relative links to finished files only, zero S0 drafts
+  (Q-S18-5 (a)).
+- `funding.json` (61 lines): schema `v1.1.1`, entity `MavenRain`, empty
+  `email`, `github-sponsors` channel only, 5 official FLOSS tags
+  (`cryptography`, `finance`, `programming`, `developer-tools`, `server`),
+  zero crypto addresses (Q-S18-3 (a), OI-3 CLOSED).
+- `.github/FUNDING.yml` (1 line): `github: [MavenRain]`. No `ai-donate.json`
+  (Q-S18-4 (a), Q-S0-34 (a)).
+- Offline schema cross-check (`W/s18/schema-check.py` against local schema
+  copies): PASS on `server.json`, `funding.json`, `floss-project-tags.txt`,
+  `openapi.yaml` (2025-09-15 and 2022-10-07 Draft 2020-12 schemas, JSON/YAML
+  1.2 identity, 77 embedded schemas, 255 resolved `$ref` pointers, 0 `x-*`
+  keys, OI-5 scan, 3 negative self-tests, and 26 live-shaped payload checks).
+- Review correction: genesis tier amounts are schema examples, so every
+  governed price from 1 to 20 cents remains valid. Schema validation accepts
+  all 60 challenges emitted by the C payment code (20 prices for each tier).
+- Zero edits to C sources, `Makefile`, `test/`, `domain/`, `skills/`,
+  `docs/MCP.md`, or `docs/SERVE.md`.
+- Split (Q-S18-6 (a)): S18b (`test/metatool.c` / `build/metatool`, `Makefile`
+  wiring, `meta` gate rows, and mutants) is NEXT.
 
 ## 13. Open items
 
@@ -2572,12 +2615,21 @@ The S17b2 summary (Q-S17-15 (a)):
   Base Sepolia USDC constants are in the tree; Base mainnet requires
   `--asset` and `--asset-name` at start; `extra.assetTransferMethod`
   other than `eip3009` is refused.
-- OI-2 The `server.json` schema of the MCP Registry. Check it in S18.
-- OI-3 The `funding.json` schema. Check it in S18.
+- OI-2 CLOSED (S18a, Q-S18-1 (a)). Pinned to the `2025-12-11` MCP Registry
+  schema (`server.schema.json`, verified offline against the local schema
+  copy); `server.json` has `repository` and `websiteUrl`, no `packages` and
+  no `remotes`.
+- OI-3 CLOSED (S18a, Q-S18-3 (a)). Pinned to the `v1.1.1` `funding.json`
+  schema (verified offline against the local schema copy and official
+  `floss-project-tags.txt`); `funding.json` has the `github-sponsors`
+  channel only and zero crypto addresses.
 - OI-4 CLOSED (S3). The kit row "a trap is equal to a trap" is gone. By
   Q-S0-42 (a), a trap line on either side of the differential is a failure.
 - OI-5 The facilitator URL and the payTo address are USER inputs. No default
-  address in the repo.
+  address in the repo. S18a: the 5 metadata files hold zero hardcoded `payTo`
+  values, zero wallet addresses, and no Base mainnet asset constant
+  (`openapi.yaml` names only the built-in Base Sepolia test USDC address of
+  `src/serve/x402.c`).
 - OI-6 Committee key generation (DKG), with the TFHE keys of Q-S0-23 (a):
   EXTERNAL or a USER step.
 - OI-7 The share of each member of a batch: a pro-rata split multiplies two

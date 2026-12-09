@@ -1,0 +1,28 @@
+# pontoon-lang
+
+> pontoon-lang is a Cubical TT language for an off-chain liquidity bridge with AMM pools under a self-amending threshold authority. The TinyCC compiler langc checks and formats programs, lowers total zero-import Wasm modules replayed by pontoond, exports Noir (T2), TFHE (T3), and Bristol Fashion (T4) circuits, and serves 11 authoring and export tools over stdio MCP (langc mcp) and x402 v2 HTTP (langc serve).
+
+Build with `make build` and test with `make check`. Run `build/langc mcp` for the local stdio MCP server (protocol 2025-11-25). To start the HTTP server, run `build/langc serve --pay-to ADDR --facilitator URL --network NET --price-module T1.wasm --price-log LOG --count-log PATH` with your receiver address, facilitator URL, network, price module, price log, and count log. Paid HTTP calls use x402 v2 with governed prices ($0.01 to $0.20 USDC on Base). All links below are repository-relative paths.
+
+## Skill and Tools
+
+- [Agent skill](skills/pontoon-lang/SKILL.md): routing table, guest vs kit mode, refusal quick reference, and 5 graded examples G1 to G5
+- [MCP server](docs/MCP.md): langc mcp stdio JSON-RPC 2.0 protocol (2025-11-25) and 11 tools
+- [HTTP server and x402](docs/SERVE.md): langc serve HTTP/1.1 subset, 13 routes, x402 v2 flow, governed prices, and local count log
+- [OpenAPI specification](openapi.yaml): OpenAPI 3.1.0 contract for langc serve and x402 v2 402 responses
+- [MCP Registry manifest](server.json): MCP Registry server.json metadata for io.github.MavenRain/pontoon-lang
+
+## Domain and Verification
+
+- [Domain carriers and laws](domain/domain.lang): admitted bridge, AMM pool, governance, and sealed-settlement carriers, ops, and laws
+- [T1 replay module](domain/t1.lang): 10 T1 Wasm entries for pool, bridge, and governance log replay by pontoond
+- [T4 WRK party module](domain/wrk.lang): 19 WRK party Wasm entries for authenticated garbling and MPC unanimity
+- [T3 sealed-settlement module](domain/seal.lang): 8 sealed-settlement Wasm entries for masked threshold decryption
+- [Host kit and CLI](docs/host/README.md): TinyCC Wasm host kit, CLI verbs, 71 diagnostic codes, and JSON output keys
+
+## Reference and Funding
+
+- [Design](design/DESIGN.md): role map, 27 base types, operations, and 26 laws
+- [Plan and rulings](docs/PLAN.md): slice status, rulings, and open items
+- [Funding manifest](funding.json): funding.json v1.1.1 manifest for pontoon-lang
+- [Repository README](README.md): overview and dual MIT OR Apache-2.0 license

@@ -1,6 +1,6 @@
 # pontoon-lang notes for agents (DRAFT)
 
-pontoon-lang is at S17b2 (`docs/PLAN.md` section 12; S18 is next). `langc`
+pontoon-lang is at S18a (`docs/PLAN.md` section 12; S18b is next). `langc`
 checks and evaluates the domain types and the operations of `design/DESIGN.md`,
 lowers the 10 T1 entries of `domain/t1.lang` to `t1.wasm`, the 19 WRK party
 entries of `domain/wrk.lang` to `wrk.wasm` and the 8 sealed-settlement entries
@@ -120,11 +120,17 @@ sibling languages for other jobs.
   `skills/pontoon-lang/SKILL.md` is the Agent Skill: 5 graded examples with
   their commands, outputs and exit codes.
 
-## Tools for agents (planned)
+## Discovery and funding metadata (S18a)
 
-- `server.json` (the MCP Registry entry) and `openapi.yaml` (S18).
+- `server.json` (MCP Registry schema `2025-12-11`,
+  `io.github.MavenRain/pontoon-lang`, `repository` and `websiteUrl`, no
+  `packages` or `remotes`), `openapi.yaml` (OpenAPI 3.1.0 as JSON text, all
+  13 `langc serve` routes with governed x402 v2 tier prices and zero
+  hardcoded `payTo`), and `llms.txt` (repository-relative links to finished
+  files only). Offline C99 verifier `build/metatool` comes in S18b.
 
 ## Funding
 
-GitHub Sponsors is on for this repo. `funding.json` and `llms.txt` come in
-S18.
+GitHub Sponsors is on for this repo (`.github/FUNDING.yml` and `funding.json`
+`v1.1.1`, entity `MavenRain`, `github-sponsors` channel only, zero crypto
+addresses).
