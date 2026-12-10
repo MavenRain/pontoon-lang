@@ -14,7 +14,7 @@ code and zero host imports (`getentropy` seed input only in member mode,
 It comes from lang-template with the tcc-wasm host. The license is MIT OR
 Apache-2.0.
 
-Status: S21 DONE (`docs/PLAN.md` section 12; S22 close is next). Done: the
+Status: S22 DONE (plan closed; `docs/PLAN.md` section 12). Done: the
 kernel (`15 type formers: 14 DONE, 1 PARTIAL`), total Wasm writer (`10` T1
 entries in `domain/t1.lang`, `19` WRK party entries in `domain/wrk.lang`, `8`
 sealed-settlement entries in `domain/seal.lang`), `27` base type rows (`32`

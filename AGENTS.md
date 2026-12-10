@@ -1,6 +1,6 @@
 # pontoon-lang notes for agents
 
-pontoon-lang is at S21 (`docs/PLAN.md` section 12; S22 close is next). `langc`
+pontoon-lang is at S22 DONE (plan closed; `docs/PLAN.md` section 12). `langc`
 checks and evaluates the domain types and operations of `design/DESIGN.md`
 (27 base rows / 32 base names and 26 laws: 16 DISCHARGED, 5 ASSUMED,
 2 AT TARGET, 3 EXTERNAL), lowers the 10 T1 entries of `domain/t1.lang` to
