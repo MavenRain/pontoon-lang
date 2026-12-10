@@ -1,0 +1,9 @@
+-- Governance statements, ballots and logs (S21, Q-S21-5 (a)).
+-- A guest program names Statement, Ballot and Log and joins logs with logApp.
+def stmtPass : (s : Statement) -> Statement := fun (s : Statement) => s
+
+def ballotPass : (b : Ballot) -> Ballot := fun (b : Ballot) => b
+
+def logPass : (l : Log) -> Log := fun (l : Log) => l
+
+def logJoin : (a : Log) -> (b : Log) -> Log := fun (a : Log) (b : Log) => logApp a b

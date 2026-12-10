@@ -1,0 +1,11 @@
+-- Wide kit-mode witness (S21, Q-S21-4 (a)). Wide is a kit type (VIS_INTERNAL),
+-- so this file runs under --kit (examples/kit.txt) and uses wideMul, wideOf,
+-- wideAdd, wideLe, wideEq and wideNarrow.
+def wideMulNarrow : (a : Nat) -> (b : Nat) -> Nat :=
+  fun (a : Nat) (b : Nat) => option 0 (fun (s : Nat) => s) (wideNarrow (wideMul a b))
+
+def wideSumLe : (a : Nat) -> (b : Nat) -> Flag :=
+  fun (a : Nat) (b : Nat) => option flagNo (fun (w : Wide) => wideLe (wideOf a) w) (wideAdd (wideOf a) (wideOf b))
+
+def wideProdEq : (a : Nat) -> (b : Nat) -> Flag :=
+  fun (a : Nat) (b : Nat) => wideEq (wideMul a b) (wideMul b a)

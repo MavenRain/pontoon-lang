@@ -338,4 +338,172 @@ if ! awk 'NR == 1 { exit ($0 ~ /test -n "\$ANTHROPIC_API_KEY"/ ? 0 : 1) }' "$tmp
   echo 'FAIL review: make tokens is missing the ANTHROPIC_API_KEY fail-closed guard' >&2
   exit 1
 fi
+
+# S21: doc consistency (README.md, AGENTS.md, docs/DEMO.md, docs/MILESTONES.md),
+# offline demo target, and mintool negative controls (Q-S21-2, Q-S21-6 to Q-S21-9).
+n_base_rows=$(build/langc base | wc -l | tr -d ' ')
+test "$n_base_rows" = 27
+n_laws=$(rg -c '^  \{"[A-Z][0-9]", PLAN_' src/front/plantab.c)
+n_dis=$(rg -c 'PLAN_DISCHARGED,' src/front/plantab.c)
+n_ass=$(rg -c 'PLAN_ASSUMED,' src/front/plantab.c)
+n_tgt=$(rg -c 'PLAN_AT_TARGET,' src/front/plantab.c)
+n_ext=$(rg -c 'PLAN_EXTERNAL,' src/front/plantab.c)
+test "$n_laws" = 26
+test "$n_dis" = 16
+test "$n_ass" = 5
+test "$n_tgt" = 2
+test "$n_ext" = 3
+n_codes_all=$(rg -c '^  \{"[A-Z0-9_]+",' src/front/codes.c)
+n_codes_ref=$(rg -c '^  \{"REFUSE_' src/front/codes.c)
+test "$n_codes_all" = 71
+test "$n_codes_ref" = 27
+n_t1=$(build/langc --kit abi domain/t1.lang | wc -l | tr -d ' ')
+n_wrk=$(build/langc --kit abi domain/wrk.lang | wc -l | tr -d ' ')
+n_seal=$(build/langc --kit abi domain/seal.lang | wc -l | tr -d ' ')
+test "$n_t1" = 10
+test "$n_wrk" = 19
+test "$n_seal" = 8
+n_ex=$(ls examples/skill/g*.lang | wc -l | tr -d ' ')
+test "$n_ex" = 5
+n_formers=$(rg -c '^\| F[0-9]' formers/tcc-wasm.md)
+n_formers_done=$(awk -F'|' '/^\| F[0-9]/ && $4 ~ /^ DONE/ {n++} END {print n + 0}' formers/tcc-wasm.md)
+n_formers_part=$(awk -F'|' '/^\| F[0-9]/ && $4 ~ /^ PARTIAL/ {n++} END {print n + 0}' formers/tcc-wasm.md)
+test "$n_formers" = 15
+test "$n_formers_done" = 14
+test "$n_formers_part" = 1
+n_mcp=$(awk '/^typedef enum \{/ {p = 1; next} /^\} McpTool;/ {p = 0} p' src/mcp.h | rg -c 'MCP_TOOL_')
+test "$n_mcp" = 11
+mcp_ver=$(awk -F'"' '/^#define MCP_PROTOCOL_VERSION / {print $2}' src/mcp.h)
+test "$mcp_ver" = '2025-11-25'
+n_routes=$(rg -c '^\| `(GET|POST) /' docs/SERVE.md)
+test "$n_routes" = 13
+fund_ver=$(awk -F'"' '/"version"/ {print $4; exit}' funding.json)
+oas_ver=$(awk -F'"' '/"openapi"/ {print $4; exit}' openapi.yaml)
+srv_ver=$(awk -F'"' '/"version"/ {print $4; exit}' server.json)
+test "$fund_ver" = 'v1.1.1'
+test "$oas_ver" = '3.1.0'
+test "$srv_ver" = '0.1.0'
+n_bins=$(awk '/^build:/ {print NF - 1}' Makefile)
+test "$n_bins" = 20
+
+awk '/^<!-- tokcount end -->/ {p = 0} p; /^<!-- tokcount begin -->/ {p = 1}' docs/TOKEN-BASELINE.md >"$tmp/tok-block.txt"
+lang_bytes=$(awk '$1 == "|" && $2 ~ /\.lang$/ {s += $4} END {print s + 0}' "$tmp/tok-block.txt")
+lang_est=$(awk '$1 == "|" && $2 ~ /\.lang$/ {s += $6} END {print s + 0}' "$tmp/tok-block.txt")
+py_bytes=$(awk '$1 == "|" && $2 ~ /\.py$/ {s += $4} END {print s + 0}' "$tmp/tok-block.txt")
+py_est=$(awk '$1 == "|" && $2 ~ /\.py$/ {s += $6} END {print s + 0}' "$tmp/tok-block.txt")
+rs_bytes=$(awk '$1 == "|" && $2 ~ /\.rs$/ {s += $4} END {print s + 0}' "$tmp/tok-block.txt")
+rs_est=$(awk '$1 == "|" && $2 ~ /\.rs$/ {s += $6} END {print s + 0}' "$tmp/tok-block.txt")
+py_ratio=$(awk '/^ratio of the estimates \(the 2 Python files / {print $NF}' "$tmp/tok-block.txt")
+rs_ratio=$(awk '/^ratio of the estimates \(the 2 Rust files / {print $NF}' "$tmp/tok-block.txt")
+test "$lang_bytes" = 6842
+test "$lang_est" = 1711
+test "$py_bytes" = 14727
+test "$py_est" = 3682
+test "$rs_bytes" = 17603
+test "$rs_est" = 4401
+test "$py_ratio" = '2.15'
+test "$rs_ratio" = '2.57'
+
+demo_expect=$(awk -F'|' '$1 == "demo.log" {print $4}' test/pontoond/expect.txt)
+demo_reused_expect=$(awk -F'|' '$1 == "demo-reused.log" {print $4}' test/pontoond/expect.txt)
+test -n "$demo_expect"
+test "$demo_reused_expect" = 'reject reused'
+demo_nf=$(printf '%s\n' "$demo_expect" | awk '{for (i=1; i<=NF; i++) if ($i ~ /^nf=/) {sub(/^nf=/, "", $i); print $i}}')
+demo_rel=$(printf '%s\n' "$demo_expect" | awk '{for (i=1; i<=NF; i++) if ($i ~ /^rel=/) {sub(/^rel=/, "", $i); print $i}}')
+demo_rel_amt=$(printf '%s\n' "$demo_expect" | awk '{for (i=1; i<=NF; i++) if ($i ~ /^rel_amount=/) {sub(/^rel_amount=/, "", $i); print $i}}')
+test "$demo_nf" = 4
+test "$demo_rel" = 4
+test "$demo_rel_amt" = 489
+
+rg -q -F -- "take $lang_est estimated tokens ($lang_bytes bytes)" README.md
+rg -q -F -- "take $py_est estimated tokens ($py_bytes bytes," README.md
+rg -q -F -- "${py_ratio}x) in Python and $rs_est estimated tokens ($rs_bytes bytes, ${rs_ratio}x) in Rust" README.md
+rg -q -F -- '`ceil(bytes / 4)`' README.md
+rg -q -F -- 'not a tokenizer count' README.md
+rg -q -F -- '4 of 4 outputs' README.md
+rg -q -F -- "$n_formers type formers: $n_formers_done DONE, $n_formers_part PARTIAL" README.md
+rg -q -F -- "$n_dis DISCHARGED, $n_ass ASSUMED, $n_tgt AT TARGET, $n_ext EXTERNAL" README.md
+rg -q -F -- "one of $n_codes_all diagnostic codes ($n_codes_ref "'`REFUSE_*`' README.md
+rg -q -F -- '`domain/t1.lang` ('"$n_t1"' entries)' README.md
+rg -q -F -- '`domain/wrk.lang` ('"$n_wrk"' entries)' README.md
+rg -q -F -- '`domain/seal.lang` ('"$n_seal"' entries)' README.md
+rg -q -F -- "serves $n_mcp authoring and export" README.md
+rg -q -F -- '(MCP `'"$mcp_ver"'`' README.md
+rg -q -F -- "gives $n_routes HTTP routes" README.md
+rg -q -F -- '$0.01 to $0.20 USDC on Base' README.md
+rg -q -F -- "$n_ex graded examples" README.md
+rg -q -F -- "builds all $n_bins binaries" README.md
+rg -q -F -- '`nf='"$demo_nf"'`, `rel='"$demo_rel"'`, `rel_amount='"$demo_rel_amt"'`' README.md
+rg -q -F -- "$fund_ver" README.md
+rg -q -F -- "$oas_ver" README.md
+rg -q -F -- "$srv_ver" README.md
+rg -q -F -- 'docs/DEMO.md' README.md
+rg -q -F -- 'docs/MILESTONES.md' README.md
+rg -q -F -- 'docs/R2-MINIMALITY.md' README.md
+
+rg -q -F -- "$n_base_rows base rows / 32 base names and $n_laws laws: $n_dis DISCHARGED, $n_ass ASSUMED," AGENTS.md
+rg -q -F -- "$n_tgt AT TARGET, $n_ext EXTERNAL" AGENTS.md
+rg -q -F -- "$n_codes_all codes, $n_codes_ref "'`REFUSE_*`' AGENTS.md
+rg -q -F -- "builds all $n_bins binaries" AGENTS.md
+rg -q -F -- 'MCP `'"$mcp_ver"'`' AGENTS.md
+rg -q -F -- "$n_routes HTTP routes" AGENTS.md
+rg -q -F -- '$0.01 to $0.20 USDC on Base' AGENTS.md
+rg -q -F -- "$fund_ver" AGENTS.md
+rg -q -F -- "$oas_ver" AGENTS.md
+rg -q -F -- "$srv_ver" AGENTS.md
+rg -q -F -- 'docs/DEMO.md' AGENTS.md
+rg -q -F -- 'docs/MILESTONES.md' AGENTS.md
+rg -q -F -- 'docs/R2-MINIMALITY.md' AGENTS.md
+
+if rg -q -F '(DRAFT)' README.md AGENTS.md; then
+  echo 'FAIL docs: found (DRAFT) in README.md or AGENTS.md'
+  exit 1
+fi
+if rg -q -F '(planned)' README.md AGENTS.md; then
+  echo 'FAIL docs: found (planned) in README.md or AGENTS.md'
+  exit 1
+fi
+
+rg -q -x -F -- 'Disclosure (OI-41): `test/pontoond/demo.log` replays deposits as sequential plaintext T1 log entries (`attest`, `quote`, `release`) rather than a single sealed batch record because `domain/domain.lang` has no `family Batch` carrier (`docs/R2-MINIMALITY.md` row 20, `docs/PLAN.md` section 13, `OI-41`); sealed net-flow settlement is verified separately in `domain/seal.lang` (`seal.wasm`) and `test/sealworker.c`.' docs/DEMO.md
+rg -q -x -F -- 'Disclosure (OI-42): in the T1 log grammar (`src/pontoond/replay.c`), only `amend` entries carry `am_sig` committee signatures checked against threshold `t` (`govAmendT1`); `attest` and `release` log entries carry no per-entry `Certificate`, so `demo.log` enforces the raised pool fee (`9950`) on deposit 4 and records `governance.next.threshold = 3`, while per-move threshold `t` enforcement is left to a later slice (`docs/PLAN.md` section 13, `OI-42`).' docs/DEMO.md
+test "$(awk 'NR==3' docs/MILESTONES.md)" = 'These milestones are candidates only; the USER runs any campaign.'
+
+MAKEFLAGS='' make -n demo >"$tmp/demo-plan.txt"
+rg -q -x -F -- 'mkdir -p build/demo' "$tmp/demo-plan.txt"
+rg -q -x -F -- 'build/langc --kit build domain/t1.lang -o build/demo/t1.wasm' "$tmp/demo-plan.txt"
+rg -q -x -F -- 'build/pontoond replay build/demo/t1.wasm test/pontoond/demo.log' "$tmp/demo-plan.txt"
+rg -q -x -F -- 'build/pontoond replay --json build/demo/t1.wasm test/pontoond/demo.log' "$tmp/demo-plan.txt"
+mkdir -p build/demo
+build/langc --kit build domain/t1.lang -o build/demo/t1.wasm
+build/pontoond replay build/demo/t1.wasm test/pontoond/demo.log >"$tmp/demo-text.out"
+printf '%s\n' "$demo_expect" >"$tmp/demo-text.want"
+if ! cmp -s "$tmp/demo-text.out" "$tmp/demo-text.want"; then
+  echo 'FAIL demo: replay text mismatch'
+  exit 1
+fi
+build/pontoond replay --json build/demo/t1.wasm test/pontoond/demo.log >"$tmp/demo-json.out"
+awk 'NR==1' test/pontoond/json/demo.json >"$tmp/demo-json.want"
+if ! cmp -s "$tmp/demo-json.out" "$tmp/demo-json.want"; then
+  echo 'FAIL demo: replay json mismatch'
+  exit 1
+fi
+demo_rc=0
+build/pontoond replay build/demo/t1.wasm test/pontoond/demo-reused.log >"$tmp/demo-reused.out" 2>"$tmp/demo-reused.err" || demo_rc=$?
+if [ "$demo_rc" -ne 1 ] || [ -s "$tmp/demo-reused.err" ] || [ "$(cat "$tmp/demo-reused.out")" != "$demo_reused_expect" ]; then
+  echo "FAIL demo: demo-reused mismatch (exit $demo_rc)"
+  exit 1
+fi
+
+if rg -q '\bdefault[[:space:]]*:' test/mintool.c; then
+  echo 'FAIL review: default: arm found in test/mintool.c' >&2
+  exit 1
+fi
+for kind in bad-waiver bad-corpus bad-witness-unused bad-role-drop bad-role-name; do
+  rc=0
+  build/mintool --negative "$kind" >"$tmp/min-neg.out" 2>"$tmp/min-neg.err" || rc=$?
+  if [ "$rc" -ne 1 ] || [ -s "$tmp/min-neg.out" ] || ! rg -q '^FAIL:' "$tmp/min-neg.err"; then
+    echo "FAIL mintool negative $kind: exit $rc"
+    exit 1
+  fi
+done
 echo 'review regressions: passed'

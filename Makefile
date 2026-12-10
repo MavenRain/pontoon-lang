@@ -35,14 +35,15 @@ MEMBER_RUN = test/memberrun.c
 MCP_TOOL = test/mcptool.c
 SKILL_TOOL = test/skilltool.c
 TOK_TOOL = test/tokcount.c
+MIN_TOOL = test/mintool.c src/front/plantab.c
 PONTOOND_LIB = src/pontoond/wasm_interp.c src/pontoond/replay.c
 PONTOOND = src/pontoond/main.c src/pontoond/member.c $(PONTOOND_LIB)
 PONTOOND_TEST = test/pontoond/host.c $(PONTOOND_LIB)
 HEADERS = $(wildcard src/*.h src/front/*.h src/crypto/*.h src/pontoond/*.h src/serve/*.h)
 
-.PHONY: build check check-clang check-testnet check-baseline tokens clean
+.PHONY: build check check-clang check-testnet check-baseline tokens demo clean
 
-build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/tokcount build/pontoond build/pontoond-test build/x402stub build/servetool build/langc-serve build/metatool
+build: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/tokcount build/mintool build/pontoond build/pontoond-test build/x402stub build/servetool build/langc-serve build/metatool
 
 build/domain.c: domain/domain.lang gen/embed.c
 	mkdir -p build
@@ -115,6 +116,10 @@ build/tokcount: $(TOK_TOOL)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/tokcount $(TOK_TOOL)
 
+build/mintool: $(MIN_TOOL) src/front/plantab.h
+	mkdir -p build
+	$(TCC) $(CFLAGS) -o build/mintool $(MIN_TOOL)
+
 build/pontoond: $(PONTOOND) $(HEADERS)
 	mkdir -p build
 	$(TCC) $(CFLAGS) -o build/pontoond $(PONTOOND)
@@ -141,10 +146,11 @@ check-clang: build/domain.c
 	$(CC) $(CLANG_FLAGS) $(MCP_TOOL)
 	$(CC) $(CLANG_FLAGS) $(SKILL_TOOL)
 	$(CC) $(CLANG_FLAGS) $(TOK_TOOL)
+	$(CC) $(CLANG_FLAGS) $(MIN_TOOL)
 	$(CC) $(CLANG_FLAGS) $(PONTOOND)
 	$(CC) $(CLANG_FLAGS) test/pontoond/host.c
 
-check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/tokcount build/pontoond build/pontoond-test build/x402stub build/servetool build/langc-serve build/metatool check-clang
+check: build/langc build/fronttool build/pathtool build/notraptool build/cryptotool build/t3tool build/sealworker build/t4tool build/wrktool build/memberrun build/mcptool build/skilltool build/tokcount build/mintool build/pontoond build/pontoond-test build/x402stub build/servetool build/langc-serve build/metatool check-clang
 	build/pontoond-test
 	build/mcptool --transport
 	sh test/gate.sh
@@ -154,6 +160,7 @@ check: build/langc build/fronttool build/pathtool build/notraptool build/cryptot
 	build/t3tool
 	build/metatool --unit
 	build/metatool --check
+	build/mintool --unit
 	build/tokcount --check docs/TOKEN-BASELINE.md
 	build/tokcount --estimate > build/tokens-estimate.md
 	awk '/^<!-- tokcount end -->/ {p = 0} p; /^<!-- tokcount begin -->/ {p = 1}' docs/TOKEN-BASELINE.md | cmp -s - build/tokens-estimate.md && echo "token estimate: passed" || { echo "FAIL tokens: the estimate block of docs/TOKEN-BASELINE.md is not the build/tokcount --estimate output"; exit 1; }
@@ -199,6 +206,14 @@ tokens: build/langc build/tokcount
 	model=$$(cut -d ' ' -f 1 build/tokens/model.txt); for f in frame $(TOKEN_FILES); do n=$${f##*/}; src=$$f; test $$f = frame && src=; build/tokcount --request "$$model" $$src > build/tokens/$$n.req.json || exit 1; curl -sS --fail-with-body $(TOKEN_HEADERS) -H "content-type: application/json" --data-binary @build/tokens/$$n.req.json "$(TOKEN_API)/messages/count_tokens" -o build/tokens/$$n.json || exit 1; done
 	build/tokcount --table build/tokens > build/tokens/table.md
 	cat build/tokens/model.txt build/tokens/versions.txt build/tokens/table.md
+
+# S21 (Q-S21-6 (a)): offline demo replay of docs/PLAN.md section 8.5.
+# Not a part of `make check`; checked by `test/review.sh`.
+demo: build/langc build/pontoond domain/t1.lang test/pontoond/demo.log
+	mkdir -p build/demo
+	build/langc --kit build domain/t1.lang -o build/demo/t1.wasm
+	build/pontoond replay build/demo/t1.wasm test/pontoond/demo.log
+	build/pontoond replay --json build/demo/t1.wasm test/pontoond/demo.log
 
 clean:
 	rm -rf build

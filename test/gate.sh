@@ -2450,6 +2450,18 @@ for kind in bad-server bad-openapi-price bad-llms-link bad-funding-channel bad-o
 done
 echo "meta negatives: $meta_neg of 5"
 
+# The R2 minimality and role-map table (S21, Q-S0-3 (a), Q-S21-1 (a) to
+# Q-S21-5 (a)): build/mintool checks all 32 base names in Table A (row 20
+# Batch waived under OI-41) and all 13 design section 2 roles in Table B.
+status=0
+build/mintool --check docs/R2-MINIMALITY.md >"$tmp/min-check.out" 2>"$tmp/min-check.err" || status=$?
+cat "$tmp/min-check.out" "$tmp/min-check.err"
+printf '%s\n' "r2 minimality: 31 of 32 (1 waived: OI-41); roles: 13 of 13" >"$tmp/min-check.want"
+if [ "$status" -ne 0 ] || [ -s "$tmp/min-check.err" ] || ! cmp -s "$tmp/min-check.out" "$tmp/min-check.want"; then
+  echo "FAIL r2 minimality: exit $status"
+  fail=$((fail + 1))
+fi
+
 status=0
 build/langc 2>/dev/null || status=$?
 [ "$status" -eq 2 ] || { echo "FAIL usage: want exit 2, got $status"; fail=$((fail + 1)); }

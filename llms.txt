@@ -25,4 +25,5 @@ Build with `make build` and test with `make check`. Run `build/langc mcp` for th
 - [Design](design/DESIGN.md): role map, 27 base types, operations, and 26 laws
 - [Plan and rulings](docs/PLAN.md): slice status, rulings, and open items
 - [Funding manifest](funding.json): funding.json v1.1.1 manifest for pontoon-lang
+- [Agent notes](AGENTS.md): build, test, change rules, tools, metadata, and funding notes for coding agents
 - [Repository README](README.md): overview and dual MIT OR Apache-2.0 license

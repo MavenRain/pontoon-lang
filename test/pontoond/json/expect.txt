@@ -12,3 +12,4 @@ amend-close-drop.log|default|1|amend-close-drop.json
 amend-badclose.log|default|1|amend-badclose.json
 amend-badcert.log|default|1|amend-badcert.json
 long17.log|default|0|long17.json
+demo.log|default|0|demo.json

@@ -11,3 +11,5 @@ amend-close-drop.log|step|1|reject badState
 amend-badclose.log|step|1|reject badClose
 amend-badcert.log|step|1|reject badCert
 long17.log|step|0|accept at=0 pools=2 moves=17 nf=17 hold=1 pay=0 rel=0 pool_asset=2000 pool_credit=2000 pool_shares=2000 hold_shares=1000 pay_asset=0 pay_credit=0 rel_amount=0
+demo.log|step|0|accept at=5 pools=2 moves=0 nf=4 hold=1 pay=0 rel=4 pool_asset=2111 pool_credit=2000 pool_shares=2000 hold_shares=1000 pay_asset=0 pay_credit=0 rel_amount=489
+demo-reused.log|both|1|reject reused

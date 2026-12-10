@@ -1,130 +1,156 @@
 # pontoon-lang
 
 pontoon-lang is a Cubical TT language for an off-chain liquidity bridge with
-AMM pools, under an off-chain threshold authority that amends itself.
-Attested deposits from foreign ledgers, a pool law with no division, sealed
-amounts, batches that open only the net flow, t-of-n certified releases and
-t-of-n amendments. The checker refuses any program that can have a runtime
-error. It comes from lang-template with the tcc-wasm host.
+AMM pools under a self-amending threshold authority. Attested deposits from
+foreign ledgers cross pools governed by a division-free invariant, with sealed
+reserves (`Sealed Amount`, `Q-S0-14 (b)`), asset-side settlement that opens
+only the asset net flow, each move outcome bit and each release amount while
+credit reserves, credit legs, quotes, prices and genesis credits stay sealed
+(`Q-S1-9 (a)`), t-of-n certified releases and t-of-n amendments. All crypto
+lives in the guest prelude over total 32-bit `Word` inside the Wasm module
+(`REFUSE_WORD` for user programs, `Q-S0-25 (b)`); `pontoond` has zero crypto
+code and zero host imports (`getentropy` seed input only in member mode,
+`Q-S1-4 (a)`). The checker refuses any program that can have a runtime error.
+It comes from lang-template with the tcc-wasm host. The license is MIT OR
+Apache-2.0.
 
-Status: S20 DONE (2026-12-09: token baseline `docs/TOKEN-BASELINE.md` and `build/tokcount` over `pool.lang` and `liq.lang`, 6 files, 42 rows, offline `ceil(bytes / 4)` estimate 2.15x Python and 2.57x Rust, `make check-baseline` 4 of 4, fail-closed `make tokens` not run under OI-40; S21 next). Prior: S16b DONE (Agent Skill `skills/pontoon-lang/SKILL.md` with 5 graded examples `examples/skill/g1-base.lang` to `g5-gov.lang` and `kit.txt`, C99 `build/skilltool` (`test/skilltool.c`) that compares each program block with its file and runs the 23 command rows against their text blocks and exit sentences, 3 negative fixtures in `test/skill/`, 4 gate count rows, 12 of 13 `make -B` mutant rows KILLED, OI-39 OPEN; S17 is next; also S16a DONE (`langc [--kit] mcp` local stdio JSON-RPC 2.0 server on MCP `2025-11-25` exposing 11 tools with `path` xor inline `source` `<source>`, CLI verbs `explain`, `base` and `law` backed by `src/front/codes.c` 71 rows and `src/front/plantab.c` 27 base + 26 law rows synced with `src/front/json.c`, C99 `build/mcptool` with 12 transcript rows, 11 gate count rows, 4 `test/review.sh` isolation guards and `docs/MCP.md`, keeping `t1.wasm`, `wrk.wasm`, `seal.wasm`, the 10 `test/t3/*` goldens and `domain_law_defs` 69 unchanged, OI-38 OPEN; also S14b2 DONE (sealed reserves part 2: `domain/seal.lang` lowers to `seal.wasm` with 8 share, combine, flow, message, signature and certificate entries, `src/front/t3.{h,c}` add 7 read-only DAG accessors with the 10 `test/t3/*` goldens unchanged, the native C99 member worker `build/sealworker` (`test/sealworker.c`, never linked into `langc` or `pontoond`) runs the full `mask` DAG with 144 real PBS and a `mux64` sample with 24 real PBS, the gate adds 134 `pontoond call` parity rows, live n = 5 and n = 3 member-mode settlement runs, 5 `sealCertW` replay rows and 4 cheat rows, `pontoond` stays zero-crypto, law C4 stays ASSUMED and OI-37 is OPEN; also S14b DONE: sealed reserves and masked decryption part 1: `langc t3` adds `swap-seal` depth 35, `swap-floor-seal` depth 36 and `mask` depth 7 under bound 40 with 6 new goldens, `domain/domain.lang` adds `maskDec`/`unmask`/`law def maskDecOk`, OI-17 `SealMove` + `sealDueNoRefund` and `SealSettle` + laws with `domain_law_defs` 68 -> 69 while keeping `t1.wasm` and `wrk.wasm` frozen, and `build/t3tool` checks 22 swap parity vectors across 4 circuits, 10 `mask` vectors, 57 real 128-bit TFHE PBS and the law C1 (n=5, t=2) share differential; also S15c DONE: the kernel, the total Wasm writer, `Wide`, the trap row, the R1 formers `Enc` and `open`, the base types of design sec 3, the pool swap with the laws P1, P2, P3, P5 and P6, the bridge move with the laws B1 to B5, the provider shares with the laws P1, P4, P5 and P6, governance with the laws T1, G1 to G3 and G5, the machine `Word` with the BN254 fields Fr and Fp and their C oracle, G1, Poseidon2, the Schnorr signature check, the `Key` and `Sig` records, the BN254 pairing with the C builtin `pairCheckC`, the Groth16 verifier `g16Verify` with its C check and the Noir circuits, ChaCha20 on `Word` and the MPC output checks `mpcCert` and `mpcCertAll`, the refusal codes of the plan with `langc check --json` and `langc fmt`, all 10 T1 entries of `domain/t1.lang` in one Wasm module with the host form, `build/pontoond` with its C99 Wasm interpreter with zero crypto code and zero host imports, log replay across amendments under law G2 and the small-module `wasmtime` gate oracle, the T5 JSON report on both `langc report` and `pontoond replay --json`, the T2 Noir relation exporter `langc t2` for all 6 circuits with DL Core cross-checks, the T3 TFHE circuit exporter and static depth checker `langc t3` with bound 40 plus `build/t3tool` Radix-4 parity, real 128-bit TFHE PBS and threshold decryption-share checks, the T4 Bristol Fashion circuit exporter `langc t4` for `quote`, `quote-leg`, and `tally` plus `build/t4tool` strict format validation and 64/128-bit differential parity, the separate WRK authenticated garbling party module `domain/wrk.lang` with Karatsuba `GF(2^128)` MACs, ChaCha20 garbling/evaluation, KOS15/LaAND steps, BN254 Chou-Orlandi base OT, OI-36 `mpcCertAll` unanimity, `seedWordsW` ChaCha20 seed expansion, and `build/wrktool` C99 + `pontoond` parity, and `pontoond member` live multi-process TCP mesh with always-on OS `getentropy`, 16 MiB BE framing, `ABORT`/`DONE` sync, and a protocol-agnostic plan VM)).
-The plan is `docs/PLAN.md`.
+Status: S21 DONE (`docs/PLAN.md` section 12; S22 close is next). Done: the
+kernel (`15 type formers: 14 DONE, 1 PARTIAL`), total Wasm writer (`10` T1
+entries in `domain/t1.lang`, `19` WRK party entries in `domain/wrk.lang`, `8`
+sealed-settlement entries in `domain/seal.lang`), `27` base type rows (`32`
+base names), `26` laws (`16 DISCHARGED, 5 ASSUMED, 2 AT TARGET, 3 EXTERNAL`),
+`pontoond` C99 replay and TCP committee member mode (`Q-S1-1` to `Q-S1-10`),
+T2 Noir (6 circuits), depth-checked T3 Radix-4 TFHE (5 circuits, static PBS
+bound 40) and T4 Bristol Fashion (3 circuits) exporters, `langc mcp` (`11`
+tools), `langc serve` x402 v2 (`13` routes), Agent Skill (`5` graded
+examples), discovery and funding metadata (`server.json` `0.1.0`,
+`openapi.yaml` `3.1.0`, `funding.json` `v1.1.1`, `llms.txt`), offline token
+baseline (`OI-40`), offline `make demo` (`docs/DEMO.md`), 5 candidate
+milestones (`docs/MILESTONES.md`), and the R2 minimality and role gate
+(`31 of 32` base names verified, `Batch` waived under `OI-41`; `13 of 13`
+roles). The plan is `docs/PLAN.md`.
 
-## When to reach for pontoon-lang (DRAFT)
+## What an agent gets
+
+- Compact proofs. The 2 evaluation programs `test/eval/pool.lang` and
+  `test/eval/liq.lang` (42 rows) take 1711 estimated tokens (6842 bytes) in
+  pontoon-lang. The same 2 programs take 3682 estimated tokens (14727 bytes,
+  2.15x) in Python and 4401 estimated tokens (17603 bytes, 2.57x) in Rust,
+  and 4 of 4 outputs are byte-equal (`make check-baseline`). These numbers
+  are an offline estimate, `ceil(bytes / 4)`, and not a tokenizer count. The
+  API route `make tokens` was not run (`OI-40`). See `docs/TOKEN-BASELINE.md`.
+- Machine-readable diagnostics. `langc check --json` prints one JSON line
+  with one of 71 diagnostic codes (27 `REFUSE_*` refusal codes), a fix hint
+  and progress counts (`src/front/codes.c`).
+- One canonical form. `langc fmt` gives one canonical text for each program;
+  `langc fmt --check` verifies canonical form offline.
+- Local and paid agent interfaces. `langc mcp` serves 11 authoring and export
+  tools on stdio JSON-RPC 2.0 (MCP `2025-11-25`, `docs/MCP.md`). `langc serve`
+  gives 13 HTTP routes behind x402 v2 (`$0.01 to $0.20 USDC on Base`,
+  `docs/SERVE.md`). `skills/pontoon-lang/SKILL.md` teaches the language with
+  5 graded examples.
+- Total replay and cryptographic targets. `build/langc --kit build` lowers
+  `domain/t1.lang` (10 entries), `domain/wrk.lang` (19 entries) and
+  `domain/seal.lang` (8 entries) into zero-import Wasm 1.0 modules replayed
+  by `pontoond`, while `langc t2`, `langc t3` and `langc t4` export Noir,
+  TFHE and Bristol Fashion circuits checked against `domain/domain.lang`.
+
+## When to reach for pontoon-lang
 
 | Use pontoon-lang when | Use something else when |
 |---|---|
-| You write the rules of a liquidity bridge that runs off chain. | The bridge runs on chain (EVM): use bridge-lang. |
-| Pool math must hold with no runtime error: no overflow, no division. | You need governance only, with no pools: use ratify-lang. |
-| A committee certifies each step, and foreign ledgers enter as attestations. | You swap private intents with no pool: use barter-lang. |
-| The rules must change by a t-of-n amendment, under the rule in force. | You run a sealed-bid auction: use gavel-lang. |
+| You write the rules of an off-chain liquidity bridge with AMM pools under a threshold committee. | The bridge runs on chain (EVM): use bridge-lang. |
+| Pool math must hold with no runtime error: no overflow, no division, no traps. | You need threshold governance only, with no pools: use ratify-lang. |
+| Reserves and quotes stay sealed under T3/T4 and settlement opens only asset-side net flow, move outcome bits and release amounts. | You match private intent swaps with no AMM pool: use barter-lang. |
+| Foreign ledgers enter as certified attestations and rules change by t-of-n amendment under the rule in force. | You run a sealed-bid auction: use gavel-lang. |
+| You want zero-import total Wasm replay plus checked Noir, TFHE and Bristol Fashion circuit exports from one source. | You need an on-chain Solidity/Rust smart contract runtime or live key custody. |
+
+## Demo
+
+```sh
+make demo
+```
+
+`make demo` is offline. It runs these commands and writes only below
+`build/demo/`:
+
+```sh
+mkdir -p build/demo
+build/langc --kit build domain/t1.lang -o build/demo/t1.wasm
+build/pontoond replay build/demo/t1.wasm test/pontoond/demo.log
+build/pontoond replay --json build/demo/t1.wasm test/pontoond/demo.log
+```
+
+`test/pontoond/demo.log` replays 12 entries across two domains (one pool on
+each): two deposits attested, quoted across both pools and released, a third
+deposit refunded at its deadline after missing its floor, a 2-of-3 amendment
+at height 5 raising pool fees from 30 bps (`keep = 9970`) to 50 bps
+(`keep = 9950`) and raising `t` from 2 to 3, and a fourth deposit settled
+under the new 50 bps fee (`nf=4`, `rel=4`, `rel_amount=489`). Replaying
+`test/pontoond/demo-reused.log` gives `reject reused` (exit 1). `docs/DEMO.md`
+gives the walkthrough, expected outputs, claim map and disclosures (`OI-41`,
+`OI-42`).
+
+## Tools
+
+| Tool | Function |
+|---|---|
+| `langc check --json` | Checks a program. Prints one JSON line with one of 71 diagnostic codes (27 `REFUSE_*` codes), a fix hint and progress counts. |
+| `langc fmt [--check]` | Prints the canonical text of a program, or exits 1 when non-canonical. |
+| `langc [--kit] report` | Prints one T5 static JSON report line (diagnostics, progress, 4-bucket law counts, bounds, entries). |
+| `langc [--kit] build` | Lowers `domain/t1.lang` (10 entries), `domain/wrk.lang` (19 entries) or `domain/seal.lang` (8 entries) to zero-import Wasm 1.0. |
+| `langc [--kit] t2` | Exports one of 6 T2 Noir relation circuits (`swap`, `attest`, `quote`, `relref`, `elig`, `share`). |
+| `langc [--kit] t3` | Exports one of 5 depth-checked T3 Radix-4 TFHE circuits (`swap`, `swap-floor`, `swap-seal`, `swap-floor-seal`, `mask`; bound 40). |
+| `langc [--kit] t4` | Exports one of 3 pure `{AND, XOR, INV}` T4 Bristol Fashion circuits (`quote`, `quote-leg`, `tally`). |
+| `langc explain`, `base`, `law` | Looks up any of the 71 diagnostic codes, 27 base type rows or 26 laws (`src/front/codes.c`, `src/front/plantab.c`). |
+| `langc [--kit] mcp` | Local stdio JSON-RPC 2.0 MCP `2025-11-25` server with 11 tools (`docs/MCP.md`). |
+| `langc [--kit] serve` | Starts `build/langc-serve`, serving the 11 tools over 13 HTTP routes behind x402 v2 (`docs/SERVE.md`). |
+| `pontoond {call,replay,check,member}` | Zero-crypto C99 Wasm interpreter, log replay host (`replay --json` T5 report) and TCP committee member runner. |
+| `build/mintool`, `metatool`, `skilltool`, `tokcount`, `sealworker` | Offline test verifiers for R2 minimality, S18 metadata, `SKILL.md`, token baseline and native T3 PBS (`test/`). Never linked into `langc` or `pontoond`. |
 
 ## Files
 
 | Path | What |
 |---|---|
-| `design/DESIGN.md` | Role map, base types, operations, laws, the request. |
-| `design/pool-bridge-design.md` | The pool and bridge design of the USER. |
-| `docs/PLAN.md` | Readings, route, slices, open questions. |
-| `docs/MCP.md` | MCP `2025-11-25` stdio server (`langc mcp`), 11 tools, errors, limits. |
-| `docs/SERVE.md` | HTTP server (`langc serve`): routes, x402 version 2 payment flow, governed prices, limits, count log. |
-| `docs/TOKEN-BASELINE.md` | Offline token baseline comparing `pool.lang` and `liq.lang` against Python and Rust (S20). |
-| `server.json` | MCP Registry manifest (`2025-12-11`) for `io.github.MavenRain/pontoon-lang`. |
-| `openapi.yaml` | OpenAPI 3.1.0 contract (JSON/YAML 1.2) for all 13 `langc serve` routes and x402 v2 402 replies. |
-| `llms.txt` | Discovery index with repository-relative links to finished files. |
-| `funding.json`, `.github/FUNDING.yml` | Funding metadata (`funding.json` `v1.1.1`, GitHub Sponsors channel only). |
-| `skills/pontoon-lang/SKILL.md` | Agent Skill: 5 graded examples with commands, outputs and exit codes. |
-| `examples/skill/` | The 5 graded example programs of the skill and `kit.txt`. |
+| `design/DESIGN.md` | Role map (13 roles), 27 base type rows (32 names), operations, 26 laws, verbatim request. |
+| `design/pool-bridge-design.md` | Verbatim pool and bridge design of the USER. |
+| `docs/PLAN.md` | Readings, route, slices, rulings and open items. |
 | `AGENTS.md` | Notes for coding agents. |
-| `SPEC.md`, `src/`, `test/` | The language and the kit. |
+| `SPEC.md`, `docs/STATUS.md`, `docs/VALIDATION.md` | Draft specification, status and validation notes. |
+| `formers/FORMERS.md`, `formers/tcc-wasm.md` | Type formers and host status (15 formers: 14 DONE, 1 PARTIAL). |
+| `docs/host/README.md` | Host kit CLI, 71 diagnostic codes and JSON keys. |
+| `docs/DEMO.md` | Offline demo: commands, log walkthrough, expected outputs, claim map and disclosures (`OI-41`, `OI-42`). |
+| `docs/MILESTONES.md` | 5 candidate milestones (candidates only; the USER runs any campaign). |
+| `docs/R2-MINIMALITY.md` | R2 base-name minimality table (Table A, 32 rows) and role map (Table B, 13 rows). |
+| `docs/TOKEN-BASELINE.md` | Offline token estimate comparing `pool.lang` and `liq.lang` against Python and Rust (`OI-40`). |
+| `docs/MCP.md` | MCP `2025-11-25` stdio server (`langc mcp`), 11 tools, errors and limits. |
+| `docs/SERVE.md` | HTTP server (`langc serve`), 13 routes, x402 v2 flow, governed prices, limits, count log and `make check-testnet`. |
+| `skills/pontoon-lang/SKILL.md` | Agent Skill: routing table, modes and 5 graded examples. |
+| `examples/`, `examples/skill/` | Guest and kit example programs and the 5 graded skill examples. |
+| `domain/` | `domain.lang` carriers/ops/laws, `t1.lang`, `wrk.lang` and `seal.lang`. |
+| `server.json`, `openapi.yaml`, `llms.txt` | Discovery metadata (`server.json` `0.1.0`, OpenAPI `3.1.0`, repository-relative `llms.txt`). |
+| `funding.json`, `.github/FUNDING.yml` | Funding metadata (`funding.json` `v1.1.1`, GitHub Sponsors channel only). |
+| `src/`, `test/` | Compiler, runtime host, test tools and offline gate suites. |
 
 ## Build and test
 
-`make check` runs the gate.
+- `make build` builds all 20 binaries with TinyCC.
+- `make check` runs the full offline gate (`test/gate.sh`, `test/review.sh`,
+  Clang strict syntax check, unit tests, metadata checks, R2 minimality and
+  token baseline hash/estimate checks).
+- `make demo` runs the offline section 8.5 replay demo (`docs/DEMO.md`).
+- `make check-baseline` checks equal outputs across pontoon-lang, Python and
+  Rust (requires `python3` and `cargo`, outside `make check`).
+- `make check-testnet` and `make tokens` are fail-closed network targets for
+  an operator with credentials (`docs/SERVE.md`, `docs/TOKEN-BASELINE.md`,
+  outside `make check`).
 
-## Tools
+## Funding
 
-- `build/langc check --json PROG` prints one JSON line: the refusal code,
-  a fix hint and the progress counts.
-- `build/langc fmt [--check] PROG` prints the canonical text of a program.
-  With `--check`, it tells you if the file is canonical.
-- `build/langc [--kit] report PROG` prints one T5 static JSON report line:
-  diagnostics, progress, 4-bucket Q-S0-40 law counts, domain constants and
-  list bounds, pool/governance program def counts and exported entries.
-- `build/langc [--kit] t2 [-o DIR] NAME PROG` exports the T2 Noir relation
-  circuit (`swap`, `attest`, `quote`, `relref`, `elig` or `share`) after
-  cross-checking the DL `dg*` digest definition and domain globals, writing
-  `main.nr` on stdout or `DIR/main.nr` and `DIR/Nargo.toml` under `-o DIR`.
-- `build/langc [--kit] t3 [-o DIR] [--depth-bound N] NAME PROG` exports the
-  T3 Radix-4 TFHE circuit (`swap`, `swap-floor`, `swap-seal`, `swap-floor-seal`
-  or `mask`) after validating DL swap, floor, sealed-select or mask definitions
-  and enforcing static noise, plaintext and PBS depth bounds (default 40),
-  writing `NAME.t3` on stdout or `DIR/NAME.t3` and `DIR/NAME.json` under `-o
-  DIR`.
-- `build/langc [--kit] t4 [-o DIR] NAME PROG` exports the T4 pure `{AND, XOR,
-  INV}` Bristol Fashion Boolean circuit (`quote`, `quote-leg`, or `tally`) for
-  WRK authenticated garbling after validating DL quote/governance definitions,
-  writing `NAME.bristol` on stdout or `DIR/NAME.bristol` and `DIR/NAME.json`
-  under `-o DIR`.
-- `build/langc explain CODE`, `build/langc base`, and `build/langc law ID`
-  print a diagnostic code hint and section (`src/front/codes.c`, 71 rows), the
-  27 base types of `design/DESIGN.md` section 3, or a law of section 6 with
-  its bucket (`src/front/plantab.c`, 26 rows synced with `src/front/json.c`).
-- `build/langc [--kit] mcp` runs the local stdio JSON-RPC 2.0 MCP `2025-11-25`
-  server exposing 11 tools (`check`, `fmt`, `explain`, `list-base`, `show-law`,
-  `eval`, `report`, `build`, `t2`, `t3`, `t4`) with `path` xor inline `source`
-  (`<source>`). See `docs/MCP.md`.
-- `build/langc [--kit] serve --pay-to ADDR --facilitator URL --network NET
-  --price-module T1.wasm --price-log LOG --count-log PATH` starts
-  `build/langc-serve`, the HTTP server that gives the same 11 tools behind
-  x402 version 2 (`POST /v1/tools/*` and `POST /mcp`). See `docs/SERVE.md`.
-- `build/skilltool` (`test/skilltool.c`, a test tool) compares
-  `skills/pontoon-lang/SKILL.md` with the files of `examples/skill/` and with
-  the outputs and exit codes of `build/langc`.
-- `build/metatool` (`test/metatool.c`, a test tool) checks `server.json`,
-  `openapi.yaml`, `llms.txt`, `funding.json`, and `.github/FUNDING.yml`
-  offline against the runtime x402 and MCP tables (`--unit`, `--check`,
-  `--negative KIND`).
-- `build/tokcount` (`test/tokcount.c`, a test tool) checks the SHA-256 hashes
-  and offline `ceil(bytes / 4)` estimate block of `docs/TOKEN-BASELINE.md`
-  (`make check`), and supports the fail-closed `make tokens` API route (not
-  run in S20, OI-40; `make check-baseline` verifies 4 of 4 equal outputs
-  across Python and Rust).
-- `build/langc --kit build domain/wrk.lang -o OUT` compiles the separate WRK
-  party Wasm module (19 per-row/per-step/per-OT/seed entries and OI-36
-  `mpcCertAll` unanimity check) executed via `build/pontoond call OUT -` or
-  `build/pontoond member` with zero crypto in `pontoond`.
-- `build/langc --kit build domain/seal.lang -o OUT` compiles the separate
-  sealed-settlement Wasm module (8 entries: share, combine, spare-partial,
-  pack, flow, message, signature and certificate checks) executed via
-  `build/pontoond call OUT -` or `build/pontoond member`.
-- `build/sealworker {eval,gen-batch,plan}` (`test/sealworker.c`) is the native
-  C99 member worker of the sealed settlement: it runs the real T3 PBS of the
-  `mask` circuit, writes the parity rows for `seal.wasm`, and writes the member
-  plans. It is a test tool and is never linked into `langc` or `pontoond`.
-- `build/pontoond {call,replay,check,member}` runs compiled Wasm modules,
-  replays ASCII genesis and log files, and runs live TCP committee members
-  with always-on OS `getentropy` and a protocol-agnostic plan VM on its own
-  C99 interpreter (zero crypto code, zero host imports). `replay --json` prints
-  the T5 runtime JSON report with pool facts, governance facts, 4-bucket law
-  counts and per-entry verdicts.
-
-`docs/host/README.md` section "CLI" gives the codes, the JSON keys and the
-exit status. `docs/MCP.md` specifies `langc mcp`, its 11 tools, reply shapes,
-error codes and limits. `docs/SERVE.md` specifies `langc serve`, its routes,
-the x402 payment flow, the count log, and the fail-closed `make check-testnet`
-public test-network row (S19; tested offline in `make check` via
-`build/servetool --testnet-selftest`; no live run is planned under
-Q-S19-2 (c)). `server.json`, `openapi.yaml`,
-`llms.txt`, `funding.json`, and `.github/FUNDING.yml` provide discovery and
-funding metadata (S18), verified offline by `build/metatool`.
-`docs/TOKEN-BASELINE.md` gives the S20 token comparison against Python and
-Rust over `test/eval/pool.lang` and `test/eval/liq.lang` (6 files, 42 rows;
-offline `ceil(bytes / 4)` estimate 2.15x Python and 2.57x Rust, not a
-tokenizer count; `make check-baseline` verifies 4 of 4 outputs; `make tokens`
-API route not run under OI-40).
-`skills/pontoon-lang/SKILL.md` is the Agent Skill
-for coding agents.
+GitHub Sponsors is on for this repo (`.github/FUNDING.yml` and `funding.json`
+`v1.1.1`, entity `MavenRain`, `github-sponsors` channel only, zero crypto
+addresses). Candidate milestones are listed in `docs/MILESTONES.md`
+(candidates only; the USER runs any campaign).
 
 ## License
 
