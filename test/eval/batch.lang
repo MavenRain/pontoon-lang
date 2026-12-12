@@ -15,11 +15,30 @@ def bRelCount : Releases -> Nat :=
 def bKey1 : Key := keyOf fxKey1
 def bKey2 : Key := keyOf fxKey2
 def bMem : Members := mbCons bKey1 (mbCons bKey2 mbNil)
-def bPar2 : Params := paramsOf bMem (heightOf 2) psNil dpNil (heightOf 10) (pcCons (amountOf 5) pcNil) bKey1 (heightOf 2) refl refl refl
-def bPar3 : Params := paramsOf bMem (heightOf 2) psNil dpNil (heightOf 10) (pcCons (amountOf 5) pcNil) bKey1 (heightOf 3) refl refl refl
+def bRule1 : PoolRule := poolRuleOf (amountOf 9970) (amountOf 1000000) refl
+def bRule2 : PoolRule := poolRuleOf (amountOf 9970) (amountOf 1000000) refl
+def bRules : PoolSet :=
+  psCons (poolSpecOf (domainOf 1) (tokenOf 2) bRule1)
+    (psCons (poolSpecOf (domainOf 3) (tokenOf 4) bRule2) psNil)
+def bRulesSame : PoolSet :=
+  psCons (poolSpecOf (domainOf 1) (tokenOf 2) (poolRuleOf (amountOf 9970) (amountOf 20) refl)) psNil
+def bRulesCap : PoolSet :=
+  psCons (poolSpecOf (domainOf 1) (tokenOf 2) (poolRuleOf (amountOf 9970) (amountOf 1014) refl))
+    (psCons (poolSpecOf (domainOf 3) (tokenOf 4) bRule2) psNil)
+def bRulesFee : PoolSet :=
+  psCons (poolSpecOf (domainOf 1) (tokenOf 2) (poolRuleOf (amountOf 9950) (amountOf 1000000) refl))
+    (psCons (poolSpecOf (domainOf 3) (tokenOf 4) bRule2) psNil)
+def bPar2 : Params := paramsOf bMem (heightOf 2) bRules dpNil (heightOf 2) (pcCons (amountOf 5) pcNil) bKey1 (heightOf 2) refl refl refl
+def bPar3 : Params := paramsOf bMem (heightOf 2) bRules dpNil (heightOf 2) (pcCons (amountOf 5) pcNil) bKey1 (heightOf 3) refl refl refl
+def bParSame : Params := paramsOf bMem (heightOf 2) bRulesSame dpNil (heightOf 2) (pcCons (amountOf 5) pcNil) bKey1 (heightOf 2) refl refl refl
+def bParCap : Params := paramsOf bMem (heightOf 2) bRulesCap dpNil (heightOf 2) (pcCons (amountOf 5) pcNil) bKey1 (heightOf 2) refl refl refl
+def bParFee : Params := paramsOf bMem (heightOf 2) bRulesFee dpNil (heightOf 2) (pcCons (amountOf 5) pcNil) bKey1 (heightOf 2) refl refl refl
 
 def bSpS : SealPool := sealPoolOf (domainOf 1) (tokenOf 2) (seal Amount (amountOf 1000)) (seal Amount (amountOf 2000)) (sharesOf 100)
 def bSpD : SealPool := sealPoolOf (domainOf 3) (tokenOf 4) (seal Amount (amountOf 3000)) (seal Amount (amountOf 4000)) (sharesOf 200)
+def bSpSame : SealPool := sealPoolOf (domainOf 1) (tokenOf 2) (seal Amount (amountOf 5)) (seal Amount (amountOf 2000)) (sharesOf 100)
+def bSpDebit : SealPool := sealPoolOf (domainOf 3) (tokenOf 4) (seal Amount (amountOf 12)) (seal Amount (amountOf 4000)) (sharesOf 200)
+def bSpDAlt : SealPool := sealPoolOf (domainOf 3) (tokenOf 4) (seal Amount (amountOf 2999)) (seal Amount (amountOf 4000)) (sharesOf 200)
 
 def bMkAtt : (dm amt nf fl : Nat) -> Attestation :=
   fun (dm amt nf fl : Nat) =>
@@ -30,13 +49,13 @@ def bAtt3 : Attestation := bMkAtt 1 7 3 5
 def bAttBad : Attestation := bMkAtt 9 5 4 4
 def bAttMax : Attestation := bMkAtt 1 10 5 1
 
-def bSm1 : SealMove := sealMoveOf bAtt1 (seal Amount (amountOf 1)) (seal Amount (amountOf 9)) (heightOf 8) (heightOf 6) refl
-def bSm2 : SealMove := sealMoveOf bAtt2 (seal Amount (amountOf 1)) (seal Amount (amountOf 4)) (heightOf 8) (heightOf 6) refl
-def bSm3Rej : SealMove := sealMoveOf bAtt3 (seal Amount (amountOf 0)) (seal Amount (amountOf 6)) (heightOf 8) (heightOf 6) refl
-def bSm3Acc : SealMove := sealMoveOf bAtt3 (seal Amount (amountOf 1)) (seal Amount (amountOf 6)) (heightOf 8) (heightOf 6) refl
-def bSmBad : SealMove := sealMoveOf bAttBad (seal Amount (amountOf 1)) (seal Amount (amountOf 4)) (heightOf 8) (heightOf 6) refl
-def bSmMax : SealMove := sealMoveOf bAttMax (seal Amount (amountOf 1)) (seal Amount (amountOf 18446744073709551615)) (heightOf 8) (heightOf 6) refl
-def bSm1Mut : SealMove := sealMoveOf bAtt1 (seal Amount (amountOf 1)) (seal Amount (amountOf 10)) (heightOf 8) (heightOf 6) refl
+def bSm1 : SealMove := sealMoveOf bAtt1 (seal Commitment (commitmentOf 41)) (seal Amount (amountOf 1)) (seal Amount (amountOf 9)) (heightOf 8) (heightOf 6) refl
+def bSm2 : SealMove := sealMoveOf bAtt2 (seal Commitment (commitmentOf 17)) (seal Amount (amountOf 1)) (seal Amount (amountOf 4)) (heightOf 8) (heightOf 6) refl
+def bSm3Rej : SealMove := sealMoveOf bAtt3 (seal Commitment (commitmentOf 3)) (seal Amount (amountOf 0)) (seal Amount (amountOf 6)) (heightOf 8) (heightOf 6) refl
+def bSm3Acc : SealMove := sealMoveOf bAtt3 (seal Commitment (commitmentOf 17)) (seal Amount (amountOf 1)) (seal Amount (amountOf 6)) (heightOf 8) (heightOf 6) refl
+def bSmBad : SealMove := sealMoveOf bAttBad (seal Commitment (commitmentOf 17)) (seal Amount (amountOf 1)) (seal Amount (amountOf 4)) (heightOf 8) (heightOf 6) refl
+def bSmMax : SealMove := sealMoveOf bAttMax (seal Commitment (commitmentOf 40)) (seal Amount (amountOf 1)) (seal Amount (amountOf 18446744073709551615)) (heightOf 8) (heightOf 6) refl
+def bSm1Mut : SealMove := sealMoveOf bAtt1 (seal Commitment (commitmentOf 41)) (seal Amount (amountOf 1)) (seal Amount (amountOf 10)) (heightOf 8) (heightOf 6) refl
 
 -- Sign with the public fixture keys 1 and 2 and fixture nonce 3.
 def bChallenge : Pt1 -> Fe -> Fe :=
@@ -47,26 +66,28 @@ def bSign : Fe -> Sigs :=
       csCons bKey1 (sigOf fxKey3 (feAdd frMod nonce (bChallenge fxKey1 msg)))
         (csCons bKey2 (sigOf fxKey3 (feAdd frMod nonce (feFromMont frMod (feMul frMod (natFe 2) (feToMont frMod (bChallenge fxKey2 msg)))))) csNil))
       (feFromMont frMod (natFe 3))
-def bCertFor : Batch -> Fe -> Sigs :=
-  fun (b : Batch) (out : Fe) => bSign (mpcMsg (heightOf 1) (dgBatchSettle bSpS bSpD b out))
+def bCertFor : Params -> Batch -> Fe -> Sigs :=
+  fun (p : Params) (b : Batch) (out : Fe) => bSign (mpcMsg (heightOf 1) (dgBatchSettle p bSpS bSpD b out))
 
 -- Expected public records (flow, outcomes, releases).
+def bPaid : Nat -> Nat -> Release :=
+  fun (to amt : Nat) => releaseOf (domainOf 3) (tokenOf 4) (amountOf amt) (commitmentOf to)
 def bFl2 : AssetFlow := assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 15) (domainOf 3) (tokenOf 4) (amountOf 13)
 def bOs2 : BatchOutcomes :=
-  boCons (batchOutcomeOf (moveOf bAtt1 (mvQuoted (amountOf 9)) (heightOf 8)) sYes)
-    (boCons (batchOutcomeOf (moveOf bAtt2 (mvQuoted (amountOf 4)) (heightOf 8)) sYes) boNil)
-def bRs2 : Releases := rlCons (rlRel bAtt1 (amountOf 9)) (rlCons (rlRel bAtt2 (amountOf 4)) rlNil)
+  boCons (batchOutcomeOf (nullifierOf 1) (amountOf 10) sYes)
+    (boCons (batchOutcomeOf (nullifierOf 2) (amountOf 5) sYes) boNil)
+def bRs2 : Releases := rlCons (bPaid 17 4) (rlCons (bPaid 41 9) rlNil)
 def bOs3Mix : BatchOutcomes :=
-  boCons (batchOutcomeOf (moveOf bAtt1 (mvQuoted (amountOf 9)) (heightOf 8)) sYes)
-    (boCons (batchOutcomeOf (moveOf bAtt3 mvAttested (heightOf 8)) sNo)
-      (boCons (batchOutcomeOf (moveOf bAtt2 (mvQuoted (amountOf 4)) (heightOf 8)) sYes) boNil))
+  boCons (batchOutcomeOf (nullifierOf 1) (amountOf 10) sYes)
+    (boCons (batchOutcomeOf (nullifierOf 3) (amountOf 7) sNo)
+      (boCons (batchOutcomeOf (nullifierOf 2) (amountOf 5) sYes) boNil))
 def bFl3All : AssetFlow := assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 22) (domainOf 3) (tokenOf 4) (amountOf 19)
 def bOs3All : BatchOutcomes :=
-  boCons (batchOutcomeOf (moveOf bAtt1 (mvQuoted (amountOf 9)) (heightOf 8)) sYes)
-    (boCons (batchOutcomeOf (moveOf bAtt2 (mvQuoted (amountOf 4)) (heightOf 8)) sYes)
-      (boCons (batchOutcomeOf (moveOf bAtt3 (mvQuoted (amountOf 6)) (heightOf 8)) sYes) boNil))
+  boCons (batchOutcomeOf (nullifierOf 1) (amountOf 10) sYes)
+    (boCons (batchOutcomeOf (nullifierOf 2) (amountOf 5) sYes)
+      (boCons (batchOutcomeOf (nullifierOf 3) (amountOf 7) sYes) boNil))
 def bRs3All : Releases :=
-  rlCons (rlRel bAtt1 (amountOf 9)) (rlCons (rlRel bAtt2 (amountOf 4)) (rlCons (rlRel bAtt3 (amountOf 6)) rlNil))
+  rlCons (bPaid 17 4) (rlCons (bPaid 17 6) (rlCons (bPaid 41 9) rlNil))
 
 -- Batches under test.
 def bBatch0 : Batch := batchOf (heightOf 6) smNil
@@ -82,10 +103,10 @@ def bBatchOver : Batch := batchOf (heightOf 6) (smCons bSmMax (smCons bSm2 smNil
 -- Helpers keep Batch/outputs abstract during check so Poseidon2 runs only at eval.
 def bSettleCert : Params -> Batch -> AssetFlow -> BatchOutcomes -> Releases -> Verdict BatchSettle :=
   fun (p : Params) (b : Batch) (fl : AssetFlow) (os : BatchOutcomes) (rs : Releases) =>
-    (fun (out : Fe) => batchSettle p (heightOf 1) out (bCertFor b out) bSpS bSpD b)
-      (dgBatchOutput fl os rs)
+    (fun (out : Fe) => batchSettle p (heightOf 1) out (bCertFor p b out) bSpS bSpD b)
+      (dgBatchOutput (amountOf 1000) (amountOf 3000) fl os rs)
 def bSettleZero : Params -> Batch -> Verdict BatchSettle :=
-  fun (p : Params) (b : Batch) => batchSettle p (heightOf 1) feZero (bCertFor b feZero) bSpS bSpD b
+  fun (p : Params) (b : Batch) => batchSettle p (heightOf 1) feZero (bCertFor p b feZero) bSpS bSpD b
 def bSettleNoSig : Params -> Batch -> Verdict BatchSettle :=
   fun (p : Params) (b : Batch) => batchSettle p (heightOf 1) feZero csNil bSpS bSpD b
 def bCertWhy : Params -> Batch -> AssetFlow -> BatchOutcomes -> Releases -> Nat :=
@@ -102,8 +123,8 @@ def bLawPack : Path Fe
 def bDigest : Nat -> Batch -> AssetFlow -> BatchOutcomes -> Releases -> Fe :=
   fun (k : Nat) (b : Batch) (fl : AssetFlow) (os : BatchOutcomes) (rs : Releases) =>
     elim (fun (x : Sum Unit Unit) => Fe)
-      (fun (u : Unit) => dgBatchOutput fl os rs)
-      (fun (u : Unit) => dgBatchSettle bSpS bSpD b (dgBatchOutput fl os rs))
+      (fun (u : Unit) => dgBatchOutput (amountOf 1000) (amountOf 3000) fl os rs)
+      (fun (u : Unit) => dgBatchSettle bPar2 bSpS bSpD b (dgBatchOutput (amountOf 1000) (amountOf 3000) fl os rs))
       (flagSum (natEq k 1))
 def btOutput2 : Fe := bDigest 0 bBatch2 bFl2 bOs2 bRs2
 def btInput2 : Fe := bDigest 1 bBatch2 bFl2 bOs2 bRs2
@@ -113,15 +134,15 @@ def btInput2 : Fe := bDigest 1 bBatch2 bFl2 bOs2 bRs2
 def bLargeAtt : Nat -> Attestation := fun (amt : Nat) => bMkAtt 1 amt 7 4
 def bLargeBatch : Nat -> Batch :=
   fun (amt : Nat) => batchOf (heightOf 6) (smCons bSm1
-    (smCons (sealMoveOf (bLargeAtt amt) (seal Amount (amountOf 1)) (seal Amount (amountOf 4))
+    (smCons (sealMoveOf (bLargeAtt amt) (seal Commitment (commitmentOf 17)) (seal Amount (amountOf 1)) (seal Amount (amountOf 4))
       (heightOf 8) (heightOf 6) refl) smNil))
 def btSrcLimit : Nat -> Nat :=
   fun (amt : Nat) =>
     bCertWhy bPar2 (bLargeBatch amt)
       (assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 18446744073709551615) (domainOf 3) (tokenOf 4) (amountOf 13))
-      (boCons (batchOutcomeOf (moveOf bAtt1 (mvQuoted (amountOf 9)) (heightOf 8)) sYes)
-        (boCons (batchOutcomeOf (moveOf (bLargeAtt amt) (mvQuoted (amountOf 4)) (heightOf 8)) sYes) boNil))
-      (rlCons (rlRel bAtt1 (amountOf 9)) (rlCons (rlRel (bLargeAtt amt) (amountOf 4)) rlNil))
+      (boCons (batchOutcomeOf (nullifierOf 1) (amountOf 10) sYes)
+        (boCons (batchOutcomeOf (nullifierOf 7) (amountOf amt) sYes) boNil))
+      bRs2
 
 -- Lazy branch dispatch via elim on flagSum so eval runs only the chosen case.
 def bCase : Nat -> Verdict BatchSettle :=
@@ -176,22 +197,22 @@ def btRelLen : Nat -> Nat := fun (k : Nat) => bOn (fun (r : BatchSettle) => bRel
 -- Two copies of one move cannot count as two deposits, even with matching
 -- totals and a certificate for both copies. Check nonadjacent reuse as well.
 def bRepeated : SealMoves := smCons bSm1 (smCons bSm1 smNil)
-def bRepeatOut : BatchOutcome := batchOutcomeOf (moveOf bAtt1 (mvQuoted (amountOf 9)) (heightOf 8)) sYes
-def bRepeatRel : Release := rlRel bAtt1 (amountOf 9)
+def bRepeatOut : BatchOutcome := batchOutcomeOf (nullifierOf 1) (amountOf 10) sYes
+def bRepeatRel : Release := bPaid 41 9
 def btRepeated : Nat -> Nat :=
   fun (at : Nat) =>
     bCertWhy bPar2 (batchOf (heightOf at) bRepeated)
       (assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 20) (domainOf 3) (tokenOf 4) (amountOf 18))
       (boCons bRepeatOut (boCons bRepeatOut boNil)) (rlCons bRepeatRel (rlCons bRepeatRel rlNil))
 def bReused : SealMove :=
-  sealMoveOf (bMkAtt 1 7 1 5) (seal Amount (amountOf 0)) (seal Amount (amountOf 6)) (heightOf 8) (heightOf 6) refl
+  sealMoveOf (bMkAtt 1 7 1 5) (seal Commitment (commitmentOf 3)) (seal Amount (amountOf 0)) (seal Amount (amountOf 6)) (heightOf 8) (heightOf 6) refl
 def btReused : Nat -> Nat :=
   fun (at : Nat) => bZeroWhy bPar3 (batchOf (heightOf at) (smCons bSm1 (smCons bSm2 (smCons bReused smNil))))
 
 -- The batch cannot settle before a move enters. Settlement is still
 -- possible after entry and strictly before the refund deadline.
 def bLater : SealMove :=
-  sealMoveOf bAtt2 (seal Amount (amountOf 1)) (seal Amount (amountOf 4)) (heightOf 8) (heightOf 7) refl
+  sealMoveOf bAtt2 (seal Commitment (commitmentOf 17)) (seal Amount (amountOf 1)) (seal Amount (amountOf 4)) (heightOf 8) (heightOf 7) refl
 def btAtHeight : Nat -> Nat :=
   fun (at : Nat) => bCertWhy bPar2
     (batchOf (heightOf at) (smCons bSm1 (smCons bLater smNil))) bFl2 bOs2 bRs2
@@ -221,3 +242,196 @@ def bLawZero : Path (Verdict BatchSettle) (batchSettle bPar2 (heightOf 1) feZero
   batchSettleZero bPar2 (heightOf 1) feZero csNil bSpS bSpD (heightOf 6)
 def bLawSmall : Path (Verdict BatchSettle) (batchSettle bPar3 (heightOf 1) feZero csNil bSpS bSpD bBatch2) (reject BatchSettle smallBatch) :=
   batchSettleSmall bPar3 (heightOf 1) feZero csNil bSpS bSpD bBatch2 refl
+
+-- S24. Use independent, literal expectations for the public view.
+def bHigh : Release := bPaid 41 9
+def bLow : Release := bPaid 17 4
+def bMid : Release := bPaid 17 6
+def bCanonical : Releases := rlCons bLow (rlCons bMid (rlCons bHigh rlNil))
+def bSortLaw : Path Releases (rlSort (rlCons bHigh (rlCons bMid (rlCons bLow rlNil)))) bCanonical := refl
+def bSortAgain : Path Releases (rlSort bCanonical) bCanonical := refl
+def bDuplicateLaw : Path Releases (rlSort (rlCons bMid (rlCons bLow (rlCons bMid rlNil))))
+    (rlCons bLow (rlCons bMid (rlCons bMid rlNil))) := refl
+def bInsSwapLaw : Path Releases (rlInsert bLow (rlInsert bHigh (rlCons bMid rlNil)))
+    (rlInsert bHigh (rlInsert bLow (rlCons bMid rlNil))) :=
+  rlInsertSwap bLow bHigh (rlCons bMid rlNil) refl refl refl
+def bMaxKey : Release := bPaid 18446744073709551615 0
+def bWideKey : Release := bPaid 4294967297 1
+def bWideOrder : Path Releases (rlSort (rlCons bMaxKey (rlCons bWideKey (rlCons bHigh rlNil))))
+    (rlCons bHigh (rlCons bWideKey (rlCons bMaxKey rlNil))) := refl
+def bNoRefundLink : Path (Sum Unit Unit) (smFresh (btMoves bBatch2) (rlCons (bPaid 3 9) rlNil)) sNo := refl
+def bNoOrderLink : Path (Sum Unit Unit) (rlOrdered (rlCons bHigh (rlCons bLow rlNil))) sNo := refl
+def bPublicOnly : Path BatchOutcome (batchResult bAtt1 sYes)
+    (batchOutcomeOf (nullifierOf 1) (amountOf 10) sYes) := refl
+def bFreshSecret : Sealed Commitment := seal Commitment (commitmentOf 41)
+def bMoveTo : Path (Sealed Commitment) (slmTo (sealMoveStep bSm1 (seal Amount (amountOf 1)) (seal Amount (amountOf 12)))) bFreshSecret := refl
+def bEnterTo : Path (Verdict SealMove)
+    (sealEnter (moveOf bAtt1 mvAttested (heightOf 8)) (heightOf 6) bFreshSecret)
+    (accept SealMove (sealMoveOf bAtt1 bFreshSecret (seal Amount (amountOf 0)) (seal Amount (amountOf 0)) (heightOf 8) (heightOf 6) refl)) := refl
+def bLegacyPayout : Path Commitment (rlTo (rlRel bAtt1 (amountOf 9))) (commitmentOf 3) := refl
+def bLegacyRefund : Path Commitment (rlTo (rfRel bAtt1)) (commitmentOf 3) := refl
+
+-- S24. The input certificate authenticates the ordered deposits, the
+-- outcome bits and the canonical release list. It carries no private map.
+def bSealed : Attestation -> Nat -> Nat -> Nat -> SealMove :=
+  fun (a : Attestation) (to bit out : Nat) =>
+    sealMoveOf a (seal Commitment (commitmentOf to)) (seal Amount (amountOf bit))
+      (seal Amount (amountOf out)) (heightOf 8) (heightOf 6) refl
+def bPair : SealMove -> SealMove -> Batch :=
+  fun (x y : SealMove) => batchOf (heightOf 6) (smCons x (smCons y smNil))
+def bReverse : Nat -> Nat :=
+  fun (at : Nat) => bCertWhy bPar2 (batchOf (heightOf at) (smCons bSm2 (smCons bSm1 smNil))) bFl2
+    (boCons (batchOutcomeOf (nullifierOf 2) (amountOf 5) sYes)
+      (boCons (batchOutcomeOf (nullifierOf 1) (amountOf 10) sYes) boNil)) bRs2
+def bUnsorted : Nat -> Nat :=
+  fun (at : Nat) => bCertWhy bPar2 (batchOf (heightOf at) (btMoves bBatch2)) bFl2 bOs2
+    (rlCons bHigh (rlCons bLow rlNil))
+def bChangeTo : Nat -> Nat :=
+  fun (to : Nat) =>
+    bCertWhy bPar2 (bPair (bSealed bAtt1 to 1 9) bSm2) bFl2 bOs2 bRs2
+def bNoAlias : Nat -> Nat :=
+  fun (to : Nat) =>
+    bCertWhy bPar2 (bPair (bSealed bAtt1 to 1 9) bSm2) bFl2 bOs2
+      (rlCons (bPaid to 9) (rlCons bLow rlNil))
+-- A different deposit's public commitment, even for a failed move, must
+-- not occur on a release. The failed move has no payout of its own.
+def bRefusedAtt : Attestation :=
+  attestationOf (domainOf 1) (tokenOf 2) (heightOf 2) (amountOf 7) (commitmentOf 41)
+    (nullifierOf 3) (domainOf 3) (tokenOf 4) (amountOf 5)
+def bCrossAlias : Nat -> Nat :=
+  fun (at : Nat) => bCertWhy bPar3
+    (batchOf (heightOf at) (smCons bSm1 (smCons (bSealed bRefusedAtt 8 0 6) (smCons bSm2 smNil))))
+    bFl2 bOs3Mix bRs2
+def bNoneBatch : Nat -> Batch :=
+  fun (at : Nat) =>
+    batchOf (heightOf at) (smCons (bSealed bAtt1 3 0 9) (smCons (bSealed bAtt2 3 0 4) smNil))
+def bNoneFlow : AssetFlow :=
+  assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 0) (domainOf 3) (tokenOf 4) (amountOf 0)
+def bNoneOutcomes : BatchOutcomes :=
+  boCons (batchOutcomeOf (nullifierOf 1) (amountOf 10) sNo)
+    (boCons (batchOutcomeOf (nullifierOf 2) (amountOf 5) sNo) boNil)
+def bNoAccepted : Nat -> Nat :=
+  fun (at : Nat) => bCertWhy bPar2 (bNoneBatch at) bNoneFlow bNoneOutcomes rlNil
+def bIdenticalBatch : Nat -> Batch :=
+  fun (amt : Nat) => bPair bSm1 (bSealed bAtt2 41 1 amt)
+def bIdenticalFlow : AssetFlow :=
+  assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 15) (domainOf 3) (tokenOf 4) (amountOf 18)
+def bIdenticalRs : Releases := rlCons bHigh (rlCons bHigh rlNil)
+def bIdentical : Nat -> Nat :=
+  fun (amt : Nat) => bCertWhy bPar2 (bIdenticalBatch amt) bIdenticalFlow bOs2 bIdenticalRs
+-- Both assignments meet both public floors. Reassigning the whole
+-- private payout, even with distinct amounts, keeps the public certificate.
+def bChoice : Attestation := bMkAtt 1 10 1 4
+def bTwin : Nat -> Batch :=
+  fun (k : Nat) => elim (fun (u : Sum Unit Unit) => Batch)
+    (fun (u : Unit) => bPair (bSealed bChoice 41 1 9) bSm2)
+    (fun (u : Unit) => bPair (bSealed bChoice 17 1 4) (bSealed bAtt2 41 1 9))
+    (flagSum (natEq k 1))
+def btChangedSource : Nat -> Nat :=
+  fun (n : Nat) => bCertWhy bPar2 bBatch2 bFl2
+    (boCons (batchOutcomeOf (nullifierOf 1) (amountOf n) sYes)
+      (boCons (batchOutcomeOf (nullifierOf 2) (amountOf 5) sYes) boNil)) bRs2
+def btChangedNull : Nat -> Nat :=
+  fun (n : Nat) => bCertWhy bPar2 bBatch2 bFl2
+    (boCons (batchOutcomeOf (nullifierOf n) (amountOf 10) sYes)
+      (boCons (batchOutcomeOf (nullifierOf 2) (amountOf 5) sYes) boNil)) bRs2
+
+-- Public signing fixtures for T1. Keep the hash and signing operations
+-- under binders so the checker does not evaluate all the vectors at once.
+def bPaymentCert : Params -> SealPool -> SealPool -> Batch -> Fe -> Sigs :=
+  fun (p : Params) (ps pd : SealPool) (b : Batch) (out : Fe) =>
+    bSign (mpcMsg (heightOf 1) (dgBatchSettle p ps pd b out))
+def bSignPay : Params -> Nat -> SealPool -> SealPool -> Amount -> Amount -> Batch -> AssetFlow -> BatchOutcomes -> Releases -> Sigs :=
+  fun (p : Params) (run : Nat) (ps pd : SealPool) (sa da : Amount) (b : Batch) (fl : AssetFlow) (os : BatchOutcomes) (rs : Releases) =>
+    bSign (mpcMsg (heightOf run) (dgBatchSettle p ps pd b (dgBatchOutput sa da fl os rs)))
+def bVerifyPay : Params -> Nat -> SealPool -> SealPool -> Amount -> Amount -> Batch -> Batch -> AssetFlow -> Releases -> Nat :=
+  fun (p : Params) (run : Nat) (ps pd : SealPool) (sa da : Amount) (signed actual : Batch) (fl : AssetFlow) (rs : Releases) =>
+    (fun (out : Fe) =>
+      bWhy (batchSettle p (heightOf run) out (bPaymentCert p ps pd signed out) ps pd actual))
+      (dgBatchOutput sa da fl bOs2 rs)
+def btTwins : Nat -> Nat :=
+  fun (k : Nat) => bVerifyPay bPar2 1 bSpS bSpD (amountOf 1000) (amountOf 3000) (bTwin 0) (bTwin k) bFl2 bRs2
+def btReorderedInput : Nat -> Nat :=
+  fun (at : Nat) => bVerifyPay bPar2 1 bSpS bSpD (amountOf 1000) (amountOf 3000) bBatch2 (batchOf (heightOf at) (smCons bSm2 (smCons bSm1 smNil))) bFl2 bRs2
+def bWidePair : Nat -> Batch := fun (to : Nat) => bPair (bSealed bAtt1 to 1 9) bSm2
+def bWideRs : Releases := rlCons bLow (rlCons (bPaid 18446744073709551615 9) rlNil)
+def bSameAtt : Nat -> Nat -> Nat -> Attestation :=
+  fun (amt nf fl : Nat) =>
+    attestationOf (domainOf 1) (tokenOf 2) (heightOf 2) (amountOf amt) (commitmentOf 3)
+      (nullifierOf nf) (domainOf 1) (tokenOf 2) (amountOf fl)
+def bSamePair : Batch :=
+  bPair (bSealed (bSameAtt 10 1 8) 41 1 9) (bSealed (bSameAtt 5 2 4) 17 1 4)
+def bSameFlow : AssetFlow :=
+  assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 15) (domainOf 1) (tokenOf 2) (amountOf 13)
+def bSameRs : Releases :=
+  rlCons (releaseOf (domainOf 1) (tokenOf 2) (amountOf 4) (commitmentOf 17))
+    (rlCons (releaseOf (domainOf 1) (tokenOf 2) (amountOf 9) (commitmentOf 41)) rlNil)
+def btSamePool : Nat -> Nat :=
+  fun (run : Nat) => bVerifyPay bParSame run bSpSame bSpSame (amountOf 5) (amountOf 5) bSamePair bSamePair bSameFlow bSameRs
+def btWideRecipient : Nat -> Nat :=
+  fun (to : Nat) => bVerifyPay bPar2 1 bSpS bSpD (amountOf 1000) (amountOf 3000) (bWidePair 18446744073709551615) (bWidePair to) bFl2 bWideRs
+-- Cross-state, fee-change, and below-floor rejections.
+def bVerifyAlt : Params -> Params -> SealPool -> SealPool -> Amount -> Amount -> Batch -> AssetFlow -> BatchOutcomes -> Releases -> Nat :=
+  fun (pSigned pActual : Params) (pdSigned pdActual : SealPool) (sa da : Amount) (b : Batch) (fl : AssetFlow) (os : BatchOutcomes) (rs : Releases) =>
+    (fun (out : Fe) =>
+      bWhy (batchSettle pActual (heightOf 1) out (bPaymentCert pSigned bSpS pdSigned b out) bSpS pdActual b))
+      (dgBatchOutput sa da fl os rs)
+def btChangedAsset : Nat -> Nat :=
+  fun (k : Nat) =>
+    bVerifyAlt bPar2 bPar2 bSpD bSpDAlt (amountOf 1000) (amountOf 3000) bBatch2 bFl2 bOs2 bRs2
+def btChangedFee : Nat -> Nat :=
+  fun (k : Nat) =>
+    bVerifyAlt bPar2 bParFee bSpD bSpD (amountOf 1000) (amountOf 3000) bBatch2 bFl2 bOs2 bRs2
+def bLowOutFlow : AssetFlow :=
+  assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 15) (domainOf 3) (tokenOf 4) (amountOf 11)
+def bLowOutRs : Releases := rlCons bLow (rlCons (bPaid 41 7) rlNil)
+def btBelowFloor : Nat -> Nat :=
+  fun (amt : Nat) =>
+    bCertWhy bPar2 (bPair (bSealed bAtt1 41 1 amt) bSm2) bLowOutFlow bOs2 bLowOutRs
+-- Use run 1 for the signed T1 logs.
+def bPaySigs : Sigs := bSignPay bPar2 1 bSpS bSpD (amountOf 1000) (amountOf 3000) bBatch2 bFl2 bOs2 bRs2
+def bSameSigs : Sigs := bSignPay bParSame 1 bSpSame bSpSame (amountOf 5) (amountOf 5) bSamePair bSameFlow bOs2 bSameRs
+def bWideSigs : Sigs := bSignPay bPar2 1 bSpS bSpD (amountOf 1000) (amountOf 3000) (bWidePair 18446744073709551615) bFl2 bOs2 bWideRs
+def bMixSigs : Sigs := bSignPay bPar3 1 bSpS bSpD (amountOf 1000) (amountOf 3000) bBatch3Mix bFl2 bOs3Mix bRs2
+def bDuplicateSigs : Sigs := bSignPay bPar2 1 bSpS bSpD (amountOf 1000) (amountOf 3000) (bIdenticalBatch 9) bIdenticalFlow bOs2 bIdenticalRs
+def bNoneSigs : Sigs := bSignPay bPar2 1 bSpS bSpD (amountOf 1000) (amountOf 3000) (bNoneBatch 6) bNoneFlow bNoneOutcomes rlNil
+def bDebitSigs : Sigs := bSignPay bPar2 1 bSpS bSpDebit (amountOf 1000) (amountOf 12) bBatch2 bFl2 bOs2 bRs2
+def bCapSigs : Sigs := bSignPay bParCap 1 bSpS bSpD (amountOf 1000) (amountOf 3000) bBatch2 bFl2 bOs2 bRs2
+def bLowOutSigs : Sigs := bSignPay bPar2 1 bSpS bSpD (amountOf 1000) (amountOf 3000) (bPair (bSealed bAtt1 41 1 7) bSm2) bLowOutFlow bOs2 bLowOutRs
+def bSwapInTail : Path Releases
+    (rlSort (rlCons bHigh (rlCons bLow (rlCons bMid (rlCons bMid rlNil)))))
+    (rlSort (rlCons bHigh (rlCons bMid (rlCons bLow (rlCons bMid rlNil))))) :=
+  rlSortPrefix (rlCons bHigh rlNil)
+    (rlCons bLow (rlCons bMid (rlCons bMid rlNil)))
+    (rlCons bMid (rlCons bLow (rlCons bMid rlNil)))
+    (rlSortSwap bLow bMid (rlCons bMid rlNil) refl refl refl)
+
+-- The verifier sees two separate streams, with no pair index.
+def bWire : BatchWire :=
+  bwCons bAtt1 (heightOf 8) (heightOf 6) (heightOf 6) 0 1
+    (bwCons bAtt2 (heightOf 8) (heightOf 6) (heightOf 6) 0 1 bwNil)
+def bWireReleases : ReleaseWire :=
+  rwCons (commitmentOf 17) (amountOf 4) (rwCons (commitmentOf 41) (amountOf 9) rwNil)
+def bWireView : Path BatchOutcomes (bwOutcomes bWire) bOs2 := refl
+def bWirePayments : Path Releases (bwReleases (domainOf 3) (tokenOf 4) bWireReleases) bRs2 := refl
+def bWireGood : Path (Verdict Unit)
+    (bwCheck (domainOf 1) (tokenOf 2) (domainOf 3) (tokenOf 4) (heightOf 6) bRs2 bWire) (accept Unit unit) := refl
+def bRunReused : Path (Verdict Unit) (batchRunOk (heightOf 0) (heightOf 0)) (reject Unit reused) := refl
+def bRunNext : Path (Verdict Unit) (batchRunOk (heightOf 0) (heightOf 1)) (accept Unit unit) := refl
+def bRunSkip : Path (Verdict Unit) (batchRunOk (heightOf 0) (heightOf 2)) (reject Unit badState) := refl
+def bRunDup : Path (Verdict Unit) (batchRunOk (heightOf 1) (heightOf 1)) (reject Unit reused) := refl
+def bFloorsGood : Path (Sum Unit Unit) (bwFloorsOk bWire bRs2 bWire) sYes := refl
+def bFloorsLow : Path (Sum Unit Unit) (bwFloorsOk bWire bLowOutRs bWire) sNo := refl
+def bEffect : Nat -> Nat -> Nat -> Verdict BatchAssets :=
+  fun (s cap d : Nat) => batchApply (amountOf s) (amountOf cap) (amountOf d) bFl2
+def bAssets : Path (Verdict BatchAssets) (bEffect 1000 1015 3000)
+    (accept BatchAssets (batchAssetsOf (amountOf 1015) (amountOf 2987))) := refl
+def bCap : Path (Verdict BatchAssets) (bEffect 1000 1014 3000) (reject BatchAssets overCap) := refl
+def bCreditOver : Path (Verdict BatchAssets) (bEffect 18446744073709551601 18446744073709551615 3000)
+    (reject BatchAssets overCap) := refl
+def bDebitAll : Path (Verdict BatchAssets) (bEffect 1000 1015 13) (reject BatchAssets overCap) := refl
+def bDebitOver : Path (Verdict BatchAssets) (bEffect 1000 1015 12) (reject BatchAssets overCap) := refl
+def bSharedPool : Path (Verdict BatchAssets)
+    (batchApply (amountOf 5) (amountOf 20) (amountOf 5)
+      (assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 15) (domainOf 1) (tokenOf 2) (amountOf 13)))
+    (accept BatchAssets (batchAssetsOf (amountOf 7) (amountOf 7))) := refl

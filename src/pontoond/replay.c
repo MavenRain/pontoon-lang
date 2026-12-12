@@ -12,12 +12,17 @@ enum {
   OFF_MEMBERS = 192u, OFF_POOLS = 59616u, OFF_HOLDS = 60264u, OFF_LOGS = 62704u,
   OFF_AM_BASE = 59616u, OFF_AM_CLOSES = 119040u, OFF_AM_SIGS = 135432u,
   BOUND_SM = 16u, BOUND_LG = 1024u, REASON_N = 15u,
+  MOVE_WIDTH = 13u, BW_WIDTH = 14u, LEGACY_MIN = 2u,
+  OFF_BT_SIGS = OFF_MEMBERS + 8u * (1u + BOUND_SM * 16u),
+  OFF_BT_MOVES = OFF_BT_SIGS + 8u * (1u + BOUND_SM * 40u),
+  OFF_BT_RELS = OFF_BT_MOVES + 8u * (1u + BOUND_SM * BW_WIDTH),
   R_OVER_CAP = 0u, R_BAD_WITNESS = 1u, R_BAD_STATE = 6u, R_BAD_CLOSE = 13u, R_NO_DOMAIN = 14u
 };
 
 /* Flat u64 word list storing n records of stride k words in exact wire order. */
 typedef struct { uint64_t *d; size_t n, cap; } WList;
-typedef struct { uint64_t t, delay, key[16]; WList members, rules, depths, prices; } ParamsRec;
+typedef struct { uint64_t t, delay, key[16], batch; WList members, rules, depths, prices; } ParamsRec;
+typedef struct { WList moves, releases, sigs; } BatchRec;
 typedef struct { ParamsRec next; uint64_t new_root, stmt_root, stmt_height; WList closes, sigs; } AmendRec;
 typedef ReplayEntryKind EntryKind;
 #define ENT_ATTEST REPLAY_KIND_ATTEST
@@ -27,9 +32,10 @@ typedef ReplayEntryKind EntryKind;
 #define ENT_ADD REPLAY_KIND_ADD
 #define ENT_REMOVE REPLAY_KIND_REMOVE
 #define ENT_AMEND REPLAY_KIND_AMEND
-typedef struct { EntryKind kind; uint64_t lw[29]; AmendRec *amend; } EntryRec;
-typedef struct { int has_params, has_amend; ParamsRec params; WList pools, holds; EntryRec *ents; size_t n_ents, cap_ents; } LogFile;
-typedef struct { ParamsRec cur, next; uint64_t ss_at; WList pools, moves, nfs, holds, pays, rels; } GovState;
+#define ENT_BATCH REPLAY_KIND_BATCH
+typedef struct { EntryKind kind; uint64_t lw[29]; AmendRec *amend; BatchRec *batch; } EntryRec;
+typedef struct { int has_params, needs_step; ParamsRec params; WList pools, holds; EntryRec *ents; size_t n_ents, cap_ents; } LogFile;
+typedef struct { ParamsRec cur, next; uint64_t ss_at, batch_run; WList pools, moves, nfs, holds, pays, rels; } GovState;
 typedef struct { uint64_t calls, steps; } RStats;
 
 static const char *const REASONS[REASON_N] = {
@@ -136,6 +142,7 @@ static int wl_put(WList *l, size_t k, int mode, uint64_t a, uint64_t b, const ui
 static int params_clone(ParamsRec *dst, const ParamsRec *src, const WList *drop) {
   size_t i; memset(dst, 0, sizeof *dst);
   dst->t = src->t; dst->delay = src->delay; memcpy(dst->key, src->key, sizeof dst->key);
+  dst->batch = src->batch;
   if (!wl_clone(&dst->members, &src->members, 16u) || !wl_clone(&dst->depths, &src->depths, 2u) ||
       !wl_clone(&dst->prices, &src->prices, 1u)) { params_free(dst); return 0; }
   for (i = 0u; i < src->rules.n; i++) {
@@ -147,9 +154,15 @@ static int params_clone(ParamsRec *dst, const ParamsRec *src, const WList *drop)
 }
 static void log_free(LogFile *lf) {
   size_t i; params_free(&lf->params); free(lf->pools.d); free(lf->holds.d);
-  for (i = 0u; i < lf->n_ents; i++) if (lf->ents[i].amend != NULL) {
-    params_free(&lf->ents[i].amend->next);
-    free(lf->ents[i].amend->closes.d); free(lf->ents[i].amend->sigs.d); free(lf->ents[i].amend);
+  for (i = 0u; i < lf->n_ents; i++) {
+    AmendRec *am = lf->ents[i].amend;
+    BatchRec *bt = lf->ents[i].batch;
+    if (am != NULL) {
+      params_free(&am->next); free(am->closes.d); free(am->sigs.d); free(am);
+    }
+    if (bt != NULL) {
+      free(bt->moves.d); free(bt->releases.d); free(bt->sigs.d); free(bt);
+    }
   }
   free(lf->ents); memset(lf, 0, sizeof *lf);
 }
@@ -178,6 +191,7 @@ static int parse_words(char **toks, size_t ntok, size_t want, uint64_t *out, siz
 static int parse_log_file(const char *path, LogFile *lf, char *eb, size_t ec) {
   FILE *f = fopen(path, "rb");
   size_t ln = 0u; int saw_entry = 0, in_amend = 0; ReplayLineError line_err; AmendRec *am = NULL;
+  BatchRec *bt = NULL;
   memset(lf, 0, sizeof *lf);
   if (f == NULL) { snprintf(eb, ec, "cannot open log '%s'", path); return 0; }
   for (;;) {
@@ -195,6 +209,27 @@ static int parse_log_file(const char *path, LogFile *lf, char *eb, size_t ec) {
     }
     if (ntok == 0u) { free(line); continue; }
     kw = toks[0];
+    if (bt != NULL) {
+      if (strcmp(kw, "end_batch") == 0) {
+        if (!parse_words(toks, ntok, 0u, w, ln, eb, ec)) { free(line); goto fail; }
+        bt = NULL; free(line); continue;
+      }
+      if (strcmp(kw, "bt_move") == 0 && bt->releases.n == 0u && bt->sigs.n == 0u) {
+        dst = &bt->moves; k = 3u;
+      } else if (strcmp(kw, "bt_release") == 0 && bt->sigs.n == 0u) {
+        dst = &bt->releases; k = 2u;
+      } else if (strcmp(kw, "bt_sig") == 0) {
+        dst = &bt->sigs; k = 40u;
+      } else {
+        snprintf(eb, ec, "line %lu: unexpected '%s' in batch", (unsigned long)ln, kw); free(line); goto fail;
+      }
+      if (dst->n >= BOUND_SM) {
+        snprintf(eb, ec, "line %lu: too many '%s' rows", (unsigned long)ln, kw); free(line); goto fail;
+      }
+      if (!parse_words(toks, ntok, k, w, ln, eb, ec)) { free(line); goto fail; }
+      if (!wl_add(dst, w, k, 0)) { free(line); goto oom; }
+      free(line); continue;
+    }
     if (in_amend) {
       if (strcmp(kw, "end_amend") == 0) {
         if (!parse_words(toks, ntok, 0u, w, ln, eb, ec)) { free(line); goto fail; }
@@ -211,11 +246,12 @@ static int parse_log_file(const char *path, LogFile *lf, char *eb, size_t ec) {
       free(line); continue;
     }
     if (strcmp(kw, "params") == 0) {
-      if (saw_entry || lf->has_params || !parse_words(toks, ntok, 18u, w, ln, eb, ec)) {
+      if (saw_entry || lf->has_params || !parse_words(toks, ntok, ntok == 20u ? 19u : 18u, w, ln, eb, ec)) {
         if (saw_entry || lf->has_params) snprintf(eb, ec, "line %lu: bad params", (unsigned long)ln);
         free(line); goto fail;
       }
       lf->params.t = w[0]; lf->params.delay = w[1]; memcpy(lf->params.key, w + 2u, 16u * sizeof(uint64_t));
+      lf->params.batch = ntok == 20u ? w[18] : LEGACY_MIN;
       lf->has_params = 1; free(line); continue;
     }
     dst = params_wlist(&lf->params, kw, &k);
@@ -244,20 +280,26 @@ static int parse_log_file(const char *path, LogFile *lf, char *eb, size_t ec) {
         if (!parse_words(toks, ntok, 22u, w, ln, eb, ec)) { free(line); goto fail; }
         e.kind = kw[0] == 'a' ? ENT_ADD : ENT_REMOVE; e.lw[0] = (uint64_t)e.kind;
         memcpy(e.lw + 1u, w, 6u * sizeof(uint64_t)); memcpy(e.lw + 13u, w + 6u, 16u * sizeof(uint64_t));
+      } else if (strcmp(kw, "batch") == 0) {
+        if (!parse_words(toks, ntok, 6u, w, ln, eb, ec)) { free(line); goto fail; }
+        if ((bt = calloc(1u, sizeof *bt)) == NULL) { free(line); goto oom; }
+        e.kind = ENT_BATCH; e.lw[0] = (uint64_t)e.kind; memcpy(e.lw + 1u, w, 6u * sizeof(uint64_t));
+        e.batch = bt; lf->needs_step = 1;
       } else if (strcmp(kw, "amend") == 0) {
-        if (!parse_words(toks, ntok, 22u, w, ln, eb, ec)) { free(line); goto fail; }
+        if (!parse_words(toks, ntok, ntok == 24u ? 23u : 22u, w, ln, eb, ec)) { free(line); goto fail; }
         if ((am = calloc(1u, sizeof *am)) == NULL) { free(line); goto oom; }
+        am->next.batch = ntok == 24u ? w[22] : LEGACY_MIN;
         am->next.t = w[1]; am->next.delay = w[2]; memcpy(am->next.key, w + 3u, 16u * sizeof(uint64_t));
         am->new_root = w[19]; am->stmt_root = w[20]; am->stmt_height = w[21];
-        e.kind = ENT_AMEND; e.lw[0] = 6u; e.lw[1] = w[0]; e.amend = am; lf->has_amend = 1; in_amend = 1;
+        e.kind = ENT_AMEND; e.lw[0] = 6u; e.lw[1] = w[0]; e.amend = am; lf->needs_step = 1; in_amend = 1;
       } else { snprintf(eb, ec, "line %lu: unknown record '%s'", (unsigned long)ln, kw); free(line); goto fail; }
       if (lf->n_ents == lf->cap_ents) {
         size_t nc; EntryRec *nb;
-        if (lf->cap_ents > SIZE_MAX / 2u) { free(e.amend); am = NULL; free(line); goto oom; }
+        if (lf->cap_ents > SIZE_MAX / 2u) { free(e.amend); free(e.batch); free(line); goto oom; }
         nc = lf->cap_ents == 0u ? 16u : lf->cap_ents * 2u;
-        if (nc > SIZE_MAX / sizeof *nb) { free(e.amend); am = NULL; free(line); goto oom; }
+        if (nc > SIZE_MAX / sizeof *nb) { free(e.amend); free(e.batch); free(line); goto oom; }
         nb = realloc(lf->ents, nc * sizeof *nb);
-        if (nb == NULL) { free(e.amend); am = NULL; free(line); goto oom; }
+        if (nb == NULL) { free(e.amend); free(e.batch); free(line); goto oom; }
         lf->ents = nb; lf->cap_ents = nc;
       }
       lf->ents[lf->n_ents++] = e;
@@ -270,6 +312,7 @@ static int parse_log_file(const char *path, LogFile *lf, char *eb, size_t ec) {
     goto fail_open;
   }
   if (in_amend) { snprintf(eb, ec, "unclosed amend block"); goto fail_open; }
+  if (bt != NULL) { snprintf(eb, ec, "unclosed batch block"); goto fail_open; }
   if (!lf->has_params) { snprintf(eb, ec, "missing genesis params"); goto fail_open; }
   return 1;
 oom: snprintf(eb, ec, "out of memory parsing log");
@@ -315,13 +358,14 @@ static ReplayStatus call_gov_replay(WasmModule *mod, WasmInstance *inst, const P
                                     const uint64_t *pools, size_t np, const uint64_t *holds, size_t nh,
                                     const uint64_t *logs, size_t nl, uint64_t *out, const ReplayOpts *opts,
                                     RStats *rs, uint64_t *why, char *eb, size_t ec) {
-  uint64_t argv[18];
+  uint64_t argv[19];
   if (!write_params(inst, OFF_MEMBERS, p, eb, ec) ||
       !wl_write(inst, OFF_POOLS, BOUND_SM, pools, np, 5u, eb, ec) ||
       !wl_write(inst, OFF_HOLDS, BOUND_SM, holds, nh, 19u, eb, ec) ||
       !wl_write(inst, OFF_LOGS, BOUND_SM, logs, nl, 29u, eb, ec)) return REPLAY_ERROR;
   argv[0] = p->t; argv[1] = p->delay; memcpy(argv + 2u, p->key, 16u * sizeof(uint64_t));
-  return call_t1(mod, inst, "govReplayT1", argv, 18u, out, 15u, opts, rs, why, eb, ec);
+  argv[18] = p->batch;
+  return call_t1(mod, inst, "govReplayT1", argv, 19u, out, 15u, opts, rs, why, eb, ec);
 }
 
 static int sum_col(const WList *l, size_t k, size_t col, uint64_t *acc) {
@@ -363,6 +407,7 @@ static int copy_params(const ParamsRec *src, ReplayParams *dst) {
   size_t i;
   memset(dst, 0, sizeof *dst);
   dst->threshold = src->t; dst->delay = src->delay; dst->members = src->members.n;
+  dst->batch_min = src->batch;
   if (src->rules.n > 0u) {
     if (src->rules.n > SIZE_MAX / sizeof *dst->rules) return 0;
     if ((dst->rules = malloc(src->rules.n * sizeof *dst->rules)) == NULL) return 0;
@@ -401,10 +446,61 @@ void replay_report_free(ReplayReport *rep) {
   memset(rep, 0, sizeof *rep);
 }
 
+/* A batch step reuses the active rules and attested deposits. The guest
+ * verifies both ordered lists and returns the two final asset balances. */
+static ReplayStatus run_batch(WasmModule *mod, WasmInstance *inst, GovState *st,
+                              const ParamsRec *act, const EntryRec *e, const ReplayOpts *opts,
+                              RStats *rs, uint64_t *why, char *eb, size_t ec) {
+  const BatchRec *bt = e->batch;
+  const uint64_t *n = e->lw + 2u; /* run, source pair, destination pair */
+  const uint64_t *ps = wl_find(&st->pools, 5u, 0, n[1], n[2], NULL);
+  const uint64_t *pd = wl_find(&st->pools, 5u, 0, n[3], n[4], NULL);
+  const uint64_t *rsrc = wl_find(&act->rules, 4u, 0, n[1], n[2], NULL);
+  const uint64_t *rdst = wl_find(&act->rules, 4u, 0, n[3], n[4], NULL);
+  uint64_t rows[BOUND_SM * BW_WIDTH], argv[18], out[3];
+  size_t i;
+  ReplayStatus result;
+  if (ps == NULL || pd == NULL || rsrc == NULL || rdst == NULL) {
+    *why = R_BAD_STATE; return REPLAY_REJECT;
+  }
+  for (i = 0u; i < bt->moves.n; i++) {
+    const uint64_t *m = bt->moves.d + i * 3u;
+    const uint64_t *mv = wl_find(&st->moves, MOVE_WIDTH, 1, m[0], 0u, NULL);
+    uint64_t *row = rows + i * BW_WIDTH;
+    if (mv == NULL) { *why = R_BAD_STATE; return REPLAY_REJECT; }
+    memcpy(row, mv, 9u * sizeof(uint64_t));
+    row[9] = mv[11]; row[10] = m[1]; row[11] = mv[12]; row[12] = mv[9]; row[13] = m[2];
+  }
+  if (!wl_write(inst, OFF_MEMBERS, BOUND_SM, act->members.d, act->members.n, 16u, eb, ec) ||
+      !wl_write(inst, OFF_BT_SIGS, BOUND_SM, bt->sigs.d, bt->sigs.n, 40u, eb, ec) ||
+      !wl_write(inst, OFF_BT_MOVES, BOUND_SM, rows, bt->moves.n, BW_WIDTH, eb, ec) ||
+      !wl_write(inst, OFF_BT_RELS, BOUND_SM, bt->releases.d, bt->releases.n, 2u, eb, ec))
+    return REPLAY_ERROR;
+  argv[0] = act->t; argv[1] = act->batch; argv[2] = act->delay;
+  argv[3] = st->batch_run; argv[4] = n[0]; argv[5] = e->lw[1];
+  argv[6] = ps[0]; argv[7] = ps[1]; argv[8] = ps[2]; argv[9] = rsrc[2]; argv[10] = rsrc[3]; argv[11] = ps[4];
+  argv[12] = pd[0]; argv[13] = pd[1]; argv[14] = pd[2]; argv[15] = rdst[2]; argv[16] = rdst[3]; argv[17] = pd[4];
+  result = call_t1(mod, inst, "batchReplayT1", argv, 18u, out, 3u, opts, rs, why, eb, ec);
+  if (result != REPLAY_ACCEPT) return result;
+  for (i = 0u; i < bt->releases.n; i++) {
+    if (!wl_add(&st->rels, bt->releases.d + 2u * i + 1u, 1u, 1)) {
+      snprintf(eb, ec, "out of memory recording releases"); return REPLAY_ERROR;
+    }
+  }
+  st->pools.d[(size_t)(ps - st->pools.d) + 2u] = out[1];
+  st->pools.d[(size_t)(pd - st->pools.d) + 2u] = out[2];
+  for (i = 0u; i < bt->moves.n; i++) {
+    const uint64_t *m = bt->moves.d + i * 3u;
+    if (m[2] == 1u) wl_drop(&st->moves, MOVE_WIDTH, 1, m[0], 0u, NULL);
+  }
+  st->batch_run = n[0];
+  return REPLAY_ACCEPT;
+}
+
 static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFile *lf,
                                const ReplayOpts *opts, RStats *rs, ReplaySummary *sum,
                                uint64_t *why, ReplayReport *rep, char *eb, size_t ec) {
-  GovState st; uint64_t argv[40], out[24], amends = 0u; size_t i; ReplayStatus r = REPLAY_ERROR;
+  GovState st; uint64_t argv[42], out[24], amends = 0u; size_t i; ReplayStatus r = REPLAY_ERROR;
   memset(&st, 0, sizeof st);
   if (rep != NULL) {
     memset(rep, 0, sizeof *rep);
@@ -444,13 +540,14 @@ static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFil
           off += chunk;
         } while (off < st.nfs.n);
         if (er != REPLAY_ACCEPT) break;
-        if (!wl_add(&st.moves, out + 1u, 12u, 1) || !wl_add(&st.nfs, &n[5], 1u, 1)) goto oom;
+        out[13] = at; /* Keep the attestation height after the 12 Move words. */
+        if (!wl_add(&st.moves, out + 1u, MOVE_WIDTH, 1) || !wl_add(&st.nfs, &n[5], 1u, 1)) goto oom;
         break;
       }
       case ENT_QUOTE: {
         const uint64_t *mv, *rsrc, *rdst, *ps, *pd; uint64_t pd_eff[5];
         if (n[1] > 1u || n[6] > 1u) { *why = R_BAD_WITNESS; er = REPLAY_REJECT; break; }
-        mv = wl_find(&st.moves, 12u, 1, n[0], 0u, NULL);
+        mv = wl_find(&st.moves, MOVE_WIDTH, 1, n[0], 0u, NULL);
         if (mv == NULL || (rsrc = wl_find(&act->rules, 4u, 0, mv[0], mv[1], NULL)) == NULL ||
             (rdst = wl_find(&act->rules, 4u, 0, mv[6], mv[7], NULL)) == NULL ||
             (ps = wl_find(&st.pools, 5u, 0, mv[0], mv[1], NULL)) == NULL ||
@@ -468,16 +565,17 @@ static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFil
         if ((er = call_t1(mod, inst, "quoteT1", argv, 37u, out, 23u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) break;
         if (!wl_put(&st.pools, 5u, 0, out[6], out[7], NULL, out + 6u)) goto oom;
         if (!(out[1] == out[6] && out[2] == out[7]) && !wl_put(&st.pools, 5u, 0, out[1], out[2], NULL, out + 1u)) goto oom;
-        if (!wl_put(&st.moves, 12u, 1, out[16], 0u, NULL, out + 11u)) goto oom;
+        out[23] = mv[12];
+        if (!wl_put(&st.moves, MOVE_WIDTH, 1, out[16], 0u, NULL, out + 11u)) goto oom;
         break;
       }
       case ENT_RELEASE: case ENT_REFUND: {
-        const uint64_t *mv = wl_find(&st.moves, 12u, 1, n[0], 0u, NULL);
+        const uint64_t *mv = wl_find(&st.moves, MOVE_WIDTH, 1, n[0], 0u, NULL);
         if (mv == NULL) { *why = R_BAD_STATE; er = REPLAY_REJECT; break; }
         memcpy(argv, mv, 12u * sizeof(uint64_t)); argv[12] = at;
         if ((er = call_t1(mod, inst, e->kind == ENT_RELEASE ? "releaseT1" : "refundT1",
                           argv, 13u, out, 6u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) break;
-        wl_drop(&st.moves, 12u, 1, n[0], 0u, NULL);
+        wl_drop(&st.moves, MOVE_WIDTH, 1, n[0], 0u, NULL);
         if (!wl_add(&st.rels, &out[4], 1u, 1)) goto oom;
         break;
       }
@@ -492,6 +590,9 @@ static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFil
         if (e->kind == ENT_REMOVE) { po[0] = out[12]; po[1] = out[13]; if (!wl_add(&st.pays, po, 2u, 1)) goto oom; }
         break;
       }
+      case ENT_BATCH:
+        er = run_batch(mod, inst, &st, act, e, opts, rs, why, eb, ec);
+        break;
       case ENT_AMEND: {
         const AmendRec *am = e->amend; ParamsRec old_c, new_n; WList tp, th, ty; size_t j;
         if (!write_params(inst, OFF_MEMBERS, act, eb, ec) || !write_params(inst, OFF_AM_BASE, &am->next, eb, ec) ||
@@ -500,7 +601,8 @@ static ReplayStatus run_hybrid(WasmModule *mod, WasmInstance *inst, const LogFil
         argv[0] = act->t; argv[1] = act->delay; memcpy(argv + 2u, act->key, 16u * sizeof(uint64_t));
         argv[18] = am->next.t; argv[19] = am->next.delay; memcpy(argv + 20u, am->next.key, 16u * sizeof(uint64_t));
         argv[36] = am->new_root; argv[37] = am->stmt_root; argv[38] = am->stmt_height; argv[39] = at;
-        if ((er = call_t1(mod, inst, "govAmendT1", argv, 40u, out, 2u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) break;
+        argv[40] = act->batch; argv[41] = am->next.batch;
+        if ((er = call_t1(mod, inst, "govAmendT1", argv, 42u, out, 2u, opts, rs, why, eb, ec)) != REPLAY_ACCEPT) break;
         memset(&tp, 0, sizeof tp); memset(&th, 0, sizeof th); memset(&ty, 0, sizeof ty);
         if (!wl_clone(&tp, &st.pools, 5u) || !wl_clone(&th, &st.holds, 19u) || !wl_clone(&ty, &st.pays, 2u)) {
           free(tp.d); free(th.d); free(ty.d); goto oom;
@@ -596,7 +698,7 @@ ReplayStatus replay_run_file(WasmModule *mod, WasmInstance *inst, const char *lo
                              char *eb, size_t ec) {
   LogFile lf; RStats rs = {0u, 0u}; ReplayStatus st; int direct; clock_t t0 = clock();
   if (!parse_log_file(log_path, &lf, eb, ec)) return REPLAY_ERROR;
-  direct = !opts->force_step && !lf.has_amend &&
+  direct = !opts->force_step && !lf.needs_step &&
            lf.n_ents <= BOUND_SM && lf.pools.n <= BOUND_SM && lf.holds.n <= BOUND_SM;
   if (direct) st = run_direct(mod, inst, &lf, opts, &rs, sum, why, eb, ec);
   else st = run_hybrid(mod, inst, &lf, opts, &rs, sum, why, NULL, eb, ec);
@@ -616,7 +718,7 @@ ReplayStatus replay_run_report(WasmModule *mod, WasmInstance *inst, const char *
   memset(rep, 0, sizeof *rep);
   if (!parse_log_file(log_path, &lf, eb, ec)) return REPLAY_ERROR;
   st = run_hybrid(mod, inst, &lf, opts, &rs, &sum, &why, rep, eb, ec);
-  can_direct = !opts->force_step && !lf.has_amend &&
+  can_direct = !opts->force_step && !lf.needs_step &&
                lf.n_ents <= BOUND_SM && lf.pools.n <= BOUND_SM && lf.holds.n <= BOUND_SM;
   if (st != REPLAY_ERROR && can_direct) {
     ReplaySummary dsum; uint64_t dwhy = 0u; ReplayStatus dst;
@@ -648,6 +750,7 @@ static const char *entry_kind_str(ReplayEntryKind k) {
     case REPLAY_KIND_ADD: return "add";
     case REPLAY_KIND_REMOVE: return "remove";
     case REPLAY_KIND_AMEND: return "amend";
+    case REPLAY_KIND_BATCH: return "batch";
   }
   return "unknown";
 }
@@ -677,8 +780,9 @@ static void put_pools_json(FILE *out, const ReplayPool *ps, size_t n) {
 
 static void put_params_json(FILE *out, const ReplayParams *p) {
   size_t i;
-  fprintf(out, "{\"threshold\":%llu,\"delay\":%llu,\"members\":%llu,\"rules\":[",
-          (unsigned long long)p->threshold, (unsigned long long)p->delay, (unsigned long long)p->members);
+  fprintf(out, "{\"threshold\":%llu,\"delay\":%llu,\"batch_min\":%llu,\"members\":%llu,\"rules\":[",
+          (unsigned long long)p->threshold, (unsigned long long)p->delay,
+          (unsigned long long)p->batch_min, (unsigned long long)p->members);
   for (i = 0u; i < p->n_rules; i++) {
     if (i > 0u) fputc(',', out);
     fprintf(out, "{\"domain\":%llu,\"token\":%llu,\"fee_bps\":%llu,\"cap\":%llu}",

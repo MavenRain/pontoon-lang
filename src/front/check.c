@@ -5333,6 +5333,9 @@ static const struct {
   {"Moves", 16u, 0},
   {"Payouts", 16u, 0},
   {"Releases", 16u, 0},
+  {"BatchOutcomes", 16u, 0},
+  {"BatchWire", 16u, 1},
+  {"ReleaseWire", 16u, 1},
   {"LogWire", 16u, 1},
 };
 

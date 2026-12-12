@@ -627,11 +627,12 @@ def sAtt : Attestation :=
   attestationOf (domainOf 1) (tokenOf 2) (heightOf 5) (amountOf 100) (commitmentOf 7) (nullifierOf 9) (domainOf 3) (tokenOf 4) (amountOf 80)
 def sMvA : Move := moveOf sAtt mvAttested (heightOf 20)
 def sMvQ : Move := moveOf sAtt (mvQuoted (amountOf 85)) (heightOf 20)
-def sEntOk : Verdict SealMove := sealEnter sMvA (heightOf 15)
-def sEntEq : Verdict SealMove := sealEnter sMvA (heightOf 20)
-def sEntGt : Verdict SealMove := sealEnter sMvA (heightOf 25)
-def sEntBad : Verdict SealMove := sealEnter sMvQ (heightOf 15)
-def sSm : SealMove := sealMoveOf sAtt (seal Amount (amountOf 0)) (seal Amount (amountOf 0)) (heightOf 20) (heightOf 15) refl
+def sTo : Sealed Commitment := seal Commitment (commitmentOf 10)
+def sEntOk : Verdict SealMove := sealEnter sMvA (heightOf 15) sTo
+def sEntEq : Verdict SealMove := sealEnter sMvA (heightOf 20) sTo
+def sEntGt : Verdict SealMove := sealEnter sMvA (heightOf 25) sTo
+def sEntBad : Verdict SealMove := sealEnter sMvQ (heightOf 15) sTo
+def sSm : SealMove := sealMoveOf sAtt sTo (seal Amount (amountOf 0)) (seal Amount (amountOf 0)) (heightOf 20) (heightOf 15) refl
 def sDueLaw : Path (Verdict MoveEnd) (refund (moveOf sAtt mvAttested (heightOf 20)) (heightOf 15)) (reject MoveEnd notDue) :=
   sealDueNoRefund sSm
 def sSpS : SealPool := sealPoolOf (domainOf 1) (tokenOf 2) (seal Amount (amountOf 1000)) (seal Amount (amountOf 2000)) (sharesOf 100)
@@ -643,18 +644,21 @@ def sMoveRej : Path SealMove (sealMoveStep sSm (seal Amount (amountOf 0)) (seal 
 def sSmAcc : SealMove := sealMoveStep sSm (seal Amount (amountOf 1)) (seal Amount (amountOf 85))
 def sAtt2 : Attestation :=
   attestationOf (domainOf 1) (tokenOf 2) (heightOf 5) (amountOf 50) (commitmentOf 7) (nullifierOf 10) (domainOf 3) (tokenOf 4) (amountOf 40)
-def sSm2 : SealMove := sealMoveOf sAtt2 (seal Amount (amountOf 1)) (seal Amount (amountOf 42)) (heightOf 20) (heightOf 15) refl
-def sBoRej : BatchOutcome := batchOutcomeOf (moveOf sAtt mvAttested (heightOf 20)) sNo
-def sBoAcc : BatchOutcome := batchOutcomeOf (moveOf sAtt (mvQuoted (amountOf 85)) (heightOf 20)) sYes
-def sBoAcc2 : BatchOutcome := batchOutcomeOf (moveOf sAtt2 (mvQuoted (amountOf 42)) (heightOf 20)) sYes
-def sStRej : BatchSettle := batchSettleVal (heightOf 15) sSpS sSpD (batchAccOf (amountOf 0) (amountOf 0) (boCons sBoRej boNil) rlNil)
-def sStAcc : BatchSettle := batchSettleVal (heightOf 15) sSpS sSpD (batchAccOf (amountOf 150) (amountOf 127) (boCons sBoAcc (boCons sBoAcc2 boNil)) (rlCons (rlRel sAtt (amountOf 85)) (rlCons (rlRel sAtt2 (amountOf 42)) rlNil)))
+def sSm2 : SealMove := sealMoveOf sAtt2 (seal Commitment (commitmentOf 11)) (seal Amount (amountOf 1)) (seal Amount (amountOf 42)) (heightOf 20) (heightOf 15) refl
+def sBoRej : BatchOutcome := batchResult sAtt sNo
+def sBoAcc : BatchOutcome := batchResult sAtt sYes
+def sBoAcc2 : BatchOutcome := batchResult sAtt2 sYes
+def sStRej : BatchSettle := batchSettleVal (heightOf 15) sSpS sSpD (amountOf 1000) (amountOf 3000) (batchAccOf (amountOf 0) (amountOf 0) (boCons sBoRej boNil) rlNil)
+def sStAcc : BatchSettle := batchSettleVal (heightOf 15) sSpS sSpD (amountOf 1000) (amountOf 3000)
+  (batchAccOf (amountOf 150) (amountOf 127) (boCons sBoAcc (boCons sBoAcc2 boNil))
+    (rlCons (releaseOf (domainOf 3) (tokenOf 4) (amountOf 85) (commitmentOf 10))
+      (rlCons (releaseOf (domainOf 3) (tokenOf 4) (amountOf 42) (commitmentOf 11)) rlNil)))
 def sFlowRej : Path Amount (safSrcIn (bsFlow sStRej)) (amountOf 0) := refl
 def sFlowIn : Path Amount (safSrcIn (bsFlow sStAcc)) (amountOf 150) := refl
 def sFlowOut : Path Amount (safDstOut (bsFlow sStAcc)) (amountOf 127) := refl
-def sRelAcc : Path (Verdict MoveEnd) (release (boMove sBoAcc) (heightOf 25)) (accept MoveEnd (released (rlRel sAtt (amountOf 85)))) := refl
-def sRefAcc : Path (Verdict MoveEnd) (refund (boMove sBoAcc) (heightOf 25)) (reject MoveEnd badState) := refl
-def sRefRej : Path (Verdict MoveEnd) (refund (boMove sBoRej) (heightOf 25)) (accept MoveEnd (refunded (rfRel sAtt))) := refl
+def sRelAcc : Path (Verdict MoveEnd) (release sMvQ (heightOf 25)) (accept MoveEnd (released (rlRel sAtt (amountOf 85)))) := refl
+def sRefAcc : Path (Verdict MoveEnd) (refund sMvQ (heightOf 25)) (reject MoveEnd badState) := refl
+def sRefRej : Path (Verdict MoveEnd) (refund sMvA (heightOf 25)) (accept MoveEnd (refunded (rfRel sAtt))) := refl
 def sPar : Params := paramsOf mbNil (heightOf 2) psNil dpNil (heightOf 10) pcNil (keyOf g1Gen) (heightOf 2) refl refl refl
 def sBatch1 : Batch := batchOf (heightOf 15) (smCons sSmAcc smNil)
 def sBatch2 : Batch := batchOf (heightOf 15) (smCons sSmAcc (smCons sSm2 smNil))
@@ -662,7 +666,10 @@ def sSmall : Verdict BatchSettle := batchSettle sPar (heightOf 1) feZero csNil s
 def sBadCert : Verdict BatchSettle := batchSettle sPar (heightOf 1) feZero csNil sSpS sSpD sBatch2
 def sKey1 : Key := keyOf fxKey1
 def sKey2 : Key := keyOf fxKey2
-def sCommittee : Params := paramsOf (mbCons sKey1 (mbCons sKey2 mbNil)) (heightOf 2) psNil dpNil (heightOf 10) pcNil sKey1 (heightOf 2) refl refl refl
+def sRules : PoolSet :=
+  psCons (poolSpecOf (domainOf 1) (tokenOf 2) (poolRuleOf (amountOf 9970) (amountOf 1000000) refl))
+    (psCons (poolSpecOf (domainOf 3) (tokenOf 4) (poolRuleOf (amountOf 9970) (amountOf 1000000) refl)) psNil)
+def sCommittee : Params := paramsOf (mbCons sKey1 (mbCons sKey2 mbNil)) (heightOf 2) sRules dpNil (heightOf 10) pcNil sKey1 (heightOf 2) refl refl refl
 -- Sign with the existing public fixture keys 1 and 2 and fixture nonce 3.
 def sChallenge : Pt1 -> Fe -> Fe :=
   fun (pk : Pt1) (msg : Fe) => psChallenge (p1X fxKey3) (p1Y fxKey3) (p1X pk) (p1Y pk) msg
@@ -672,8 +679,8 @@ def sSign : Fe -> Fe -> Sigs :=
       csCons sKey1 (sigOf fxKey3 (feAdd frMod nonce (sChallenge fxKey1 msg)))
         (csCons sKey2 (sigOf fxKey3 (feAdd frMod nonce (feFromMont frMod (feMul frMod secret2 (feToMont frMod (sChallenge fxKey2 msg)))))) csNil))
       (feFromMont frMod (natFe 3))
-def sOutput : Fe := dgBatchOutput (bsFlow sStAcc) (bsOutcomes sStAcc) (bsReleases sStAcc)
-def sSigs : Sigs := sSign (natFe 2) (mpcMsg (heightOf 1) (dgBatchSettle sSpS sSpD sBatch2 sOutput))
+def sOutput : Fe := dgBatchOutput (amountOf 1000) (amountOf 3000) (bsFlow sStAcc) (bsOutcomes sStAcc) (bsReleases sStAcc)
+def sSigs : Sigs := sSign (natFe 2) (mpcMsg (heightOf 1) (dgBatchSettle sCommittee sSpS sSpD sBatch2 sOutput))
 def sCertified : Verdict BatchSettle := batchSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD sBatch2
 def sOtherOut : Verdict BatchSettle := batchSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD
   (batchOf (heightOf 15) (smCons (sealMoveStep sSm (seal Amount (amountOf 1)) (seal Amount (amountOf 86))) (smCons sSm2 smNil)))
@@ -1867,7 +1874,7 @@ hout=$(build/notraptool "$tmp/t1r.wasm" 2>&1) || hst=$?
 build/langc --kit build domain/t1.lang -o "$tmp/t1s.wasm" 2>/dev/null || true
 cmp -s "$tmp/t1r.wasm" "$tmp/t1s.wasm" || { echo "FAIL t1 same bytes: a second build of domain/t1.lang differs"; fail=$((fail + 1)); }
 t1_sha=$(shasum -a 256 "$tmp/t1r.wasm" | awk '{print $1}')
-[ "$t1_sha" = "d05210feca19e38715aad0294a42977e1a8e323919456397ca5ad89565239e2b" ] || { echo "FAIL t1 sha256 drift: got $t1_sha"; fail=$((fail + 1)); }
+[ "$t1_sha" = "5d9a4af96c18a8dbcffeca7d1a3ab19e28a52fd24a012662654379fc522c8276" ] || { echo "FAIL t1 sha256 drift: got $t1_sha"; fail=$((fail + 1)); }
 # S11 (Q-S11-1 (a), Q-S11-2 (a)): pontoond check, negative/trap controls,
 # replay fixtures (direct + --step parity, law G2 amend, closes, >16 hybrid)
 # and parse/usage exit codes.

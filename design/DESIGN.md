@@ -45,7 +45,7 @@ Section 9 gives the request of the USER, verbatim.
 | `zkProof` path | A T2 relation (PLAN Q-S0-15 (a)). |
 | `fheHom` higher path | The T3 circuit, and laws C1 and C4. |
 | `mpcCube` | The T4 circuit and threshold decryption, and law C1. |
-| Truncation of the private path | Only the asset net flow of a batch, each move outcome and each release amount open (section 4.5). |
+| Truncation of the private path | A batch publishes the asset net flow, deposit outcomes and a separate list of recipient commitments and amounts (section 4.5). |
 | Path composition | Log order. `replay` is the meaning functor (law T1). |
 
 ## 3. Base types (draft)
@@ -68,7 +68,7 @@ Section 9 gives the request of the USER, verbatim.
 | `Attestation` | Domain, token, foreign height, amount, recipient commitment, nullifier, and the user intent: the destination domain, the destination token and the floor (PLAN Q-S7-2 (a)). |
 | `Release` | Domain, token, amount, recipient commitment. |
 | `Move` | One bridge transfer: the attestation, the state (`Attested`, or `Quoted` with the destination output) and the due height (section 4.4). |
-| `Batch` | Moves that settle together. Only the asset net flow, each move outcome and each release amount open. |
+| `Batch` | Moves that settle together. The public result gives the asset net flow, deposit outcomes and sorted releases (section 4.5). |
 | `MoveEnd` | The result of a move: `released` or `refunded`, each with its `Release` (PLAN Q-S7-3 (a)). |
 | `Outcome` | The kernel test slot for the result of a move. The domain uses `MoveEnd`. The slot stays until S8 (PLAN Q-S7-3 (a)). |
 | `Sealed A` | A commitment, an FHE ciphertext or MPC shares that carry an `A`. |
@@ -296,19 +296,25 @@ The fallback (before S14b, and v1 if the bound fails): reserves are public at
 each log entry, swap amounts are sealed, swaps settle in batches, only the net
 flow of a batch opens, and the same minimum batch size holds.
 
-The leak, stated plainly:
+The public view has the following limits.
 
-- The asset reserve is the custody balance on the foreign ledger: deposits
-  minus releases. On a public ledger anyone can read it. Sealing does not
-  hide it. The gain of the sealed form is the credit side, and so the price.
-- A public foreign ledger shows each deposit and each release. At S23, the
-  public `BatchSettle` record still pairs each deposit with its release through
-  `atTo` (`rlRel` sets `rlTo = atTo`, `bsOutcomes` holds each move's
-  `Attestation`, and `bsReleases` is emitted in batch order). Each accepted
-  outcome also contains `mvQuoted out`. When amounts differ, `out` identifies
-  the matching release even if the recipient is sealed and the list is
-  reordered. PLAN OI-43 tracks these links for S24 (Q-S23-4 (a)). Even after S24,
-  sealing does not hide the amounts on the foreign side (PLAN OI-8).
+- A public foreign ledger shows the asset balance, deposits and releases.
+  A sealed batch protects the credit reserves and the price (PLAN OI-8).
+- S24 separates public deposit commitments from release recipients.
+  `atTo` remains the refund and plaintext recipient. The sealed move has a
+  separate `slmTo`. Only an accepted move supplies a release. If a release
+  uses any deposit's `atTo`, even that of a refused move, the batch fails
+  with `badWitness`.
+- Each outcome gives the nullifier, public source amount and acceptance
+  bit in deposit order. It has no quote, output amount or recipient. All
+  releases share a destination domain and token. The guest sorts them by
+  unsigned recipient encoding, then amount, and keeps duplicates. The
+  committee signs the ordered deposits and the digest of both public
+  lists and the checked flow (PLAN Q-S24-1 to Q-S24-3).
+- These fields give no direct pairing. A batch with only one acceptance
+  still identifies its release. Public amounts, floors, timing and outside
+  information can narrow the possibilities. The minimum applies to input
+  count. It cannot guarantee more than one possible assignment.
 - The credit net flow must not open: a running sum from genesis would give
   the credit reserve.
 - In the fallback, a reserve change reveals the net flow of a batch.
@@ -320,7 +326,7 @@ the reserve caps, the fee, the minimum batch size, the refund deadline, the
 price list of `langc serve` and the amendment rule as data in a closed form:
 the committee set, n, t, the quorum and the delay in heights. `amend` reads
 the rule that it can change. A new rule applies from height h + 1, not
-before. One static floor is in the type of `Params`: t >= t_min.
+before. The type of `Params` requires both `t >= t_min` and `pmBatch >= bMin`.
 
 FOR USER ATTENTION (PLAN Q-S0-17): this reading amends rules as data, not
 code. An amendment cannot carry new pontoon-lang code.
@@ -350,7 +356,7 @@ barter-lang.
 | B6 | Custody and foreign finality rest on the committee. | USER ruling, 2026-11-06 |
 | C1 | `open` is a homomorphism for the sealed operations. | `fheHom` and `mpcCube` |
 | C2 | The T2 relation accepts exactly when the checker's test accepts. | `zkProof` |
-| C3 | The public view reveals the asset net flow of a batch, each move outcome, each release amount and no more. | section 4.5; PLAN Q-S1-9 (a) |
+| C3 | A batch publishes the asset net flow, deposit outcomes and sorted releases. Each release gives an amount and a recipient commitment without a deposit key. | section 4.5, PLAN Q-S1-9 (a) and Q-S24-1 to Q-S24-3 |
 | C4 | A certified ciphertext is the T3 evaluation of the ciphertext before it. | section 4.5; PLAN Q-S1-10 (a) |
 | Z1 | The T2 proof system is sound. | `zkProof` |
 | M1 | The T4 protocol holds under its corruption model. | `mpcCube` |

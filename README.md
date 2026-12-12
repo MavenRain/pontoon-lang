@@ -3,10 +3,11 @@
 pontoon-lang is a Cubical TT language for an off-chain liquidity bridge with
 AMM pools under a self-amending threshold authority. Attested deposits from
 foreign ledgers cross pools governed by a division-free invariant, with sealed
-reserves (`Sealed Amount`, `Q-S0-14 (b)`), asset-side settlement that opens
-only the asset net flow, each move outcome bit and each release amount while
-credit reserves, credit legs, quotes, prices and genesis credits stay sealed
-(`Q-S1-9 (a)`), t-of-n certified releases and t-of-n amendments. All crypto
+reserves (`Sealed Amount`, `Q-S0-14 (b)`). Batch settlement publishes the
+asset net flow, one outcome per deposit and a separate sorted list of
+recipient commitments and amounts. Credit reserves, credit legs, quotes, prices and
+genesis credits stay sealed (`Q-S1-9 (a)`, `Q-S24-1` to `Q-S24-3`).
+A t-of-n committee certifies releases and amendments. All crypto
 lives in the guest prelude over total 32-bit `Word` inside the Wasm module
 (`REFUSE_WORD` for user programs, `Q-S0-25 (b)`); `pontoond` has zero crypto
 code and zero host imports (`getentropy` seed input only in member mode,
@@ -14,8 +15,8 @@ code and zero host imports (`getentropy` seed input only in member mode,
 It comes from lang-template with the tcc-wasm host. The license is MIT OR
 Apache-2.0.
 
-Status: S23 DONE (S24 OPEN for `OI-43`; `docs/PLAN.md` section 12). Done: the
-kernel (`15 type formers: 14 DONE, 1 PARTIAL`), total Wasm writer (`10` T1
+S24 DONE (`docs/PLAN.md` section 12). The project includes the
+kernel (`15 type formers: 14 DONE, 1 PARTIAL`), total Wasm writer (`11` T1
 entries in `domain/t1.lang`, `19` WRK party entries in `domain/wrk.lang`, `8`
 sealed-settlement entries in `domain/seal.lang`), `27` base type rows (`32`
 base names), `26` laws (`16 DISCHARGED, 5 ASSUMED, 2 AT TARGET, 3 EXTERNAL`),
@@ -25,15 +26,17 @@ bound 40) and T4 Bristol Fashion (3 circuits) exporters, `langc mcp` (`11`
 tools), `langc serve` x402 v2 (`13` routes), Agent Skill (`5` graded
 examples), discovery and funding metadata (`server.json` `0.1.0`,
 `openapi.yaml` `3.1.0`, `funding.json` `v1.1.1`, `llms.txt`), offline token
-baseline (`OI-40`), offline `make demo` (`docs/DEMO.md`), 5 candidate
+baseline (`OI-40`), offline `make demo` (`docs/DEMO.md`), 5
 milestones (`docs/MILESTONES.md`), and the R2 minimality and role gate
 (`32 of 32` base names verified, `0 waived`, `OI-41` closed; `13 of 13`
 roles). The plan is `docs/PLAN.md`.
 
-In S23, `batchSettle` checks the minimum size and settles distinct moves in
-the guest language. The public outcomes still link deposits to releases by
-recipient, order and amount (`OI-43`). T1 log replay still processes individual
-moves (`OI-44`). See `design/DESIGN.md` section 4.5 and `docs/DEMO.md`.
+`batchSettle` checks the governed minimum size and a committee certificate.
+Public outcomes give the nullifier, deposited amount and acceptance bit.
+Each accepted move pays a separate sealed recipient. The guest sorts
+releases by recipient and amount. T1 can replay the signed public batch
+and apply its aggregate asset flow. See `design/DESIGN.md` section 4.5
+for what a public ledger can still reveal.
 
 ## What an agent gets
 
@@ -55,7 +58,7 @@ moves (`OI-44`). See `design/DESIGN.md` section 4.5 and `docs/DEMO.md`.
   `docs/SERVE.md`). `skills/pontoon-lang/SKILL.md` teaches the language with
   5 graded examples.
 - Total replay and cryptographic targets. `build/langc --kit build` lowers
-  `domain/t1.lang` (10 entries), `domain/wrk.lang` (19 entries) and
+  `domain/t1.lang` (11 entries), `domain/wrk.lang` (19 entries) and
   `domain/seal.lang` (8 entries) into zero-import Wasm 1.0 modules replayed
   by `pontoond`, while `langc t2`, `langc t3` and `langc t4` export Noir,
   TFHE and Bristol Fashion circuits checked against `domain/domain.lang`.
@@ -66,7 +69,7 @@ moves (`OI-44`). See `design/DESIGN.md` section 4.5 and `docs/DEMO.md`.
 |---|---|
 | You write the rules of an off-chain liquidity bridge with AMM pools under a threshold committee. | The bridge runs on chain (EVM): use bridge-lang. |
 | Pool math must hold with no runtime error: no overflow, no division, no traps. | You need threshold governance only, with no pools: use ratify-lang. |
-| Reserves and quotes stay sealed under T3/T4 and settlement opens only asset-side net flow, move outcome bits and release amounts. | You match private intent swaps with no AMM pool: use barter-lang. |
+| Reserves and quotes stay sealed under T3/T4. Batches publish asset flow, deposit outcomes and sorted releases. | For private intent swaps without an AMM pool, use barter-lang. |
 | Foreign ledgers enter as certified attestations and rules change by t-of-n amendment under the rule in force. | You run a sealed-bid auction: use gavel-lang. |
 | You want zero-import total Wasm replay plus checked Noir, TFHE and Bristol Fashion circuit exports from one source. | You need an on-chain Solidity/Rust smart contract runtime or live key custody. |
 
@@ -93,8 +96,12 @@ at height 5 raising pool fees from 30 bps (`keep = 9970`) to 50 bps
 (`keep = 9950`) and raising `t` from 2 to 3, and a fourth deposit settled
 under the new 50 bps fee (`nf=4`, `rel=4`, `rel_amount=489`). Replaying
 `test/pontoond/demo-reused.log` gives `reject reused` (exit 1). `docs/DEMO.md`
-gives the walkthrough, expected outputs, claim map and disclosures (`OI-44`,
-`OI-42`).
+gives the walkthrough, expected outputs and limits (`OI-42`). To replay a
+signed batch with the same Wasm module, run
+
+```text
+build/pontoond replay --json build/demo/t1.wasm test/pontoond/batch.log
+```
 
 ## Tools
 
@@ -103,7 +110,7 @@ gives the walkthrough, expected outputs, claim map and disclosures (`OI-44`,
 | `langc check --json` | Checks a program. Prints one JSON line with one of 71 diagnostic codes (27 `REFUSE_*` codes), a fix hint and progress counts. |
 | `langc fmt [--check]` | Prints the canonical text of a program, or exits 1 when non-canonical. |
 | `langc [--kit] report` | Prints one T5 static JSON report line (diagnostics, progress, 4-bucket law counts, bounds, entries). |
-| `langc [--kit] build` | Lowers `domain/t1.lang` (10 entries), `domain/wrk.lang` (19 entries) or `domain/seal.lang` (8 entries) to zero-import Wasm 1.0. |
+| `langc [--kit] build` | Lowers `domain/t1.lang` (11 entries), `domain/wrk.lang` (19 entries) or `domain/seal.lang` (8 entries) to zero-import Wasm 1.0. |
 | `langc [--kit] t2` | Exports one of 6 T2 Noir relation circuits (`swap`, `attest`, `quote`, `relref`, `elig`, `share`). |
 | `langc [--kit] t3` | Exports one of 5 depth-checked T3 Radix-4 TFHE circuits (`swap`, `swap-floor`, `swap-seal`, `swap-floor-seal`, `mask`; bound 40). |
 | `langc [--kit] t4` | Exports one of 3 pure `{AND, XOR, INV}` T4 Bristol Fashion circuits (`quote`, `quote-leg`, `tally`). |
@@ -124,7 +131,7 @@ gives the walkthrough, expected outputs, claim map and disclosures (`OI-44`,
 | `SPEC.md`, `docs/STATUS.md`, `docs/VALIDATION.md` | Draft specification, status and validation notes. |
 | `formers/FORMERS.md`, `formers/tcc-wasm.md` | Type formers and host status (15 formers: 14 DONE, 1 PARTIAL). |
 | `docs/host/README.md` | Host kit CLI, 71 diagnostic codes and JSON keys. |
-| `docs/DEMO.md` | Offline demo: commands, log walkthrough, expected outputs, claim map and disclosures (`OI-44`, `OI-42`). |
+| `docs/DEMO.md` | Offline demo, signed batch example, expected outputs and limits (`OI-42`). |
 | `docs/MILESTONES.md` | 5 candidate milestones (candidates only; the USER runs any campaign). |
 | `docs/R2-MINIMALITY.md` | R2 base-name minimality table (Table A, 32 rows) and role map (Table B, 13 rows). |
 | `docs/TOKEN-BASELINE.md` | Offline token estimate comparing `pool.lang` and `liq.lang` against Python and Rust (`OI-40`). |

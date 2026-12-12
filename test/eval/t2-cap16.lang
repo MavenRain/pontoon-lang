@@ -12,6 +12,10 @@ def t2Set15 : NfSet :=
 def t2Set16 : NfSet := nfWith (nullifierOf 16) t2Set15
 def t2Set17 : NfSet := nfWith (nullifierOf 17) t2Set16
 def t2Root16Val : Fe := fe 0xcc00a89dw 0x3adbd60bw 0x71294f1fw 0x5d4838b3w 0x9ef89e6fw 0x01326ac8w 0xc192696ew 0x20122823w
-def t2Cap16 : Sum Unit Unit := feEq (nfRoot4 t2Set16) t2Root16Val
-def t2Cap17 : Sum Unit Unit := feEq (nfRoot4 t2Set17) t2Root16Val
-def t2Cap15 : Sum Unit Unit := feEq (nfRoot4 t2Set15) t2Root16Val
+-- Check the root expression once under a binder. Each eval row still
+-- computes its own complete root against the same fixed value.
+def t2AtCap : NfSet -> Sum Unit Unit :=
+  fun (ns : NfSet) => feEq (nfRoot4 ns) t2Root16Val
+def t2Cap16 : Sum Unit Unit := t2AtCap t2Set16
+def t2Cap17 : Sum Unit Unit := t2AtCap t2Set17
+def t2Cap15 : Sum Unit Unit := t2AtCap t2Set15

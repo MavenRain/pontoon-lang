@@ -13,3 +13,15 @@ amend-badclose.log|default|1|amend-badclose.json
 amend-badcert.log|default|1|amend-badcert.json
 long17.log|default|0|long17.json
 demo.log|default|0|demo.json
+batch.log|default|0|batch.json
+batch-mixed.log|default|0|batch-mixed.json
+batch-same.log|default|0|batch-same.json
+batch-wide.log|default|0|batch.json
+batch-small.log|default|1|batch-small.json
+batch-tamper.log|default|1|batch-tamper.json
+batch-alias.log|default|1|batch-alias.json
+batch-debit.log|default|1|batch-debit.json
+batch-floor.log|default|1|batch-floor.json
+batch-amend-floor.log|default|1|batch-amend-floor.json
+batch-duplicates.log|default|0|batch-duplicates.json
+batch-refused.log|default|0|batch-refused.json

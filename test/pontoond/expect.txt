@@ -13,3 +13,29 @@ amend-badcert.log|step|1|reject badCert
 long17.log|step|0|accept at=0 pools=2 moves=17 nf=17 hold=1 pay=0 rel=0 pool_asset=2000 pool_credit=2000 pool_shares=2000 hold_shares=1000 pay_asset=0 pay_credit=0 rel_amount=0
 demo.log|step|0|accept at=5 pools=2 moves=0 nf=4 hold=1 pay=0 rel=4 pool_asset=2111 pool_credit=2000 pool_shares=2000 hold_shares=1000 pay_asset=0 pay_credit=0 rel_amount=489
 demo-reused.log|both|1|reject reused
+batch.log|step|0|accept at=0 pools=2 moves=0 nf=2 hold=0 pay=0 rel=2 pool_asset=4002 pool_credit=6000 pool_shares=300 hold_shares=0 pay_asset=0 pay_credit=0 rel_amount=13
+batch-mixed.log|step|0|accept at=5 pools=2 moves=0 nf=3 hold=0 pay=0 rel=3 pool_asset=4002 pool_credit=6000 pool_shares=300 hold_shares=0 pay_asset=0 pay_credit=0 rel_amount=20
+batch-same.log|step|0|accept at=0 pools=1 moves=0 nf=2 hold=0 pay=0 rel=2 pool_asset=7 pool_credit=2000 pool_shares=100 hold_shares=0 pay_asset=0 pay_credit=0 rel_amount=13
+batch-wide.log|step|0|accept at=0 pools=2 moves=0 nf=2 hold=0 pay=0 rel=2 pool_asset=4002 pool_credit=6000 pool_shares=300 hold_shares=0 pay_asset=0 pay_credit=0 rel_amount=13
+batch-small.log|step|1|reject smallBatch
+batch-tamper.log|step|1|reject badCert
+batch-unsigned.log|step|1|reject badCert
+batch-alias.log|step|1|reject badWitness
+batch-order.log|step|1|reject badWitness
+batch-stale.log|step|1|reject stale
+batch-reused.log|step|1|reject reused
+batch-consumed.log|step|1|reject badState
+batch-debit.log|step|1|reject overCap
+batch-cap.log|step|1|reject overCap
+batch-floor.log|both|1|reject smallBatch
+batch-amend-floor.log|step|1|reject smallBatch
+batch-early.log|step|1|reject stale
+batch-count.log|step|1|reject badWitness
+batch-duplicates.log|step|0|accept at=0 pools=2 moves=0 nf=2 hold=0 pay=0 rel=2 pool_asset=3997 pool_credit=6000 pool_shares=300 hold_shares=0 pay_asset=0 pay_credit=0 rel_amount=18
+batch-refused.log|step|0|accept at=0 pools=2 moves=2 nf=2 hold=0 pay=0 rel=0 pool_asset=4000 pool_credit=6000 pool_shares=300 hold_shares=0 pay_asset=0 pay_credit=0 rel_amount=0
+batch-tie.log|step|1|reject badWitness
+batch-state.log|step|1|reject badCert
+batch-fee.log|step|1|reject badCert
+batch-replay-run.log|step|1|reject reused
+batch-skip-run.log|step|1|reject badState
+batch-below-floor.log|step|1|reject belowFloor

@@ -65,8 +65,8 @@ The second replay prints one JSON line. It is byte-equal to
 | `pools.final` | domain 1 `(1287, 781, 1000)` and domain 2 `(824, 1219, 1000)` |
 | `pools.totals` | `pool_asset=2111`, `pool_credit=2000`, `pool_shares=2000`, `rel_amount=489` |
 | `governance.ss_at` | `5` (`amendments: 1`) |
-| `governance.cur` | `threshold=2`, `delay=3`, `members=3`, `fee_bps=9970`, `prices=[5]` |
-| `governance.next` | `threshold=3`, `delay=20`, `members=3`, `fee_bps=9950`, `prices=[7]` |
+| `governance.cur` | `threshold=2`, `delay=3`, `batch_min=2`, `members=3`, `fee_bps=9970`, `prices=[5]` |
+| `governance.next` | `threshold=3`, `delay=20`, `batch_min=2`, `members=3`, `fee_bps=9950`, `prices=[7]` |
 | `laws` | `discharged=16`, `assumed=5`, `at_target=2`, `external=3`, `total=26` |
 | `entries_total` | `12` (`entries_processed=12`, all 12 `verdicts` `"accept"`) |
 
@@ -86,11 +86,26 @@ against `test/pontoond/expect.txt`.
 | B4 | A reused nullifier gives `reject reused`. | `test/pontoond/demo-reused.log` replays the same genesis with nullifier `101` twice and exits `1` with `reject reused` (`test/pontoond/expect.txt` line 15). |
 | G1, G2, G3 | A t-of-n amendment raises the fee and `t`; replay gives the same `Params` as the fold of `amend`. | `governance.ss_at` is `5`, `governance.amendments` is `1`, `governance.cur` keeps `threshold: 2` and `fee_bps: 9970`, `governance.next` holds `threshold: 3` and `fee_bps: 9950`, and `verdicts[9..11]` settle deposit 4 under `fee_bps: 9950`. |
 
-## Limits and disclosures (`OI-44`, `OI-42`)
+## Signed batch replay
 
-The T1 demo (`test/pontoond/demo.log`) replays `attest`, `quote` and `release` as sequential plaintext entries. T1 has no batch-settlement log record yet (`docs/PLAN.md` section 13, `OI-44`). The guest tests in `test/eval/batch.lang` exercise `batchSettle` and its aggregate asset flow (`OI-41` closed in S23). The `seal.wasm` checks in `domain/seal.lang` and `test/sealworker.c` cover single-move settlement.
+Use the module built above to check the public record.
 
-Disclosure (OI-42): in the T1 log grammar (`src/pontoond/replay.c`), only `amend` entries carry `am_sig` committee signatures checked against threshold `t` (`govAmendT1`); `attest` and `release` log entries carry no per-entry `Certificate`, so `demo.log` enforces the raised pool fee (`9950`) on deposit 4 and records `governance.next.threshold = 3`, while per-move threshold `t` enforcement is left to a later slice (`docs/PLAN.md` section 13, `OI-42`).
+```text
+build/pontoond replay --json build/demo/t1.wasm test/pontoond/batch.log
+```
+
+The two deposits add 15 assets to the source pool. The independent
+release rows pay 4 and 9. T1 verifies the signature threshold over the
+same public data as `batchSettle`. Look for final asset balances of
+1015 and 2987. Credit balances stay at 2000 and 4000. Shares stay at
+100 and 200. The final counts show two nullifiers, two releases and
+no pending moves. `parity` is `null` because the batch uses step replay.
+
+## Limits and disclosures
+
+The T1 demo (`test/pontoond/demo.log`) replays `attest`, `quote` and `release` as sequential plaintext entries. The separate `test/pontoond/batch.log` replays a signed batch in one T1 step. The `seal.wasm` checks still cover single moves.
+
+`OI-42` remains open. T1 checks a threshold of committee signatures for each `amend` and `batch`. Plaintext `attest` and `release` entries have no per-entry certificate. Deposit 4 in `demo.log` uses the raised pool fee (`keep = 9950`). The report records `governance.next.threshold = 3`.
 
 The demo is an offline replay of the T1 Wasm model on synthetic test keys. It
 makes no network call and connects to no live chain. `docs/MILESTONES.md`

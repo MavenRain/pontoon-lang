@@ -2,11 +2,9 @@
 
 These milestones are candidates only; the USER runs any campaign.
 
-Each candidate below gives its scope, the open item that it closes, the
-deliverable and the acceptance command. No candidate is funded or
-scheduled. No candidate is a part of `make check` today. The open items
-(`OI-20`, `OI-37`, `OI-38`, `OI-40`, `OI-42`, `OI-43`, `OI-44`) are in `docs/PLAN.md`
-section 13.
+M1 to M4 remain candidates. M5 records the batch work in S24 and the
+remaining protocol work. See `docs/PLAN.md` section 13 for the status of
+`OI-20`, `OI-37`, `OI-38`, `OI-40`, `OI-42`, `OI-43` and `OI-44`.
 
 ## M1: Live API token counts
 
@@ -59,23 +57,19 @@ section 13.
   `sealworker eval`, and T2 `share` rows, including rejecting a bad partial
   decryption at `n = 3` without relying on spare partials.
 
-## M5: Batch recipient unlinkability, T1 batch replay, or the MCP protocol revision
+## M5. Batch settlement and T1 replay
 
-- Scope and open item: closes `OI-43` (slice S24) and/or `OI-44` (beside
-  `OI-42`), or closes `OI-38` (`docs/PLAN.md` section 13). (`OI-41` is closed
-  in S23: `domain/domain.lang` declares `family Batch` and `batchSettle`, and
-  `build/mintool --check docs/R2-MINIMALITY.md` prints
-  `r2 minimality: 32 of 32 (0 waived); roles: 13 of 13`.)
-- Deliverable: either (1) seal the release recipient and give `bsReleases` an
-  order independent of deposit order, accounting for the amount link through
-  `mvQuoted out` in each public outcome (`OI-43`, slice S24), and/or wire a
-  batch-settlement replay record and `pmBatch`/`adBatch` wire scalars (plus
-  per-move `Certificate` checks for `OI-42`) into `domain/t1.lang` and
-  `src/pontoond/replay.c` (`OI-44`); or (2) update or negotiate
-  `MCP_PROTOCOL_VERSION` `2026-07-28` in `src/mcp.{h,c}`, `test/mcptool.c`,
-  `docs/MCP.md`, and `test/gate.sh` once the specification text is supplied.
-- Acceptance command: for `OI-43`/`OI-44`, `make check` passes the sealed
-  recipient / T1 batch replay rows and `build/mintool --check docs/R2-MINIMALITY.md`
-  prints `r2 minimality: 32 of 32 (0 waived); roles: 13 of 13`; for `OI-38`,
-  `build/mcptool --transport` and `make check` pass the updated MCP protocol
-  rows.
+S24 closed `OI-43` and `OI-44`. S23 had already closed `OI-41`. Each
+sealed move now has a separate recipient. The guest publishes minimal
+outcomes and sorts releases by recipient and amount. The signed T1 step
+applies the aggregate asset flow and keeps refused deposits refundable.
+
+Run `make check` for the guest laws, signed examples, raw T1 rows and
+replay logs. Run `build/mintool --check docs/R2-MINIMALITY.md` to check
+all 32 rows without waivers and all 13 roles.
+
+Two separate tasks remain open. `OI-42` covers signatures on individual
+plaintext moves. For `OI-38`, once the specification text is available,
+update or negotiate `MCP_PROTOCOL_VERSION` `2026-07-28` in `src/mcp.{h,c}`,
+`test/mcptool.c`, `docs/MCP.md` and `test/gate.sh`. Check the protocol rows
+with `build/mcptool --transport` and `make check`.

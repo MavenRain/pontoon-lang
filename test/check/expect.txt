@@ -197,3 +197,4 @@ wrk-ot.lang REFUSE_WORD
 open-type.lang REFUSE_OPEN
 unseal-fold.lang REFUSE_UNSEAL
 open-seal-law.lang REFUSE_LAW
+batch-open.lang REFUSE_OPEN

@@ -73,6 +73,7 @@ usage: langc [--kit] check [--json] PROG
        langc base
        langc law ID
        langc [--kit] mcp
+       langc [--kit] serve [OPTIONS]
 --kit: the kit mode, the trusted test scope of the kit gate
 ```
 
@@ -98,6 +99,7 @@ usage: langc [--kit] check [--json] PROG
 - `ir`, `abi` and `build`: the back end and the Wasm target
   (docs/host/README.md). This skill does not use them.
 - `mcp`: the MCP server (docs/MCP.md).
+- `serve [OPTIONS]`: the HTTP and x402 v2 server (docs/SERVE.md).
 
 ## Guest mode and kit mode
 
@@ -250,7 +252,7 @@ The exit code is 0.
 `Attestation`: Domain, token, foreign height, amount, recipient commitment, nullifier, and the user intent: the destination domain, the destination token and the floor (PLAN Q-S7-2 (a)).
 `Release`: Domain, token, amount, recipient commitment.
 `Move`: One bridge transfer: the attestation, the state (`Attested`, or `Quoted` with the destination output) and the due height (section 4.4).
-`Batch`: Moves that settle together. Only the asset net flow, each move outcome and each release amount open.
+`Batch`: Moves that settle together. The public result gives the asset net flow, deposit outcomes and sorted releases (section 4.5).
 `MoveEnd`: The result of a move: `released` or `refunded`, each with its `Release` (PLAN Q-S7-3 (a)).
 `Outcome`: The kernel test slot for the result of a move. The domain uses `MoveEnd`. The slot stays until S8 (PLAN Q-S7-3 (a)).
 `Sealed A`: A commitment, an FHE ciphertext or MPC shares that carry an `A`.

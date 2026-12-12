@@ -360,7 +360,7 @@ test "$n_codes_ref" = 27
 n_t1=$(build/langc --kit abi domain/t1.lang | wc -l | tr -d ' ')
 n_wrk=$(build/langc --kit abi domain/wrk.lang | wc -l | tr -d ' ')
 n_seal=$(build/langc --kit abi domain/seal.lang | wc -l | tr -d ' ')
-test "$n_t1" = 10
+test "$n_t1" = 11
 test "$n_wrk" = 19
 test "$n_seal" = 8
 n_ex=$(ls examples/skill/g*.lang | wc -l | tr -d ' ')
@@ -454,6 +454,8 @@ rg -q -F -- "$srv_ver" AGENTS.md
 rg -q -F -- 'docs/DEMO.md' AGENTS.md
 rg -q -F -- 'docs/MILESTONES.md' AGENTS.md
 rg -q -F -- 'docs/R2-MINIMALITY.md' AGENTS.md
+rg -q -F -- "lowers the $n_t1 T1 entries of "'`domain/t1.lang`' AGENTS.md
+rg -q -F -- "$n_t1 T1 Wasm entries" llms.txt
 
 if rg -q -F '(DRAFT)' README.md AGENTS.md; then
   echo 'FAIL docs: found (DRAFT) in README.md or AGENTS.md'
@@ -464,8 +466,8 @@ if rg -q -F '(planned)' README.md AGENTS.md; then
   exit 1
 fi
 
-rg -q -x -F -- 'The T1 demo (`test/pontoond/demo.log`) replays `attest`, `quote` and `release` as sequential plaintext entries. T1 has no batch-settlement log record yet (`docs/PLAN.md` section 13, `OI-44`). The guest tests in `test/eval/batch.lang` exercise `batchSettle` and its aggregate asset flow (`OI-41` closed in S23). The `seal.wasm` checks in `domain/seal.lang` and `test/sealworker.c` cover single-move settlement.' docs/DEMO.md
-rg -q -x -F -- 'Disclosure (OI-42): in the T1 log grammar (`src/pontoond/replay.c`), only `amend` entries carry `am_sig` committee signatures checked against threshold `t` (`govAmendT1`); `attest` and `release` log entries carry no per-entry `Certificate`, so `demo.log` enforces the raised pool fee (`9950`) on deposit 4 and records `governance.next.threshold = 3`, while per-move threshold `t` enforcement is left to a later slice (`docs/PLAN.md` section 13, `OI-42`).' docs/DEMO.md
+rg -q -x -F -- 'The T1 demo (`test/pontoond/demo.log`) replays `attest`, `quote` and `release` as sequential plaintext entries. The separate `test/pontoond/batch.log` replays a signed batch in one T1 step. The `seal.wasm` checks still cover single moves.' docs/DEMO.md
+rg -q -x -F -- '`OI-42` remains open. T1 checks a threshold of committee signatures for each `amend` and `batch`. Plaintext `attest` and `release` entries have no per-entry certificate. Deposit 4 in `demo.log` uses the raised pool fee (`keep = 9950`). The report records `governance.next.threshold = 3`.' docs/DEMO.md
 test "$(awk 'NR==3' docs/MILESTONES.md)" = 'These milestones are candidates only; the USER runs any campaign.'
 
 MAKEFLAGS='' make -n demo >"$tmp/demo-plan.txt"

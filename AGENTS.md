@@ -1,9 +1,9 @@
 # pontoon-lang notes for agents
 
-pontoon-lang is at S23 DONE (S24 OPEN for `OI-43`; `docs/PLAN.md` section 12). `langc`
+pontoon-lang is at S24 DONE (`docs/PLAN.md` section 12). `langc`
 checks and evaluates the domain types and operations of `design/DESIGN.md`
 (27 base rows / 32 base names and 26 laws: 16 DISCHARGED, 5 ASSUMED,
-2 AT TARGET, 3 EXTERNAL), lowers the 10 T1 entries of `domain/t1.lang` to
+2 AT TARGET, 3 EXTERNAL), lowers the 11 T1 entries of `domain/t1.lang` to
 `t1.wasm`, the 19 WRK party entries of `domain/wrk.lang` to `wrk.wasm` and
 the 8 sealed-settlement entries of `domain/seal.lang` to `seal.wasm`, emits
 the T5 static JSON report (`langc report`), exports 6 T2 Noir relation
@@ -28,9 +28,10 @@ zero host imports, OS `getentropy` seed only in member mode).
   expansion in the prelude).
 - Reserves are `Sealed Amount` (`Q-S0-14 (b)`). Verdicts stay sealed and
   failed steps leave sealed state unchanged by branchless select (`Reason`
-  never opens, `Q-S1-8 (a)`). Settlement opens only the asset-side net flow,
-  each move outcome bit and each release amount; credit reserves, credit legs,
-  quotes, prices and genesis credit amounts stay sealed (`Q-S1-9 (a)`).
+  never opens, `Q-S1-8 (a)`). Batch settlement publishes the asset net flow,
+  outcomes by deposit and a separate sorted list of recipient commitments
+  and amounts. Credit reserves, credit legs, quotes, prices and genesis
+  credit amounts stay sealed (`Q-S1-9 (a)`, `Q-S24-1` to `Q-S24-3`).
 - Members evaluate T3 PBS via `build/sealworker` (`test/sealworker.c`, a test
   tool never linked into `langc` or `pontoond`) and certify outputs with
   t-of-n certificates (`law C4 ASSUMED`, `OI-37`).
@@ -55,6 +56,12 @@ sibling languages for other jobs.
 
 ## Rules for changes
 
+- Keep `slmTo` sealed until batch settlement. Keep `atTo` for plaintext
+  transfers and refunds. Never put a release amount or recipient in a
+  public outcome. Sort the separate release list by recipient and amount.
+- T1 replays batches and amendments in steps. The guest checks the
+  committee certificate and asset flow. Keep the raw T1 rows, the
+  `t1.wasm` pin and the replay fixtures in sync when the ABI changes.
 - `design/DESIGN.md` section 9 and `design/pool-bridge-design.md` are
   verbatim. Do not edit them.
 - Do not add a core type or a core operation that `design/DESIGN.md` does
@@ -133,9 +140,10 @@ sibling languages for other jobs.
   13 `langc serve` routes with governed x402 v2 tier prices and zero
   hardcoded `payTo`), and `llms.txt` (repository-relative links to finished
   files only, including `README.md` and `AGENTS.md`).
-- `docs/DEMO.md` (offline section 8.5 replay, `OI-44`, `OI-42`) and
-  `docs/MILESTONES.md` (5 candidate milestones; candidates only, the USER
-  runs any campaign).
+- `docs/DEMO.md` covers the offline section 8.5 replay and signed batch.
+  `OI-42` remains open for individual plaintext moves.
+  `docs/MILESTONES.md` records M5 and the remaining candidates. The
+  USER runs any campaign.
 
 ## Funding
 

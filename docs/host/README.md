@@ -92,6 +92,7 @@ build/langc explain CODE
 build/langc base
 build/langc law ID
 build/langc [--kit] mcp
+build/langc [--kit] serve [OPTIONS]
 ```
 
 - `check` prints `ok`, or refuses the program.
@@ -153,6 +154,9 @@ build/langc [--kit] mcp
   xor inline `source` (`<source>`). With `--kit`, program tools run in kit
   mode. Takes no extra arguments; exit 0 at EOF or 2 on usage or IO error
   (see `docs/MCP.md`).
+- `serve` starts `build/langc-serve`, serving the 11 tools over 13 HTTP
+  routes (`POST /v1/tools/*` and `POST /mcp`) behind x402 v2 (see
+  `docs/SERVE.md`).
 
 The exit status is 0 for success, 1 for a refused program and 2 for a
 usage or IO error. A diagnostic on stderr has the form
@@ -259,17 +263,17 @@ build/pontoond member MODULE.wasm PLAN --id I --n N --bind HOST:PORT [--peer J=H
   exit 2 on usage, IO, load or arity error).
 - `replay` parses a line-oriented ASCII genesis and log file (`params`,
   `member`, `poolrule`, `depth`, `price`, `pool`, `holding`, then `attest`,
-  `quote`, `release`, `refund`, `add`, `remove` and `amend ... end_amend`).
-  In text mode, non-amend logs with at most 16 entries, pools and holdings
-  call `govReplayT1` directly; logs with `amend`, more than 16 items or
-  `--step` replay step-by-step through the compiled T1 entries and
-  `govAmendT1` under law G2 (`at <= ssAt` uses `cur`, `at > ssAt` uses
+  `quote`, `release`, `refund`, `add`, `remove`, `amend ... end_amend` and
+  `batch ... end_batch`). In text mode, logs with at most 16 entries,
+  pools and holdings and no amendments or batches call `govReplayT1`.
+  Other logs and `--step` use the compiled step entries. Law G2 selects
+  the active parameters (`at <= ssAt` uses `cur`, `at > ssAt` uses
   `next`). Exit 0 prints `accept ...`, exit 1 prints `reject REASON` and
   exit 2 reports an IO, parse or load error on stderr. An external caller
   supplies quote witnesses (Q-S11-3 (a)).
 - `replay --json` (S12, T5 runtime JSON report, Q-S12-1 (a) to Q-S12-3 (a))
   always runs step-by-step and verifies direct `govReplayT1` parity on
-  non-amend logs of at most 16 entries, pools and holdings unless `--step`
+  eligible logs without amendments or batches unless `--step`
   is set (a parity mismatch exits with 2). It prints one JSON line on
   stdout with fixed top-level keys `schema` (`"pontoon-t5-replay-v1"`),
   `verdict` (`"accept"` or `"reject"`), `reason`, `rejected_stage` (`null`,
@@ -305,6 +309,59 @@ build/pontoond member MODULE.wasm PLAN --id I --n N --bind HOST:PORT [--peer J=H
 - Runtime limits (Q-S11-2 (a)): default step limit `50000000000` (`--limit 0`
   disables it), call depth 256, value stack 65536 slots, locals stack 262144
   words, control depth 4096 and memory 16384 pages (1 GiB).
+
+### Signed public batches
+
+Append the minimum batch size after the 16 key words in `params` or
+after the statement height in `amend`. Omission in either text record
+selects 2. An explicit value below 2 gives `smallBatch`. The JSON report
+includes `batch_min` in both `governance.cur` and `governance.next`.
+The existing amendment certificate covers the supplied root and height
+(PLAN Q-S8b2-3). As for other parameters, the log producer must bind
+the minimum to that root. T1 checks the floor and takes the root as input.
+
+Use one block per batch, as in `test/pontoond/batch.log`.
+
+```text
+batch HEIGHT RUN SRC_DOMAIN SRC_TOKEN DST_DOMAIN DST_TOKEN
+bt_move NULLIFIER ENTERED ACCEPTED
+bt_release RECIPIENT AMOUNT
+bt_sig KEY_16_WORDS SIGNATURE_24_WORDS
+end_batch
+```
+
+Repeat each row kind as needed, in the order shown. Each list has a
+limit of 16 rows. The guest minimum counts moves. A larger governed
+minimum prevents settlement through this bounded entry. Supply the
+moves in the order signed for this batch (`btMoves`). It can differ
+from the order of the `attest` entries in the log. The `ENTERED` field
+gives the signed input height `slmAt`.
+It must be at or after attestation and at or before the batch height.
+The batch height must precede the refund deadline. T1 reads the source
+amount from the pending deposit. The public outcome contains only its
+nullifier, that amount and the acceptance bit (0 or 1).
+
+Supply one release per acceptance. Sort releases by unsigned recipient
+encoding, then amount. Keep duplicates. Do not attach a release to a move.
+
+T1 looks up each pending deposit and checks sequential batch runs (`run`
+starts at 1 and increments by 1 per accepted batch: repeat gives `reused`,
+skip gives `badState`), the two pool keys, distinct nullifiers, the entry
+window, all public refund commitments and public move floors (`belowFloor`).
+It rebuilds the same ordered input digest and public output digest as
+`batchSettle` (tags 20 and 21), binding the active governance rules
+(threshold, minimum, delay, committee members, pool fees and caps), public
+pool shares and pre-batch asset balances. A threshold of current members
+must sign this message for the given run. Replay verifies the signed result.
+The committee remains responsible for the private quote computation.
+
+Success adds the accepted deposits to the source asset balance, subject
+to its cap, then subtracts the releases from the destination balance.
+The second leg reads the updated balance if both keys match. The result
+must leave a positive destination balance. Both sums must fit u64.
+Credit and shares stay fixed. Accepted moves leave the pending set.
+Refused moves remain refundable at the deadline. All nullifiers stay
+used. Failed verification leaves the pre-step state intact.
 
 ## Entries
 
@@ -410,11 +467,12 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   byte 192 + 8200 J. The heap base is after the last list.
 - A host-form entry returns the status 0. It returns the status 1 when a
   list count is above the bound of its family: 16 for `Members`, `Sigs`,
-  `G1s`, `G2s`, `G16Pubs`, `Pools`, `HoldingWire` and `LogWire`, 1024 for
+  `G1s`, `G2s`, `G16Pubs`, `Pools`, `HoldingWire`, `LogWire`, `BatchWire`
+  and `ReleaseWire`, 1024 for
   the other host lists (PLAN Q-S10b-10 (a), Q-S10b2-5 (a), Q-S10b2b-1 (a),
   Q-S10c-4 (a)). Non-host fold bounds in `LIST_BOUNDS` (`host = 0`, not
   host lists) are 1024 for `PoolSet`, 32 for `Holdings` and 16 for `Moves`,
-  `Payouts` and `Releases`.
+  `Payouts`, `Releases` and `BatchOutcomes`.
   A family result
   starts with its constructor tag, followed by the field words. For
   example, an `Amount` result uses two words: tag 0 and the amount. A
@@ -434,11 +492,11 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   or a public input at or above `r` gives `Amount` 0 with status 0; a valid
   proof gives `Amount` 1.
 - For `govReplayT1` (`domain/t1.lang`, PLAN Q-S10c-1 (a) to Q-S10c-4 (a)),
-  the host passes 18 `Genesis` `Params` scalars (`ot`, `od`, 16 key words)
+  the host passes 19 `Genesis` scalars (`ot`, `od`, 16 key words, `pmBatch`)
   and 7 host lists: `Members` (byte 192), `PoolWire` (byte 2248), `Depths`
   (byte 35024), `Prices` (byte 51416), `Pools` (5 words, bound 16, byte
   59616), `HoldingWire` (19 words, bound 16, byte 60264) and `LogWire` (29
-  words, bound 16, byte 62704). `LogWire` encodes the 6 non-amend `Entry`
+  words, bound 16, byte 62704). `LogWire` encodes the 6 direct `Entry`
   kinds (`0` attest, `1` quote, `2` release, `3` refund, `4` add, `5`
   remove); `enAmend` stays in `govAmendT1`, and a tag of 6 or more or a
   bad `Side` rejects with `badWitness`. First-order `lwRev` and `elim_walk`
@@ -447,6 +505,20 @@ Decision record: `docs/PLAN.md` sections 1 and 2.
   asset/credit/shares, holding shares, payout asset/credit and release
   amount; a u64 overflow in any summary total rejects with `overCap`; on
   reject, tag 1 and the `Reason`).
+- `govAmendT1` now takes 42 scalars. Pass the current and proposed
+  batch sizes after the original 40. The 10 list inputs keep their offsets.
+  Both raw governance calls require the additional scalars.
+- `batchReplayT1` takes 18 scalars in this order. Pass threshold, minimum,
+  delay, previous batch run, run, height, source domain, source token,
+  source asset, source fee, source cap, source shares, destination domain,
+  destination token, destination asset, destination fee, destination cap
+  and destination shares. Pass
+  `Members` at byte 192, `Sigs` at 2248, `BatchWire` at 7376 and
+  `ReleaseWire` at 9176. A move has 14 words, the 9 attestation fields
+  followed by deadline, entry height, attestation log height, state and
+  verdict bit. A release has two words, recipient then amount. Read three
+  result words, the verdict tag and both asset balances on success,
+  or tag 1 and the reason on refusal.
 - A module with a host-form entry exports memory 0 as `memory`. An entry
   named `memory` gets `REFUSE_LOWER` (`the name memory clashes with the
   memory export of the host form`).
@@ -490,11 +562,11 @@ how to replace the sample domain.
 | `pontoond host regressions: passed` | `build/pontoond-test` (`test/pontoond/host.c`) checks Wasm section-count bounds, whole-module validation, type checks after a branch, i32 argument width, the operand stack limit, name/text parsing, void replay export refusal, >1024 nullifier chunking and T5 report regressions (parity mismatch, genesis reject, canonical pool sorting and atomic multi-close/duplicate-close rollback) |
 | `examples: 40 checked, 0 failed` | `langc check` accepts each `examples/*.lang` file |
 | `parse refusals: 19 checked` | each `test/parse` file fails with the code in `test/parse/expect.txt`; one file has 1100 nested parentheses |
-| `check refusals: 199 checked` | each `test/check` file fails with the code in `test/check/expect.txt` (a file in `test/check/kit.txt` is checked with `--kit`, for example the three `REFUSE_FLOOR` rows); the `PATH_END` message shows both normal forms |
+| `check refusals: 200 checked` | Each `test/check` file fails with the code in `test/check/expect.txt`. Files in `test/check/kit.txt` use `--kit`. The `PATH_END` message shows both normal forms. |
 | `kit-only refusals: 11 checked` | each `REFUSE_KIT` row refuses a kit item in guest mode only: `langc --kit check` accepts the file |
 | `time hint: 1 checked` | a `REFUSE_CLOCK` refusal (kernel `REFUSE_TIME`) names the op-count form (`len r`, an `OpPos`) |
 | `kernel suffix: 2 checked` | the diagnostic line of a mapped code ends with `(kernel K)` (`test/check/guest-list.lang`); the line of a code that is its own kernel code has no such end (`test/check/law-guest.lang`) |
-| `json refusals: 218 checked` | `langc check --json` exits with 1 for each row of `test/parse/expect.txt` and `test/check/expect.txt`: stdout has the code and a hint, and stderr is empty |
+| `json refusals: 219 checked` | For each row of `test/parse/expect.txt` and `test/check/expect.txt`, `langc check --json` exits with 1, writes the code and a hint to stdout, and leaves stderr empty. |
 | `json lines: 8 checked` | for each row of `test/json/expect.txt`, the stdout of `langc check --json` is the file of the row in `test/json/`; 2 more rows (no program path, a file that does not exist) exit with 2 and give no JSON |
 | `report lines: 13 checked` | for each row of `test/json/report-expect.txt`, `langc [--kit] report` matches its golden file in `test/json/` with empty stderr; 3 more rows (usage and missing file) exit with 2 and give no JSON |
 | `report examples: 40 checked` | `langc report` accepts every `examples/*.lang` file with `pontoon-t5-static-v1`, `"ok":true` and empty stderr |
@@ -502,7 +574,7 @@ how to replace the sample domain.
 | `fmt texts: 2 checked` | for each `test/fmt/X.canon`, the `langc fmt` text of `test/fmt/X.lang` is `X.canon`, and `langc fmt --check` accepts `X.canon` |
 | `fmt not canonical: 1 checked` | `langc fmt --check test/fmt/check.lang` exits with 1 and prints `test/fmt/check.lang:3: not canonical` |
 | `fmt usage: 1 checked` | an unknown `fmt` argument is a usage error (exit status 2) |
-| `evals: 363 checked` | `langc eval` gives each result in `test/eval/expect.txt` (including S23 batch settlement, nullifier reuse, timing, digest and overflow checks in `test/eval/batch.lang`, `test/eval/t2-oi.lang` for OI-28/OI-30 and `test/eval/t2-cap16.lang` for OI-29) |
+| `evals: 382 checked` | `langc eval` gives each result in `test/eval/expect.txt`. Cases include the sealed recipient, release order, duplicate payments, nullifiers, timing, state/rule binding, floors, digest and overflow in `test/eval/batch.lang`, `test/eval/t2-oi.lang` for OI-28 and OI-30, and `test/eval/t2-cap16.lang` for OI-29. |
 | `t2 export: 6 circuits, 6 toml, 6 kit, 10 refusals` | `langc [--kit] t2 [-o DIR] NAME domain/domain.lang` exports all 6 circuits structurally equal to `test/noir/t2/*/main.nr` (via `test/noir/t2-strip.pl`) and byte-equal to `Nargo.toml`, with `--kit` parity and 10 usage/IO/refusal/drift checks |
 | `t3 export: 5 circuits, 5 json, 5 kit, 30 refusals` | `langc [--kit] t3 [-o DIR] [--depth-bound N] NAME domain/domain.lang` exports `swap` (13583 PBS, depth 33), `swap-floor` (13647 PBS, depth 34), `swap-seal` (13967 PBS, depth 35), `swap-floor-seal` (14031 PBS, depth 36), and `mask` (144 PBS, depth 7) byte-equal to `test/t3/*.{t3,json}`, with `--kit` parity and 30 depth-refusal, bound-clamp, `bps`, drift, usage and IO checks |
 | `s14b seal: maskDec 5/5, oi17 4/4, settle 8/8, guest-open 1/1 refused (checks 2/2)` | `domain/domain.lang` S14b/S23 domain checks: `maskDec`/`unmask`/`law def maskDecOk` normal and wraparound `refl` proofs, OI-17 `sealEnter`/`sealDueNoRefund` (`slmAt < slmDue`), `sealPoolRej`/`sealMoveRej`, `batchSettle` size-floor and certificate rejection, signed batch output acceptance, signed outcome and release mismatch rejection, and `batchSettleVal` asset-flow/release/refund rows, plus guest `REFUSE_OPEN` check |
@@ -527,13 +599,13 @@ how to replace the sample domain.
 | `differential: 4310 cases, 0 mismatches` | node and `langc eval` agree on every grid case; a `trap` fails |
 | `pontoond differential: 4310 cases, 0 mismatches` | `build/pontoond call` agrees with `langc eval` and node on every grid case and on the `pick` and `weq` ABI checks |
 | `wasmtime oracle: 23 cases, 0 mismatches` | `wasmtime` agrees with `build/pontoond` and node on 23 small scalar cases including a high-bit u64 result (`entries`, `crypto`, `natops`, `block`, `wide`; not `t1.wasm`) |
-| `t1 rows: 98 diff, 45 golden, 0 mismatches` | `langc --kit build domain/t1.lang` writes the T1 module. For each D row of `test/ir/t1-rows.txt`, node (`test/run-wasm.mjs`, the `at:B:W,...` list form and the `out:N` word count) and `langc eval` give the same status and out words. A G row compares node with the value of the row |
-| `pontoond t1: 143 rows, 0 mismatches` | `build/pontoond call` agrees with `langc eval` and golden values on all 143 rows of `test/ir/t1-rows.txt` |
+| `t1 rows: 100 diff, 58 golden, 0 mismatches` | `langc --kit build domain/t1.lang` writes the T1 module. For each D row of `test/ir/t1-rows.txt`, node (`test/run-wasm.mjs`, the `at:B:W,...` list form and the `out:N` word count) and `langc eval` give the same status and out words. A G row compares node with the value of the row. |
+| `pontoond t1: 158 rows, 0 mismatches` | `build/pontoond call` agrees with `langc eval` and golden values on all 158 rows of `test/ir/t1-rows.txt`. |
 | `hostlist rows: 55 diff, 0 golden, 0 mismatches` | the same rows check for `test/ir/hostlist.lang` and `test/ir/hostlist-rows.txt`: `plIn` with list counts from 0 to 1025 (the status 1 above 1024, the heap after the list), `amOut`, `amIn`, `dpIn`, `dpPl`, `mbIn`, `g1In`, `g2In`, `pbIn`, `pzIn`, `hwIn` and `lwIn` |
 | `pontoond hostlist: 55 rows, 0 mismatches` | `build/pontoond call` agrees with `langc eval` on all 55 rows of `test/ir/hostlist-rows.txt` |
 | `pontoond checks: 2 valid, 6 bad` | `build/pontoond check` accepts `t1.wasm` and `hostlist.wasm`, refuses `test/pontoond/bad/{import,badop,memlimit}.wat`, and `call` traps on `div0`, `oob` and `loop` (`--limit 1000`) and rejects OOB `out:` reads |
-| `pontoond replay: 15 logs, 22 runs` | `build/pontoond replay` passes all 15 logs of `test/pontoond/expect.txt` (including `demo.log`, `demo-reused.log`, direct vs `--step` parity on 6 logs, genesis reject, real-cert law G2 amendments, pool closes and a 17-entry hybrid log), plus 3 parse-error and 3 usage/IO exit-2 checks |
-| `pontoond report: 15 golden, 5 error` | `build/pontoond replay --json` matches all 15 golden JSON files of `test/pontoond/json/expect.txt` (all logs plus `--step` parity-null check) with empty stderr, plus 3 bad-log and 2 usage/missing-file exit-2 checks |
+| `pontoond replay: 41 logs, 49 runs` | `build/pontoond replay` checks all 41 logs in `test/pontoond/expect.txt`, including 8 with a second run under `--step`, amendments, signed batches, refunds, pool closes and a 17-entry log. It also checks 3 parse errors and 3 usage or IO errors. |
+| `pontoond report: 27 golden, 5 error` | `build/pontoond replay --json` matches all 27 cases in `test/pontoond/json/expect.txt` with empty stderr. It also checks 3 bad logs and 2 usage or missing-file errors. |
 | `crypto oracle: 621 rows, 0 mismatches` | `test/gate.sh` gives each row of `test/crypto/crypto.lang` to `build/cryptotool` and to `langc --kit eval`, and the two results agree (PLAN Q-S1-5 (a)) |
 | `explain codes: 71 of 71` | `langc explain CODE` succeeds for every code row of `src/front/codes.c` (including mapped kernel notes) |
 | `plan rows: 53 of 53, law buckets 16/5/2/3` | `langc base` (27 rows) and `langc law ID` (26 rows) match `design/DESIGN.md` sections 3 and 6, and the 26 law buckets match `src/front/json.c` (16/5/2/3) |
@@ -549,7 +621,7 @@ how to replace the sample domain.
 | `skill checks: 5 of 5` | each `examples/skill/*.lang` gives `ok` with exit 0 on `langc check` (`--kit` for the lines of `examples/skill/kit.txt`), and `langc fmt --check` accepts it |
 | `skill quotes: 5 of 5` | `build/skilltool`: the program block of each example of `skills/pontoon-lang/SKILL.md` equals its file byte for byte |
 | `skill outputs: 23 of 23` | `build/skilltool`: each command row of `skills/pontoon-lang/SKILL.md` gives its text block and the exit code of its sentence |
-| `skill negatives: 4 of 4` | `build/skilltool` exits 1 with the correct `FAIL` lines on the 3 fixtures of `test/skill/` and on `SKILL.md` with N = 4 |
+| `skill negatives: 5 of 5` | `build/skilltool` exits 1 with the correct `FAIL` lines on the 4 fixtures of `test/skill/` and on `SKILL.md` with N = 4 |
 | `gate: 0 failures` | the sum of all failures of `test/gate.sh` |
 | `review regressions: passed` | `test/review.sh` passes (including the zero-crypto/zero-TFHE/zero-T4/zero-WRK/zero-MCP/zero-jsonin checks on `pontoond`, zero-network/curl/`pontoond` checks on `langc`, no-`default:` switch checks on `src/pontoond`, `src/mcp.c`, and `src/main.c`, `src/mcp.c` zero calls into `src/main.c`, `getentropy`-only RNG check on `pontoond`, `domain/domain.lang` `open`-caller guard, and guest `maskDec`/`unmask` `REFUSE_OPEN` check) |
 | `domain regressions: passed` | `build/fronttool` (the domain declaration, T2, T3 and T4 regressions) passes |
@@ -557,7 +629,7 @@ how to replace the sample domain.
 | `t3 tfhe: 22 swap parity vectors (4 circuits), 10 mask vectors, 57 real PBS, shares 20 ok 10 refused, C1 maskDec ok` | `build/t3tool` (`test/t3tool.c`, `src/crypto/tfhe.{h,c}`; never linked into `langc` or `pontoond`) verifies 22 64/128-bit swap parity vectors across `swap`, `swap-floor`, `swap-seal` and `swap-floor-seal`, 10 `mask` vectors, 57 real 128-bit CGGI TFHE PBS (5:2 max-noise=5, 5-way AND, CMP/MERGE/LE/LT, NOT_BIT negacyclic tail, 4x4->8 multiply 15*15=225, `mux64` select LUTs, 8-bit wraparound `mask` Sklansky add), and (n=5, t=2) Shamir LWE threshold decryption shares over BN254 `Fr` including the law C1 differential `unmask (maskDec c r) == open c` |
 
 The gate also checks the usage and IO exit codes, seven `eval` refusals and
-the absence of em-dashes and en-dashes outside `design/DESIGN.md`. It
+the absence of em-dashes and en-dashes across the repository. It
 checks memory 0 of the modules of `test/ir/natops.lang` and
 `examples/functions.lang` (0 heap words): 1 page, minimum = maximum.
 
@@ -588,8 +660,8 @@ module's IR; node and `langc eval` must agree on every result.
 - A host-form entry has at most 24 out words (PLAN Q-S10b-3 (a)).
   `quoteT1` (`Verdict Legs`) uses 23.
 - A host list has at most B elements, the bound of its family: 16 for
-  `Members`, `Sigs`, `G1s`, `G2s`, `G16Pubs`, `Pools`, `HoldingWire` and
-  `LogWire`, 1024 for the other host lists. For a
+  `Members`, `Sigs`, `G1s`, `G2s`, `G16Pubs`, `Pools`, `HoldingWire`,
+  `LogWire`, `BatchWire` and `ReleaseWire`, 1024 for the other host lists. For a
   larger count the entry returns the status 1. An element has at most 40
   words.
 - `langc build` refuses a function above 50000 Wasm locals or with a body

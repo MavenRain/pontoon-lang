@@ -103,7 +103,7 @@ static void replay_regressions(void) {
   /* Void-returning govReplayT1 must be refused with REPLAY_ERROR. */
   static const unsigned char void_mod[] = {
     HEADER,
-    1, 22, 1, 0x60, 18, I64_18, 0,
+    1, 23, 1, 0x60, 19, I64_18, 0x7E, 0,
     3, 2, 1, 0,
     5, 4, 1, 1, 4, 4,
     7, 24, 2,
@@ -114,7 +114,7 @@ static void replay_regressions(void) {
   /* Minimal govReplayT1 + attestT1 checking nullifier membership in mem[192]. */
   static const unsigned char chunk_hdr[] = {
     HEADER,
-    1, 40, 2, 0x60, 18, I64_18, 1, 0x7E, 0x60, 13, I64_13, 1, 0x7E,
+    1, 41, 2, 0x60, 19, I64_18, 0x7E, 1, 0x7E, 0x60, 13, I64_13, 1, 0x7E,
     3, 3, 2, 0, 1,
     5, 4, 1, 1, 4, 4,
     7, 35, 3,
@@ -186,13 +186,13 @@ static void read_report_json(const ReplayReport *rep, char *buf, size_t cap) {
 }
 
 static void report_regressions(void) {
-  /* Synthetic module exporting govReplayT1 (18->1) and govAmendT1 (40->1):
+  /* Synthetic module exporting govReplayT1 (19->1) and govAmendT1 (42->1):
      - ot < 2 -> reject belowTMin (11)
      - od == 55 -> accept with pool_asset=42 (triggers direct/step mismatch)
      - else -> accept with pools=2, asset=20, credit=20, shares=20 */
   static const unsigned char hdr[] = {
     HEADER,
-    1, 67, 2, 0x60, 18, I64_18, 1, 0x7E, 0x60, 40, I64_40, 1, 0x7E,
+    1, 70, 2, 0x60, 19, I64_18, 0x7E, 1, 0x7E, 0x60, 42, I64_40, 0x7E, 0x7E, 1, 0x7E,
     3, 3, 2, 0, 1,
     5, 4, 1, 1, 4, 4,
     7, 37, 3,
@@ -250,6 +250,7 @@ static void report_regressions(void) {
   opts.force_step = 1;
   assert(replay_run_report(mod, inst, path, &opts, &rep, eb, sizeof eb) == REPLAY_ACCEPT);
   assert(rep.parity == -1 && rep.n_final_pools == 0u);
+  assert(rep.cur.batch_min == 2u && rep.next.batch_min == 2u);
   replay_report_free(&rep);
   opts.force_step = 0;
 
@@ -299,6 +300,28 @@ static void report_regressions(void) {
   assert(replay_run_report(mod, inst, path, &opts, &rep, eb, sizeof eb) == REPLAY_REJECT);
   assert(rep.reason == 6u && rep.ss_at == 0u && rep.amendments == 0u && rep.n_final_pools == 2u && rep.summary.pay == 0u);
   replay_report_free(&rep);
+
+  /* A batch block cannot interleave outcomes and releases or pair them. */
+  write_text_file(path, "batch 6 1 1 2 3 4\nbt_release 17 4\nbt_move 2 6 1\nend_batch\n");
+  assert(replay_run_report(mod, inst, path, &opts, &rep, eb, sizeof eb) == REPLAY_ERROR);
+  assert(strstr(eb, "unexpected 'bt_move' in batch") != NULL);
+  write_text_file(path, "batch 6 1 1 2 3 4\nbt_move 2 6 1 17 4\nend_batch\n");
+  assert(replay_run_report(mod, inst, path, &opts, &rep, eb, sizeof eb) == REPLAY_ERROR);
+  assert(strstr(eb, "'bt_move' expects 3 fields") != NULL);
+  write_text_file(path, "batch 6 1 1 2 3 4\nbt_move 1 6 1\nbt_release 41 9\n");
+  assert(replay_run_report(mod, inst, path, &opts, &rep, eb, sizeof eb) == REPLAY_ERROR);
+  assert(strstr(eb, "unclosed batch block") != NULL);
+  {
+    unsigned j;
+    FILE *f = fopen(path, "wb");
+    assert(f != NULL);
+    fputs("batch 6 1 1 2 3 4\n", f);
+    for (j = 0; j < 17u; j++) fprintf(f, "bt_move %u 6 1\n", j);
+    fputs("end_batch\n", f);
+    assert(fclose(f) == 0);
+    assert(replay_run_report(mod, inst, path, &opts, &rep, eb, sizeof eb) == REPLAY_ERROR);
+    assert(strstr(eb, "too many 'bt_move' rows") != NULL);
+  }
 
   remove(path);
   wasm_instance_free(inst); wasm_module_free(mod);

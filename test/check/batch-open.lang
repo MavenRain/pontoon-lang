@@ -1,0 +1,2 @@
+-- A program cannot open the sealed recipient of a pending move.
+def leakRecipient : SealMove -> Commitment := fun (m : SealMove) => open Commitment (slmTo m)

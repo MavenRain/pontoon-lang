@@ -15,7 +15,7 @@ Build with `make build` and test with `make check`. Run `build/langc mcp` for th
 ## Domain and Verification
 
 - [Domain carriers and laws](domain/domain.lang): admitted bridge, AMM pool, governance, and sealed-settlement carriers, ops, and laws
-- [T1 replay module](domain/t1.lang): 10 T1 Wasm entries for pool, bridge, and governance log replay by pontoond
+- [T1 replay module](domain/t1.lang): 11 T1 Wasm entries for pool, bridge, and governance log replay by pontoond
 - [T4 WRK party module](domain/wrk.lang): 19 WRK party Wasm entries for authenticated garbling and MPC unanimity
 - [T3 sealed-settlement module](domain/seal.lang): 8 sealed-settlement Wasm entries for masked threshold decryption
 - [Host kit and CLI](docs/host/README.md): TinyCC Wasm host kit, CLI verbs, 71 diagnostic codes, and JSON output keys

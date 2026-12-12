@@ -37,7 +37,8 @@ typedef enum {
   REPLAY_KIND_REFUND,
   REPLAY_KIND_ADD,
   REPLAY_KIND_REMOVE,
-  REPLAY_KIND_AMEND
+  REPLAY_KIND_AMEND,
+  REPLAY_KIND_BATCH
 } ReplayEntryKind;
 
 typedef struct {
@@ -53,7 +54,7 @@ typedef struct {
 } ReplayDepth;
 
 typedef struct {
-  uint64_t threshold, delay, members;
+  uint64_t threshold, delay, batch_min, members;
   ReplayPoolRule *rules; size_t n_rules;
   ReplayDepth *depths; size_t n_depths;
   uint64_t *prices; size_t n_prices;
