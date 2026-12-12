@@ -75,7 +75,7 @@ case "$(cat "$tmp/err")" in
 esac
 # S11/S14/S14b/S14b2/S15/S15b (Q-S0-25 (b), Q-S1-1 (a)): pontoond must have zero crypto/TFHE/T4/WRK/sealworker
 # code, zero such link inputs, zero such symbols and zero default arms.
-if rg -q -i 'crypto|u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|t3_dag_eval_mask|maskDec|sealSettle|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool|sealworker|seal_worker' src/pontoond; then
+if rg -q -i 'crypto|u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|t3_dag_eval_mask|maskDec|sealSettle|batchSettle|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool|sealworker|seal_worker' src/pontoond; then
   echo 'FAIL review: crypto, TFHE, T4 or WRK reference found in src/pontoond' >&2
   exit 1
 fi
@@ -85,7 +85,7 @@ if awk '/^[[:space:]]*#/ { next } /^[[:space:]]*PONTOOND[A-Za-z0-9_]*[[:space:]]
 fi
 syms=$(nm build/pontoond | awk '!(NF >= 3 && $2 == "a")')
 test -n "$syms"
-if printf '%s\n' "$syms" | rg -q -i 'u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|crypto|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|t3_dag_eval_mask|maskDec|sealSettle|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool|sealworker|seal_worker'; then
+if printf '%s\n' "$syms" | rg -q -i 'u256|bn254|keccak|poseidon|chacha|schnorr|groth16|pairing|crypto|tfhe|glwe|\bpbs\b|\blwe\b|t3_export|t3_dag|t3_dag_eval_mask|maskDec|sealSettle|batchSettle|bristol|wrk|garbl|t4_export|gf_?mul|cl_?mul|kos15|kos_|la_?and|haand|base_?ot|fpre_|blk128|cchash|wrktool|sealworker|seal_worker'; then
   echo 'FAIL review: crypto, TFHE, T4 or WRK symbol found in build/pontoond' >&2
   exit 1
 fi
@@ -141,8 +141,8 @@ bad_open=$(awk '
   /^(law )?def [A-Za-z0-9_]+/ { d = ($1 == "law" ? $3 : $2) }
   /(^|[^A-Za-z0-9_])open([^A-Za-z0-9_]|$)/ {
     if (d != "open" && d != "openSeal" && d != "openBind" && d != "maskDecOk" &&
-        d != "sealSettle" && d != "sealSettleCert" && d != "sealSettleAccepted" &&
-        d != "sealSettleSrc" && d != "sealSettleDst")
+        d != "batchSettle" && d != "batchSettleSmall" && d != "batchSettleSize" &&
+        d != "batchSettleCert" && d != "batchSettleElim")
       print d
   }
 ' domain/domain.lang)
@@ -464,7 +464,7 @@ if rg -q -F '(planned)' README.md AGENTS.md; then
   exit 1
 fi
 
-rg -q -x -F -- 'Disclosure (OI-41): `test/pontoond/demo.log` replays deposits as sequential plaintext T1 log entries (`attest`, `quote`, `release`) rather than a single sealed batch record because `domain/domain.lang` has no `family Batch` carrier (`docs/R2-MINIMALITY.md` row 20, `docs/PLAN.md` section 13, `OI-41`); sealed net-flow settlement is verified separately in `domain/seal.lang` (`seal.wasm`) and `test/sealworker.c`.' docs/DEMO.md
+rg -q -x -F -- 'The T1 demo (`test/pontoond/demo.log`) replays `attest`, `quote` and `release` as sequential plaintext entries. T1 has no batch-settlement log record yet (`docs/PLAN.md` section 13, `OI-44`). The guest tests in `test/eval/batch.lang` exercise `batchSettle` and its aggregate asset flow (`OI-41` closed in S23). The `seal.wasm` checks in `domain/seal.lang` and `test/sealworker.c` cover single-move settlement.' docs/DEMO.md
 rg -q -x -F -- 'Disclosure (OI-42): in the T1 log grammar (`src/pontoond/replay.c`), only `amend` entries carry `am_sig` committee signatures checked against threshold `t` (`govAmendT1`); `attest` and `release` log entries carry no per-entry `Certificate`, so `demo.log` enforces the raised pool fee (`9950`) on deposit 4 and records `governance.next.threshold = 3`, while per-move threshold `t` enforcement is left to a later slice (`docs/PLAN.md` section 13, `OI-42`).' docs/DEMO.md
 test "$(awk 'NR==3' docs/MILESTONES.md)" = 'These milestones are candidates only; the USER runs any campaign.'
 

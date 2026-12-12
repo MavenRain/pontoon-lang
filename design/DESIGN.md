@@ -280,11 +280,17 @@ The sealed form (S14b):
   (PLAN Q-S1-10 (a), law C4).
 - A test gives a sealed bit. A failed step leaves the sealed state unchanged
   by `select`, and `Reason` stays sealed (PLAN Q-S1-8 (a)).
-- Swaps settle in batches. The settlement opens the asset net flow, each move
-  outcome and each release amount. The credit reserves, the credit legs, the
-  quote, the price and the genesis credit amounts stay sealed (PLAN
-  Q-S1-9 (a)).
-- A `Params` minimum batch size stops a batch of one (`reject small_batch`).
+- Swaps settle in batches (`Batch`, `BatchSettle`, `batchSettle`; PLAN
+  Q-S23-1 (a)). The settlement opens one aggregate `AssetFlow` across the
+  batch, each move outcome (`bsOutcomes`), and the list of releases
+  (`bsReleases`). The credit reserves, the credit legs, the quote, the price
+  and the genesis credit amounts stay sealed (PLAN Q-S1-9 (a)).
+- A `Params` minimum batch size (`pmBatch`, with floor proof `pmBatchFloor`
+  for `bMin = 2`, amendable via `Amendment.adBatch`) stops a batch below the
+  minimum (`reject smallBatch`; PLAN Q-S23-3 (a), Q-S23-7 (a)).
+- Before opening outcomes, check each move's height against the batch
+  (`slmAt <= btAt < slmDue`, else `stale`). A repeated nullifier within the
+  batch gives `reused` (B4), even when one copy would give no release.
 
 The fallback (before S14b, and v1 if the bound fails): reserves are public at
 each log entry, swap amounts are sealed, swaps settle in batches, only the net
@@ -295,9 +301,14 @@ The leak, stated plainly:
 - The asset reserve is the custody balance on the foreign ledger: deposits
   minus releases. On a public ledger anyone can read it. Sealing does not
   hide it. The gain of the sealed form is the credit side, and so the price.
-- A public foreign ledger shows each deposit and each release. Sealing hides
-  the link between them inside a batch. It does not hide the amounts on the
-  foreign side (PLAN OI-8).
+- A public foreign ledger shows each deposit and each release. At S23, the
+  public `BatchSettle` record still pairs each deposit with its release through
+  `atTo` (`rlRel` sets `rlTo = atTo`, `bsOutcomes` holds each move's
+  `Attestation`, and `bsReleases` is emitted in batch order). Each accepted
+  outcome also contains `mvQuoted out`. When amounts differ, `out` identifies
+  the matching release even if the recipient is sealed and the list is
+  reordered. PLAN OI-43 tracks these links for S24 (Q-S23-4 (a)). Even after S24,
+  sealing does not hide the amounts on the foreign side (PLAN OI-8).
 - The credit net flow must not open: a running sum from genesis would give
   the credit reserve.
 - In the fallback, a reserve change reveals the net flow of a batch.

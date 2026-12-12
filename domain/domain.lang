@@ -2084,12 +2084,14 @@ def pcOne : Amount -> Sum Unit Unit := fun (a : Amount) => sAnd (amLe (amountOf 
 def pcIn : Prices -> Sum Unit Unit :=
   fun (p : Prices) => elim (fun (t : Prices) => Sum Unit Unit) sYes (fun (a : Amount) (r : Prices) (ih : Sum Unit Unit) => sAnd (pcOne a) ih) p
 def tMin : Height := heightOf 2
+def bMin : Height := heightOf 2
 -- Params (design sec 5): the committee, the threshold t, the pool set, the
--- finality depth of each domain, the refund delay, the prices and the
--- committee key that gets the residue of a closed pool (Q-S8-2 (a)).
--- pmFloor (G3) and pmRange are proof fields.
-family Params := paramsOf (pmMembers : Members) (pmT : Height) (pmPools : PoolSet) (pmDepths : Depths) (pmDelay : Height) (pmPrices : Prices) (pmKey : Key) (pmFloor : Path (Sum Unit Unit) (htLe tMin pmT) (inr unit)) (pmRange : Path (Sum Unit Unit) (pcIn pmPrices) (inr unit))
-family Amendment := amendmentOf (adMembers : Members) (adT : Height) (adPools : PoolSet) (adDepths : Depths) (adDelay : Height) (adPrices : Prices) (adKey : Key) (adClose : Closes) (adRoot : Root)
+-- finality depth of each domain, the refund delay, the prices, the
+-- committee key that gets the residue of a closed pool (Q-S8-2 (a)), and
+-- the minimum batch size (Q-S23-2 (a), Q-S23-3 (a)).
+-- pmFloor (G3), pmRange and pmBatchFloor are proof fields.
+family Params := paramsOf (pmMembers : Members) (pmT : Height) (pmPools : PoolSet) (pmDepths : Depths) (pmDelay : Height) (pmPrices : Prices) (pmKey : Key) (pmBatch : Height) (pmFloor : Path (Sum Unit Unit) (htLe tMin pmT) (inr unit)) (pmRange : Path (Sum Unit Unit) (pcIn pmPrices) (inr unit)) (pmBatchFloor : Path (Sum Unit Unit) (htLe bMin pmBatch) (inr unit))
+family Amendment := amendmentOf (adMembers : Members) (adT : Height) (adPools : PoolSet) (adDepths : Depths) (adDelay : Height) (adPrices : Prices) (adKey : Key) (adBatch : Height) (adClose : Closes) (adRoot : Root)
 -- vdWith A s w gives reject A w when s says no. When s says yes, it gives
 -- k of the path from s to yes: thus k can make a proof field.
 def vdWith : (A : Type 0) -> (s : Sum Unit Unit) -> Reason -> (Path (Sum Unit Unit) s (inr unit) -> Verdict A) -> Verdict A :=
@@ -2106,7 +2108,8 @@ def psDrop : PoolSet -> Closes -> PoolSet :=
     (fun (x : PoolSpec) (r : PoolSet) (ih : PoolSet) => elim (fun (b : Sum Unit Unit) => PoolSet) (fun (u : Unit) => psCons x ih) (fun (u : Unit) => ih) (clHas (psDomain x) (psToken x) c)) s
 -- govAmend p a c h. 1. c signs the amendment at h with t keys of p
 -- (badCert). 2. tMin <= the new t (belowTMin, G3). 3. The new prices are
--- in the range (badPrice). Then the new Params.
+-- in the range (badPrice). 4. bMin <= the new batch size (smallBatch,
+-- Q-S23-3 (a), Q-S23-7 (a)). Then the new Params.
 def govAmend : Params -> Amendment -> Certificate -> Height -> Verdict Params :=
   fun (p : Params) (a : Amendment) (c : Certificate) (h : Height) =>
     vdCheck Params (ctCheck (pmMembers p) (pmT p) (smAmend (adRoot a) h) c) badCert
@@ -2114,7 +2117,9 @@ def govAmend : Params -> Amendment -> Certificate -> Height -> Verdict Params :=
         (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) =>
           vdWith Params (pcIn (adPrices a)) badPrice
             (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) =>
-              accept Params (paramsOf (adMembers a) (adT a) (psDrop (adPools a) (adClose a)) (adDepths a) (adDelay a) (adPrices a) (adKey a) f g))))
+              vdWith Params (htLe bMin (adBatch a)) smallBatch
+                (fun (bf : Path (Sum Unit Unit) (htLe bMin (adBatch a)) (inr unit)) =>
+                  accept Params (paramsOf (adMembers a) (adT a) (psDrop (adPools a) (adClose a)) (adDepths a) (adDelay a) (adPrices a) (adKey a) (adBatch a) f g bf)))))
 -- The state (D5). The pools, the open moves (keyed by the nullifier of
 -- the attestation), the share holdings and the payouts are lists.
 family Pools := pzNil | pzCons (pzHead : Pool) (pzTail : Pools)
@@ -2261,10 +2266,12 @@ def govReplay : Genesis -> Log -> Verdict GovState := fun (g : Genesis) (l : Log
 -- gaTail are the named tails of govAmend (each is equal to its part of
 -- govAmend by unfolding). vdWithK inverts vdWith: an accept of vdWith A s
 -- w k comes from k f for a path f from s to yes.
-def gaNew : (a : Amendment) -> Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit) -> Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit) -> Params :=
-  fun (a : Amendment) (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => paramsOf (adMembers a) (adT a) (psDrop (adPools a) (adClose a)) (adDepths a) (adDelay a) (adPrices a) (adKey a) f g
+def gaNew : (a : Amendment) -> Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit) -> Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit) -> Path (Sum Unit Unit) (htLe bMin (adBatch a)) (inr unit) -> Params :=
+  fun (a : Amendment) (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) (bf : Path (Sum Unit Unit) (htLe bMin (adBatch a)) (inr unit)) => paramsOf (adMembers a) (adT a) (psDrop (adPools a) (adClose a)) (adDepths a) (adDelay a) (adPrices a) (adKey a) (adBatch a) f g bf
+def gaTail3 : (a : Amendment) -> Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit) -> Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit) -> Verdict Params :=
+  fun (a : Amendment) (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => vdWith Params (htLe bMin (adBatch a)) smallBatch (fun (bf : Path (Sum Unit Unit) (htLe bMin (adBatch a)) (inr unit)) => accept Params (gaNew a f g bf))
 def gaTail2 : (a : Amendment) -> Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit) -> Verdict Params :=
-  fun (a : Amendment) (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) => vdWith Params (pcIn (adPrices a)) badPrice (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => accept Params (gaNew a f g))
+  fun (a : Amendment) (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) => vdWith Params (pcIn (adPrices a)) badPrice (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => gaTail3 a f g)
 def gaTail : Amendment -> Verdict Params :=
   fun (a : Amendment) => vdWith Params (htLe tMin (adT a)) belowTMin (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) => gaTail2 a f)
 law def vdWithK : (A : Type 0) -> (Q : A -> Type 0) -> (s : Sum Unit Unit) -> (w : Reason) -> (x : A) -> (k : Path (Sum Unit Unit) s (inr unit) -> Verdict A) -> ((f : Path (Sum Unit Unit) s (inr unit)) -> Path (Verdict A) (k f) (accept A x) -> Q x) -> Path (Verdict A) (vdWith A s w k) (accept A x) -> Q x :=
@@ -2295,16 +2302,22 @@ law def govG1t : (p : Params) -> (a : Amendment) -> (c : Certificate) -> (h : He
   fun (p : Params) (a : Amendment) (c : Certificate) (h : Height) (n : Params) (z : Path (Verdict Params) (govAmend p a c h) (accept Params n)) =>
     vdWithK Params (fun (y : Params) => Path Height (pmT y) (adT a)) (htLe tMin (adT a)) belowTMin n (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) => gaTail2 a f)
       (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) (z1 : Path (Verdict Params) (gaTail2 a f) (accept Params n)) =>
-        vdWithK Params (fun (y : Params) => Path Height (pmT y) (adT a)) (pcIn (adPrices a)) badPrice n (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => accept Params (gaNew a f g))
-          (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) (z2 : Path (Verdict Params) (accept Params (gaNew a f g)) (accept Params n)) => sym (cong (fun (y : Params) => pmT y) (vdAcc Params (gaNew a f g) n z2)))
+        vdWithK Params (fun (y : Params) => Path Height (pmT y) (adT a)) (pcIn (adPrices a)) badPrice n (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => gaTail3 a f g)
+          (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) (z2 : Path (Verdict Params) (gaTail3 a f g) (accept Params n)) =>
+            vdWithK Params (fun (y : Params) => Path Height (pmT y) (adT a)) (htLe bMin (adBatch a)) smallBatch n (fun (bf : Path (Sum Unit Unit) (htLe bMin (adBatch a)) (inr unit)) => accept Params (gaNew a f g bf))
+              (fun (bf : Path (Sum Unit Unit) (htLe bMin (adBatch a)) (inr unit)) (z3 : Path (Verdict Params) (accept Params (gaNew a f g bf)) (accept Params n)) => sym (cong (fun (y : Params) => pmT y) (vdAcc Params (gaNew a f g bf) n z3)))
+              z2)
           z1)
       (vdInvV Params (ctCheck (pmMembers p) (pmT p) (smAmend (adRoot a) h) c) badCert (gaTail a) n z)
 law def govG1p : (p : Params) -> (a : Amendment) -> (c : Certificate) -> (h : Height) -> (n : Params) -> Path (Verdict Params) (govAmend p a c h) (accept Params n) -> Path PoolSet (pmPools n) (psDrop (adPools a) (adClose a)) :=
   fun (p : Params) (a : Amendment) (c : Certificate) (h : Height) (n : Params) (z : Path (Verdict Params) (govAmend p a c h) (accept Params n)) =>
     vdWithK Params (fun (y : Params) => Path PoolSet (pmPools y) (psDrop (adPools a) (adClose a))) (htLe tMin (adT a)) belowTMin n (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) => gaTail2 a f)
       (fun (f : Path (Sum Unit Unit) (htLe tMin (adT a)) (inr unit)) (z1 : Path (Verdict Params) (gaTail2 a f) (accept Params n)) =>
-        vdWithK Params (fun (y : Params) => Path PoolSet (pmPools y) (psDrop (adPools a) (adClose a))) (pcIn (adPrices a)) badPrice n (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => accept Params (gaNew a f g))
-          (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) (z2 : Path (Verdict Params) (accept Params (gaNew a f g)) (accept Params n)) => sym (cong (fun (y : Params) => pmPools y) (vdAcc Params (gaNew a f g) n z2)))
+        vdWithK Params (fun (y : Params) => Path PoolSet (pmPools y) (psDrop (adPools a) (adClose a))) (pcIn (adPrices a)) badPrice n (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) => gaTail3 a f g)
+          (fun (g : Path (Sum Unit Unit) (pcIn (adPrices a)) (inr unit)) (z2 : Path (Verdict Params) (gaTail3 a f g) (accept Params n)) =>
+            vdWithK Params (fun (y : Params) => Path PoolSet (pmPools y) (psDrop (adPools a) (adClose a))) (htLe bMin (adBatch a)) smallBatch n (fun (bf : Path (Sum Unit Unit) (htLe bMin (adBatch a)) (inr unit)) => accept Params (gaNew a f g bf))
+              (fun (bf : Path (Sum Unit Unit) (htLe bMin (adBatch a)) (inr unit)) (z3 : Path (Verdict Params) (accept Params (gaNew a f g bf)) (accept Params n)) => sym (cong (fun (y : Params) => pmPools y) (vdAcc Params (gaNew a f g bf) n z3)))
+              z2)
           z1)
       (vdInvV Params (ctCheck (pmMembers p) (pmT p) (smAmend (adRoot a) h) c) badCert (gaTail a) n z)
 -- G2: at a height h <= ssAt s (the last amendment height) the Params in
@@ -2326,7 +2339,7 @@ law def govG3 : (p : Params) -> Path (Sum Unit Unit) (htLe tMin (pmT p)) (inr un
 family Kept := keptOf (kpPools : Pools) (kpMoves : Moves) (kpNf : NfSet) (kpHold : Holdings)
 def gsKept : GovState -> Kept := fun (s : GovState) => keptOf (ssPools s) (ssMoves s) (ssNf s) (ssHold s)
 def adKeep : Amendment -> Amendment :=
-  fun (a : Amendment) => amendmentOf (adMembers a) (adT a) (adPools a) (adDepths a) (adDelay a) (adPrices a) (adKey a) clNil (adRoot a)
+  fun (a : Amendment) => amendmentOf (adMembers a) (adT a) (adPools a) (adDepths a) (adDelay a) (adPrices a) (adKey a) (adBatch a) clNil (adRoot a)
 law def govG5 : (s : GovState) -> (a : Amendment) -> (c : Certificate) -> (h : Height) -> (x : GovState) -> Path (Verdict GovState) (gsAmend s (adKeep a) c h) (accept GovState x) -> Path Kept (gsKept x) (gsKept s) :=
   fun (s : GovState) (a : Amendment) (c : Certificate) (h : Height) (x : GovState) (z : Path (Verdict GovState) (gsAmend s (adKeep a) c h) (accept GovState x)) =>
     vdBindInv Params GovState (fun (v : Verdict Params) => Path Kept (gsKept x) (gsKept s))
@@ -2427,11 +2440,45 @@ def sealMoveStep : SealMove -> Sealed Amount -> Sealed Amount -> SealMove :=
       (sealSel acc (slmQuoted m) (seal Amount (amountOf 1)))
       (sealSel acc (slmOut m) out)
       (slmDue m) (slmAt m) (slmDueOk m)
-family SealOutcome := sealOutcomeOf (sloMove : Move) (sloAccepted : Sum Unit Unit) (sloRelease : Option Release)
 family AssetFlow := assetFlowOf (safSrcDomain : Domain) (safSrcToken : Token) (safSrcIn : Amount) (safDstDomain : Domain) (safDstToken : Token) (safDstOut : Amount)
-family SealSettle := sealSettleOf (slsAt : Height) (slsSrc : SealPool) (slsDst : SealPool) (slsFlow : AssetFlow) (slsOutcome : SealOutcome)
--- The output digest commits to the public outcome and the actual release amount.
--- A refused move has no release, so its canonical amount is zero.
+-- Batch settlement carriers (S23, Q-S23-1 (a), Q-S23-4 (a), closes OI-41).
+family SealMoves := smNil | smCons (smHead : SealMove) (smTail : SealMoves)
+family Batch := batchOf (btAt : Height) (btMoves : SealMoves)
+family BatchOutcome := batchOutcomeOf (boMove : Move) (boAccepted : Sum Unit Unit)
+family BatchOutcomes := boNil | boCons (boHead : BatchOutcome) (boTail : BatchOutcomes)
+-- Public record of a settled batch: height, the two SealPool values, one net
+-- AssetFlow, the move outcomes, and the separate Releases list.
+-- At S23 bsReleases stays in batch order and rlRel sets rlTo = atTo, while
+-- bsOutcomes holds each move's Attestation and each accepted mvQuoted out.
+-- Recipient, order and amount still link deposits to releases (OI-43).
+family BatchSettle := batchSettleOf (bsAt : Height) (bsSrc : SealPool) (bsDst : SealPool) (bsFlow : AssetFlow) (bsOutcomes : BatchOutcomes) (bsReleases : Releases)
+family BatchAcc := batchAccOf (baSrcIn : Amount) (baDstOut : Amount) (baOutcomes : BatchOutcomes) (baReleases : Releases)
+def amAddV : Amount -> Amount -> Verdict Amount :=
+  fun (a : Amount) (b : Amount) => option (reject Amount overCap) (fun (n : Amount) => accept Amount n) (amAdd a b)
+def smLen : SealMoves -> Height :=
+  fun (ms : SealMoves) =>
+    elim (fun (u : SealMoves) => Height) (heightOf 0)
+      (fun (m : SealMove) (r : SealMoves) (ih : Height) => htInc ih) ms
+def boLen : BatchOutcomes -> Height :=
+  fun (os : BatchOutcomes) =>
+    elim (fun (u : BatchOutcomes) => Height) (heightOf 0)
+      (fun (x : BatchOutcome) (r : BatchOutcomes) (ih : Height) => htInc ih) os
+def boSrcSum : BatchOutcomes -> Verdict Amount :=
+  fun (os : BatchOutcomes) =>
+    elim (fun (u : BatchOutcomes) => Verdict Amount) (accept Amount (amountOf 0))
+      (fun (x : BatchOutcome) (r : BatchOutcomes) (ih : Verdict Amount) =>
+        vdBind Amount Amount ih
+          (fun (s : Amount) =>
+            elim (fun (k : Sum Unit Unit) => Verdict Amount)
+              (fun (u : Unit) => accept Amount s)
+              (fun (u : Unit) => amAddV s (atAmount (mvAtt (boMove x))))
+              (boAccepted x))) os
+def rlAmtSum : Releases -> Verdict Amount :=
+  fun (rs : Releases) =>
+    elim (fun (u : Releases) => Verdict Amount) (accept Amount (amountOf 0))
+      (fun (x : Release) (r : Releases) (ih : Verdict Amount) =>
+        vdBind Amount Amount ih (fun (s : Amount) => amAddV s (rlAmount x))) rs
+-- Single-move digests kept for domain/seal.lang (S14b2 seal.wasm).
 def dgSealOutput : Sum Unit Unit -> Amount -> Fe :=
   fun (ok : Sum Unit Unit) (out : Amount) => hsMsg (natFe 17) (dgSum ok) (dgAm out)
 def dgSealSettle : Height -> Attestation -> Fe -> Fe :=
@@ -2443,42 +2490,164 @@ def dgSealSettle : Height -> Attestation -> Fe -> Fe :=
       (dgCmt (atTo a)) (dgDm (atDstDomain a)))
       (dgTk (atDstToken a)) (dgAm (atFloor a)))
       (feToMont frMod o) feZero
+-- Batch settlement and output digests (S23 P1, tags 18 and 19): pack up to three
+-- 64-bit domain words losslessly into limbs 0..5 of one canonical Fr element
+-- (< 2^192 < r), convert once to Montgomery form, and hash with sealed hsMsg/dgStep.
+-- Read the high bit, then double the remaining input modulo 2^64. Shifting
+-- the bit into (hi, lo) takes 64 steps even for a maximum-size deposit.
+-- natFe would take one field addition per unit before the overflow check.
+-- Zero needs no shifts. The input-dependent count keeps the fold suspended
+-- while the settlement proofs range over unknown inputs.
+def batchLimbs : Nat -> Fe :=
+  fun (n : Nat) =>
+    fold
+      (fun (next : Amount -> Word -> Word -> Fe) (a : Amount) (lo hi : Word) =>
+        next (amAddMod a a)
+          (wOr (wShl lo 1w) (flagIf (natLe 9223372036854775808 (amountNat a)) 1w 0w))
+          (wOr (wShl hi 1w) (wShr lo 31w)))
+      (fun (a : Amount) (lo hi : Word) => fe lo hi 0w 0w 0w 0w 0w 0w)
+      (flagIf (natEq n 0) 0 64) (amountOf n) 0w 0w
+-- Supply fixed tags 18 and 19 as two words. This avoids repeating a 64-step
+-- conversion each time the checker unfolds settlement under a binder.
+def batchPack : Word -> Word -> Nat -> Nat -> Fe :=
+  fun (lo hi : Word) (b c : Nat) =>
+    (fun (rb rc : Fe) => feToMont frMod (fe lo hi (fe0 rb) (fe1 rb) (fe0 rc) (fe1 rc) 0w 0w))
+      (batchLimbs b) (batchLimbs c)
+def fePack3 : Nat -> Nat -> Nat -> Fe :=
+  fun (a : Nat) => (fun (ra : Fe) => batchPack (fe0 ra) (fe1 ra)) (batchLimbs a)
+def fePack2 : Nat -> Nat -> Fe := fun (a b : Nat) => fePack3 a b 0
+def dgSealMoves : SealMoves -> Fe :=
+  fun (ms : SealMoves) =>
+    elim (fun (u : SealMoves) => Fe) feZero
+      (fun (m : SealMove) (r : SealMoves) (ih : Fe) =>
+        (fun (a : Attestation) =>
+          dgStep
+            (dgStep ih
+              (fePack3 (domainNat (atDomain a)) (tokenNat (atToken a)) (domainNat (atDstDomain a)))
+              (fePack3 (tokenNat (atDstToken a)) (heightNat (atHeight a)) (heightNat (slmDue m))))
+            (fePack3 (nullifierNat (atNull a)) (amountNat (atAmount a)) (commitmentNat (atTo a)))
+            (fePack2 (amountNat (atFloor a)) (heightNat (slmAt m))))
+          (slmAtt m)) ms
+def dgBatchSettle : SealPool -> SealPool -> Batch -> Fe -> Fe :=
+  fun (ps : SealPool) (pd : SealPool) (b : Batch) (o : Fe) =>
+    dgStep
+      (hsMsg
+        (batchPack 18w 0w (heightNat (btAt b)) (heightNat (smLen (btMoves b))))
+        (fePack2 (domainNat (slpDomain ps)) (tokenNat (slpToken ps)))
+        (fePack2 (domainNat (slpDomain pd)) (tokenNat (slpToken pd))))
+      (feToMont frMod (dgSealMoves (btMoves b)))
+      (feToMont frMod o)
+def batchMoveOut : Move -> Amount :=
+  fun (m : Move) =>
+    elim (fun (k : MoveState) => Amount) (amountOf 0) (fun (out : Amount) => out) (mvState m)
+def dgBatchOutcomes : BatchOutcomes -> Fe :=
+  fun (os : BatchOutcomes) =>
+    elim (fun (u : BatchOutcomes) => Fe) feZero
+      (fun (x : BatchOutcome) (r : BatchOutcomes) (ih : Fe) =>
+        dgStep ih
+          (fePack3 (nullifierNat (atNull (mvAtt (boMove x))))
+            (elim (fun (k : Sum Unit Unit) => Nat) (fun (u : Unit) => 0) (fun (u : Unit) => 1) (boAccepted x))
+            (amountNat (batchMoveOut (boMove x)))) feZero) os
+def dgReleases : Releases -> Fe :=
+  fun (rs : Releases) =>
+    elim (fun (u : Releases) => Fe) feZero
+      (fun (x : Release) (r : Releases) (ih : Fe) =>
+        dgStep ih (fePack2 (domainNat (rlDomain x)) (tokenNat (rlToken x)))
+          (fePack2 (amountNat (rlAmount x)) (commitmentNat (rlTo x)))) rs
+def dgBatchOutput : AssetFlow -> BatchOutcomes -> Releases -> Fe :=
+  fun (fl : AssetFlow) (os : BatchOutcomes) (rs : Releases) =>
+    dgStep
+      (hsMsg
+        (batchPack 19w 0w (domainNat (safSrcDomain fl)) (tokenNat (safSrcToken fl)))
+        (fePack3 (amountNat (safSrcIn fl)) (domainNat (safDstDomain fl)) (tokenNat (safDstToken fl)))
+        (feToMont frMod (batchLimbs (amountNat (safDstOut fl)))))
+      (feToMont frMod (dgBatchOutcomes os))
+      (feToMont frMod (dgReleases rs))
 def slpMatch : SealPool -> SealPool -> Attestation -> Sum Unit Unit :=
   fun (ps : SealPool) (pd : SealPool) (a : Attestation) =>
     sAnd (sAnd (dmEq (slpDomain ps) (atDomain a)) (tkEq (slpToken ps) (atToken a)))
       (sAnd (dmEq (slpDomain pd) (atDstDomain a)) (tkEq (slpToken pd) (atDstToken a)))
-def sealSettleVal : SealPool -> SealPool -> SealMove -> Sum Unit Unit -> Amount -> SealSettle :=
-  fun (ps : SealPool) (pd : SealPool) (m : SealMove) (ok : Sum Unit Unit) (out : Amount) =>
-    elim (fun (k : Sum Unit Unit) => SealSettle)
-      (fun (u : Unit) =>
-        sealSettleOf (slmAt m) ps pd
-          (assetFlowOf (slpDomain ps) (slpToken ps) (amountOf 0) (slpDomain pd) (slpToken pd) (amountOf 0))
-          (sealOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo none))
-      (fun (u : Unit) =>
-        sealSettleOf (slmAt m) ps pd
-          (assetFlowOf (slpDomain ps) (slpToken ps) (atAmount (slmAtt m)) (slpDomain pd) (slpToken pd) out)
-          (sealOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes (some (rlRel (slmAtt m) out))))
-      ok
-def sealGuard : Sum Unit Unit -> Reason -> (Unit -> Verdict SealSettle) -> Verdict SealSettle :=
-  fun (ok : Sum Unit Unit) (why : Reason) (next : Unit -> Verdict SealSettle) =>
-    elim (fun (k : Sum Unit Unit) => Verdict SealSettle)
-      (fun (u : Unit) => reject SealSettle why) (fun (u : Unit) => next unit) ok
-def sealReleaseAmount : Sum Unit Unit -> (Unit -> Amount) -> Amount :=
-  fun (ok : Sum Unit Unit) (out : Unit -> Amount) =>
-    elim (fun (k : Sum Unit Unit) => Amount) (fun (u : Unit) => amountOf 0) out ok
-def sealSettleFinish : Fe -> SealPool -> SealPool -> SealMove -> Sum Unit Unit -> (Unit -> Amount) -> Verdict SealSettle :=
-  fun (o : Fe) (ps : SealPool) (pd : SealPool) (m : SealMove) (ok : Sum Unit Unit) (releaseAmount : Unit -> Amount) =>
-    (fun (out : Amount) =>
-      vdCheck SealSettle (feEq o (dgSealOutput ok out)) badCert
-        (accept SealSettle (sealSettleVal ps pd m ok out)))
-      (sealReleaseAmount ok releaseAmount)
-def sealSettle : Params -> Height -> Fe -> Sigs -> SealPool -> SealPool -> SealMove -> Verdict SealSettle :=
-  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (m : SealMove) =>
-    sealGuard (mpcCert (pmMembers p) (pmT p) run (dgSealSettle (slmAt m) (slmAtt m) o) sigs) badCert
-      (fun (u : Unit) => sealGuard (slpMatch ps pd (slmAtt m)) badWitness
-        (fun (v : Unit) => sealSettleFinish o ps pd m
-          (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m))))
--- Laws of sealed select, OI-17 refund deadline, and sealed settlement
+def smAllMatch : SealPool -> SealPool -> SealMoves -> Sum Unit Unit :=
+  fun (ps : SealPool) (pd : SealPool) (ms : SealMoves) =>
+    elim (fun (u : SealMoves) => Sum Unit Unit) sYes
+      (fun (m : SealMove) (r : SealMoves) (ih : Sum Unit Unit) =>
+        sAnd (slpMatch ps pd (slmAtt m)) ih) ms
+def smAllDue : Height -> SealMoves -> Sum Unit Unit :=
+  fun (at : Height) (ms : SealMoves) =>
+    elim (fun (u : SealMoves) => Sum Unit Unit) sYes
+      (fun (m : SealMove) (r : SealMoves) (ih : Sum Unit Unit) =>
+        sAnd (htLe (slmAt m) at) (sAnd (slmDueTest (slmDue m) at) ih)) ms
+-- A move is identified by its one-time attestation nullifier (B4).
+-- Count it at most once, including when one of its outcomes is a refusal.
+def smDistinct : SealMoves -> Sum Unit Unit :=
+  fun (ms : SealMoves) =>
+    elim (fun (u : SealMoves) => NfSet -> Sum Unit Unit)
+      (fun (seen : NfSet) => sYes)
+      (fun (m : SealMove) (r : SealMoves) (ih : NfSet -> Sum Unit Unit) (seen : NfSet) =>
+        sAnd (atT2 seen (slmAtt m)) (ih (nfWith (atNull (slmAtt m)) seen))) ms nfNone
+def batchGuard : Sum Unit Unit -> Reason -> (Unit -> Verdict BatchSettle) -> Verdict BatchSettle :=
+  fun (ok : Sum Unit Unit) (why : Reason) (next : Unit -> Verdict BatchSettle) =>
+    elim (fun (k : Sum Unit Unit) => Verdict BatchSettle)
+      (fun (u : Unit) => reject BatchSettle why) (fun (u : Unit) => next unit) ok
+def batchMoveGuard : Batch -> (Unit -> Verdict BatchSettle) -> Verdict BatchSettle :=
+  fun (b : Batch) (next : Unit -> Verdict BatchSettle) =>
+    batchGuard (smAllDue (btAt b) (btMoves b)) stale
+      (fun (u : Unit) => batchGuard (smDistinct (btMoves b)) reused next)
+def batchSettleVal : Height -> SealPool -> SealPool -> BatchAcc -> BatchSettle :=
+  fun (at : Height) (ps : SealPool) (pd : SealPool) (acc : BatchAcc) =>
+    batchSettleOf at ps pd
+      (assetFlowOf (slpDomain ps) (slpToken ps) (baSrcIn acc) (slpDomain pd) (slpToken pd) (baDstOut acc))
+      (baOutcomes acc) (baReleases acc)
+def batchSettleFinishWith : (BatchSettle -> Sum Unit Unit) -> Height -> SealPool -> SealPool -> Verdict BatchAcc -> Verdict BatchSettle :=
+  fun (chk : BatchSettle -> Sum Unit Unit) (at : Height) (ps : SealPool) (pd : SealPool) (v : Verdict BatchAcc) =>
+    vdBind BatchAcc BatchSettle v
+      (fun (acc : BatchAcc) =>
+        (fun (res : BatchSettle) => vdCheck BatchSettle (chk res) badCert (accept BatchSettle res))
+          (batchSettleVal at ps pd acc))
+def batchSettleFinish : Height -> Fe -> SealPool -> SealPool -> Verdict BatchAcc -> Verdict BatchSettle :=
+  fun (at : Height) (o : Fe) (ps : SealPool) (pd : SealPool) (v : Verdict BatchAcc) =>
+    batchSettleFinishWith (fun (res : BatchSettle) => feEq o (dgBatchOutput (bsFlow res) (bsOutcomes res) (bsReleases res))) at ps pd v
+def batchMinOk : Height -> Sum Unit Unit :=
+  fun (n : Height) => flagSum (natLe (heightNat bMin) (heightNat n))
+-- batchSettle (Q-S23-1 (a), Q-S23-6 (a)): the sole non-law def that calls
+-- open. Checks the batch size floor first (reject smallBatch), then one
+-- committee certificate (badCert), then pool match (badWitness), the window
+-- slmAt <= btAt < slmDue (stale) and distinct nullifiers (reused). The
+-- inline fold returns overCap on flow-sum overflow (P3).
+def batchSettle : Params -> Height -> Fe -> Sigs -> SealPool -> SealPool -> Batch -> Verdict BatchSettle :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) =>
+    batchGuard (sAnd (batchMinOk (smLen (btMoves b))) (htLe (pmBatch p) (smLen (btMoves b)))) smallBatch
+      (fun (u0 : Unit) =>
+        batchGuard (mpcCert (pmMembers p) (pmT p) run (dgBatchSettle ps pd b o) sigs) badCert
+          (fun (u1 : Unit) =>
+            batchGuard (smAllMatch ps pd (btMoves b)) badWitness
+              (fun (u2 : Unit) =>
+                batchMoveGuard b
+                  (fun (u3 : Unit) =>
+                    batchSettleFinish (btAt b) o ps pd
+                      (elim (fun (ms : SealMoves) => Verdict BatchAcc)
+                        (accept BatchAcc (batchAccOf (amountOf 0) (amountOf 0) boNil rlNil))
+                        (fun (m : SealMove) (r : SealMoves) (ih : Verdict BatchAcc) =>
+                          vdBind BatchAcc BatchAcc ih
+                            (fun (acc : BatchAcc) =>
+                              elim (fun (k : Sum Unit Unit) => Verdict BatchAcc)
+                                (fun (u : Unit) =>
+                                  accept BatchAcc (batchAccOf (baSrcIn acc) (baDstOut acc)
+                                    (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes acc))
+                                    (baReleases acc)))
+                                (fun (u : Unit) =>
+                                  (fun (out : Amount) =>
+                                    vdBind Amount BatchAcc (amAddV (baSrcIn acc) (atAmount (slmAtt m)))
+                                      (fun (ns : Amount) =>
+                                        vdBind Amount BatchAcc (amAddV (baDstOut acc) out)
+                                          (fun (nd : Amount) =>
+                                            accept BatchAcc (batchAccOf ns nd
+                                              (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes acc))
+                                              (rlCons (rlRel (slmAtt m) out) (baReleases acc))))))
+                                    (open Amount (slmOut m)))
+                                (amBit (open Amount (slmQuoted m)))))
+                        (btMoves b))))))
+-- Laws of sealed select, OI-17 refund deadline, and batch settlement
 -- (plain Path defs so domain_law_defs stays at 69 per Q-S14b-2 (a)).
 def sCode : Sum Unit Unit -> Type 0 :=
   fun (s : Sum Unit Unit) => elim (fun (t : Sum Unit Unit) => Type 0) (fun (u : Unit) => Unit) (fun (u : Unit) => Empty) s
@@ -2490,6 +2659,18 @@ def sNotYes : (x : Sum Unit Unit) -> Path (Sum Unit Unit) (sNot x) (inr unit) ->
       (fun (u : Unit) => elim (fun (t : Unit) => Path (Sum Unit Unit) (sNot (inl t)) (inr unit) -> Path (Sum Unit Unit) (inl t) (inl unit)) (fun (h : Path (Sum Unit Unit) (inr unit) (inr unit)) => refl) u)
       (fun (u : Unit) (h : Path (Sum Unit Unit) (inl unit) (inr unit)) => emptyElim (Path (Sum Unit Unit) (inr u) (inl unit)) (sNoConf h))
       x
+def sAndNoR : (a : Sum Unit Unit) -> (b : Sum Unit Unit) -> Path (Sum Unit Unit) b (inl unit) -> Path (Sum Unit Unit) (sAnd a b) (inl unit) :=
+  fun (a : Sum Unit Unit) (b : Sum Unit Unit) =>
+    elim (fun (k : Sum Unit Unit) => Path (Sum Unit Unit) b (inl unit) -> Path (Sum Unit Unit) (sAnd k b) (inl unit))
+      (fun (u : Unit) (h : Path (Sum Unit Unit) b (inl unit)) => refl)
+      (fun (u : Unit) (h : Path (Sum Unit Unit) b (inl unit)) => h)
+      a
+def sAndInvR : (a : Sum Unit Unit) -> (b : Sum Unit Unit) -> Path (Sum Unit Unit) (sAnd a b) (inr unit) -> Path (Sum Unit Unit) b (inr unit) :=
+  fun (a : Sum Unit Unit) (b : Sum Unit Unit) =>
+    elim (fun (k : Sum Unit Unit) => Path (Sum Unit Unit) (sAnd k b) (inr unit) -> Path (Sum Unit Unit) b (inr unit))
+      (fun (u : Unit) (h : Path (Sum Unit Unit) (inl unit) (inr unit)) => emptyElim (Path (Sum Unit Unit) b (inr unit)) (sNoConf h))
+      (fun (u : Unit) (h : Path (Sum Unit Unit) b (inr unit)) => h)
+      a
 def sealDueNoRefund : (m : SealMove) -> Path (Verdict MoveEnd) (refund (moveOf (slmAtt m) mvAttested (slmDue m)) (slmAt m)) (reject MoveEnd notDue) :=
   fun (m : SealMove) =>
     vdBad MoveEnd (htLe (slmDue m) (slmAt m)) notDue (accept MoveEnd (refunded (rfRel (slmAtt m))))
@@ -2530,61 +2711,403 @@ def sealMoveRej : (m : SealMove) -> (out : Sealed Amount) -> Path SealMove (seal
           (cong (fun (x : Sealed Amount) => sealMoveOf att x (sealSel (seal Amount (amountOf 0)) o out) due at ok) (sealSel0 q (seal Amount (amountOf 1))))
           (cong (fun (y : Sealed Amount) => sealMoveOf att q y due at ok) (sealSel0 o out)))
       m
-def sealGuardEq : (ok : Sum Unit Unit) -> (why : Reason) -> (next : Unit -> Verdict SealSettle) -> Path (Verdict SealSettle) (vdCheck SealSettle ok why (next unit)) (sealGuard ok why next) :=
-  fun (ok : Sum Unit Unit) (why : Reason) (next : Unit -> Verdict SealSettle) =>
-    elim (fun (k : Sum Unit Unit) => Path (Verdict SealSettle) (vdCheck SealSettle k why (next unit)) (sealGuard k why next))
+def batchFloor : (p : Params) -> Path (Sum Unit Unit) (htLe bMin (pmBatch p)) (inr unit) :=
+  fun (p : Params) => pmBatchFloor p
+def batchGuardEq : (ok : Sum Unit Unit) -> (why : Reason) -> (next : Unit -> Verdict BatchSettle) -> Path (Verdict BatchSettle) (vdCheck BatchSettle ok why (next unit)) (batchGuard ok why next) :=
+  fun (ok : Sum Unit Unit) (why : Reason) (next : Unit -> Verdict BatchSettle) =>
+    elim (fun (k : Sum Unit Unit) => Path (Verdict BatchSettle) (vdCheck BatchSettle k why (next unit)) (batchGuard k why next))
       (fun (u : Unit) => refl) (fun (u : Unit) => refl) ok
-def sealGuardAccept : (ok : Sum Unit Unit) -> (why : Reason) -> (next : Unit -> Verdict SealSettle) -> (r : SealSettle) -> Path (Verdict SealSettle) (sealGuard ok why next) (accept SealSettle r) -> Path (Verdict SealSettle) (next unit) (accept SealSettle r) :=
-  fun (ok : Sum Unit Unit) (why : Reason) (next : Unit -> Verdict SealSettle) (r : SealSettle) (h : Path (Verdict SealSettle) (sealGuard ok why next) (accept SealSettle r)) =>
-    vdInvV SealSettle ok why (next unit) r
-      (trans (Verdict SealSettle) (vdCheck SealSettle ok why (next unit)) (sealGuard ok why next) (accept SealSettle r)
-        (sealGuardEq ok why next) h)
-def sealSettleCert : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (m : SealMove) -> (r : SealSettle) -> Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r) -> Path (Sum Unit Unit) (mpcCert (pmMembers p) (pmT p) run (dgSealSettle (slmAt m) (slmAtt m) o) sigs) (inr unit) :=
-  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (m : SealMove) (r : SealSettle) (h : Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r)) =>
-    (fun (ok : Sum Unit Unit) (next : Unit -> Verdict SealSettle) (hp : Path (Verdict SealSettle) (sealGuard ok badCert next) (accept SealSettle r)) =>
-      vdInvF SealSettle ok badCert (next unit) r
-        (trans (Verdict SealSettle) (vdCheck SealSettle ok badCert (next unit)) (sealGuard ok badCert next) (accept SealSettle r)
-          (sealGuardEq ok badCert next) hp))
-      (mpcCert (pmMembers p) (pmT p) run (dgSealSettle (slmAt m) (slmAtt m) o) sigs)
-      (fun (u : Unit) => sealGuard (slpMatch ps pd (slmAtt m)) badWitness (fun (v : Unit) => sealSettleFinish o ps pd m (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m))))
+def batchGuardAccept : (ok : Sum Unit Unit) -> (why : Reason) -> (next : Unit -> Verdict BatchSettle) -> (r : BatchSettle) -> Path (Verdict BatchSettle) (batchGuard ok why next) (accept BatchSettle r) -> Path (Verdict BatchSettle) (next unit) (accept BatchSettle r) :=
+  fun (ok : Sum Unit Unit) (why : Reason) (next : Unit -> Verdict BatchSettle) (r : BatchSettle) (h : Path (Verdict BatchSettle) (batchGuard ok why next) (accept BatchSettle r)) =>
+    vdInvV BatchSettle ok why (next unit) r
+      (trans (Verdict BatchSettle) (vdCheck BatchSettle ok why (next unit)) (batchGuard ok why next) (accept BatchSettle r)
+        (batchGuardEq ok why next) h)
+def batchMoveGuardAccept : (b : Batch) -> (next : Unit -> Verdict BatchSettle) -> (r : BatchSettle) ->
+    Path (Verdict BatchSettle) (batchMoveGuard b next) (accept BatchSettle r) ->
+    Path (Verdict BatchSettle) (next unit) (accept BatchSettle r) :=
+  fun (b : Batch) (next : Unit -> Verdict BatchSettle) (r : BatchSettle)
+      (h : Path (Verdict BatchSettle) (batchMoveGuard b next) (accept BatchSettle r)) =>
+    batchGuardAccept (smDistinct (btMoves b)) reused next r
+      (batchGuardAccept (smAllDue (btAt b) (btMoves b)) stale
+        (fun (u : Unit) => batchGuard (smDistinct (btMoves b)) reused next) r h)
+def batchGuardInvF : (ok : Sum Unit Unit) -> (why : Reason) -> (next : Unit -> Verdict BatchSettle) -> (r : BatchSettle) -> Path (Verdict BatchSettle) (batchGuard ok why next) (accept BatchSettle r) -> Path (Sum Unit Unit) ok (inr unit) :=
+  fun (ok : Sum Unit Unit) (why : Reason) (next : Unit -> Verdict BatchSettle) (r : BatchSettle) (h : Path (Verdict BatchSettle) (batchGuard ok why next) (accept BatchSettle r)) =>
+    vdInvF BatchSettle ok why (next unit) r
+      (trans (Verdict BatchSettle) (vdCheck BatchSettle ok why (next unit)) (batchGuard ok why next) (accept BatchSettle r)
+        (batchGuardEq ok why next) h)
+def batchFinishElim : (chk : BatchSettle -> Sum Unit Unit) -> (at : Height) -> (ps : SealPool) -> (pd : SealPool) -> (Q : BatchSettle -> Type 0) -> (v : Verdict BatchAcc) -> (r : BatchSettle) -> ((acc : BatchAcc) -> Path (Verdict BatchAcc) v (accept BatchAcc acc) -> Path BatchSettle (batchSettleVal at ps pd acc) r -> Q r) -> Path (Verdict BatchSettle) (batchSettleFinishWith chk at ps pd v) (accept BatchSettle r) -> Q r :=
+  fun (chk : BatchSettle -> Sum Unit Unit) (at : Height) (ps : SealPool) (pd : SealPool) (Q : BatchSettle -> Type 0) (v : Verdict BatchAcc) (r : BatchSettle) (k : (acc : BatchAcc) -> Path (Verdict BatchAcc) v (accept BatchAcc acc) -> Path BatchSettle (batchSettleVal at ps pd acc) r -> Q r) (h : Path (Verdict BatchSettle) (batchSettleFinishWith chk at ps pd v) (accept BatchSettle r)) =>
+    vdBindInv BatchAcc BatchSettle
+      (fun (t : Verdict BatchAcc) => ((acc : BatchAcc) -> Path (Verdict BatchAcc) t (accept BatchAcc acc) -> Path BatchSettle (batchSettleVal at ps pd acc) r -> Q r) -> Q r)
+      (fun (acc : BatchAcc) =>
+        (fun (res : BatchSettle) => vdCheck BatchSettle (chk res) badCert (accept BatchSettle res))
+          (batchSettleVal at ps pd acc))
+      r
+      (fun (acc : BatchAcc)
+           (h1 : Path (Verdict BatchSettle) (vdCheck BatchSettle (chk (batchSettleVal at ps pd acc)) badCert (accept BatchSettle (batchSettleVal at ps pd acc))) (accept BatchSettle r))
+           (kk : (a : BatchAcc) -> Path (Verdict BatchAcc) (accept BatchAcc acc) (accept BatchAcc a) -> Path BatchSettle (batchSettleVal at ps pd a) r -> Q r) =>
+        kk acc refl (vdAcc BatchSettle (batchSettleVal at ps pd acc) r (vdInvV BatchSettle (chk (batchSettleVal at ps pd acc)) badCert (accept BatchSettle (batchSettleVal at ps pd acc)) r h1)))
+      v h k
+-- Pure step and fold forms for L3 (flow sums) and L5 (outcome count).
+-- Neither calls open or touches Sealed; batchSettle keeps its fold inline.
+def batchStepAcc : SealMove -> Sum Unit Unit -> Amount -> BatchAcc -> Verdict BatchAcc :=
+  fun (m : SealMove) (ok : Sum Unit Unit) (out : Amount) (a : BatchAcc) =>
+    elim (fun (k : Sum Unit Unit) => Verdict BatchAcc)
+      (fun (u : Unit) =>
+        accept BatchAcc (batchAccOf (baSrcIn a) (baDstOut a)
+          (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes a))
+          (baReleases a)))
+      (fun (u : Unit) =>
+        vdBind Amount BatchAcc (amAddV (baSrcIn a) (atAmount (slmAtt m)))
+          (fun (ns : Amount) =>
+            vdBind Amount BatchAcc (amAddV (baDstOut a) out)
+              (fun (nd : Amount) =>
+                accept BatchAcc (batchAccOf ns nd
+                  (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a))
+                  (rlCons (rlRel (slmAtt m) out) (baReleases a))))))
+      ok
+def batchStepPure : SealMove -> Sum Unit Unit -> Amount -> Verdict BatchAcc -> Verdict BatchAcc :=
+  fun (m : SealMove) (ok : Sum Unit Unit) (out : Amount) (prev : Verdict BatchAcc) =>
+    vdBind BatchAcc BatchAcc prev (batchStepAcc m ok out)
+def batchFoldPure : SealMoves -> (SealMove -> Sum Unit Unit) -> (SealMove -> Amount) -> Verdict BatchAcc :=
+  fun (ms : SealMoves) (f : SealMove -> Sum Unit Unit) (g : SealMove -> Amount) =>
+    elim (fun (u : SealMoves) => Verdict BatchAcc)
+      (accept BatchAcc (batchAccOf (amountOf 0) (amountOf 0) boNil rlNil))
+      (fun (m : SealMove) (r : SealMoves) (ih : Verdict BatchAcc) => batchStepPure m (f m) (g m) ih)
+      ms
+def batchStepSrcSum : (m : SealMove) -> (ok : Sum Unit Unit) -> (out : Amount) -> (prev : Verdict BatchAcc) ->
+    ((a : BatchAcc) -> Path (Verdict BatchAcc) prev (accept BatchAcc a) -> Path (Verdict Amount) (boSrcSum (baOutcomes a)) (accept Amount (baSrcIn a))) ->
+    (acc : BatchAcc) -> Path (Verdict BatchAcc) (batchStepPure m ok out prev) (accept BatchAcc acc) ->
+    Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)) :=
+  fun (m : SealMove) (ok : Sum Unit Unit) (out : Amount) (prev : Verdict BatchAcc)
+      (hprev : (a : BatchAcc) -> Path (Verdict BatchAcc) prev (accept BatchAcc a) -> Path (Verdict Amount) (boSrcSum (baOutcomes a)) (accept Amount (baSrcIn a)))
+      (acc : BatchAcc) (h : Path (Verdict BatchAcc) (batchStepPure m ok out prev) (accept BatchAcc acc)) =>
+    vdBindInv BatchAcc BatchAcc
+      (fun (v : Verdict BatchAcc) =>
+        ((a : BatchAcc) -> Path (Verdict BatchAcc) v (accept BatchAcc a) -> Path (Verdict Amount) (boSrcSum (baOutcomes a)) (accept Amount (baSrcIn a))) ->
+        Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)))
+      (batchStepAcc m ok out) acc
+      (fun (a : BatchAcc) (h1 : Path (Verdict BatchAcc) (batchStepAcc m ok out a) (accept BatchAcc acc))
+           (hp : (x : BatchAcc) -> Path (Verdict BatchAcc) (accept BatchAcc a) (accept BatchAcc x) -> Path (Verdict Amount) (boSrcSum (baOutcomes x)) (accept Amount (baSrcIn x))) =>
+        elim (fun (k : Sum Unit Unit) => Path (Verdict BatchAcc) (batchStepAcc m k out a) (accept BatchAcc acc) -> Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)))
+          (fun (u : Unit) (h2 : Path (Verdict BatchAcc) (accept BatchAcc (batchAccOf (baSrcIn a) (baDstOut a) (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes a)) (baReleases a))) (accept BatchAcc acc)) =>
+            (fun (eq : Path BatchAcc (batchAccOf (baSrcIn a) (baDstOut a) (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes a)) (baReleases a)) acc) =>
+              trans (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn a)) (accept Amount (baSrcIn acc))
+                (trans (Verdict Amount) (boSrcSum (baOutcomes acc)) (boSrcSum (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes a))) (accept Amount (baSrcIn a))
+                  (sym (cong (fun (y : BatchAcc) => boSrcSum (baOutcomes y)) eq))
+                  (cong (fun (w : Verdict Amount) => vdBind Amount Amount w (fun (s : Amount) => accept Amount s)) (hp a refl)))
+                (cong (fun (y : BatchAcc) => accept Amount (baSrcIn y)) eq))
+              (vdAcc BatchAcc (batchAccOf (baSrcIn a) (baDstOut a) (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes a)) (baReleases a)) acc h2))
+          (fun (u : Unit) (h2 : Path (Verdict BatchAcc) (batchStepAcc m (inr u) out a) (accept BatchAcc acc)) =>
+            vdBindInv Amount BatchAcc
+              (fun (vs : Verdict Amount) => Path (Verdict Amount) vs (amAddV (baSrcIn a) (atAmount (slmAtt m))) -> Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)))
+              (fun (ns : Amount) => vdBind Amount BatchAcc (amAddV (baDstOut a) out) (fun (nd : Amount) => accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a)))))
+              acc
+              (fun (ns : Amount) (h3 : Path (Verdict BatchAcc) (vdBind Amount BatchAcc (amAddV (baDstOut a) out) (fun (nd : Amount) => accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))))) (accept BatchAcc acc))
+                   (hs : Path (Verdict Amount) (accept Amount ns) (amAddV (baSrcIn a) (atAmount (slmAtt m)))) =>
+                vdBindInv Amount BatchAcc
+                  (fun (vd : Verdict Amount) => Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)))
+                  (fun (nd : Amount) => accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))))
+                  acc
+                  (fun (nd : Amount) (h4 : Path (Verdict BatchAcc) (accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a)))) (accept BatchAcc acc)) =>
+                    (fun (eq : Path BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))) acc) =>
+                      trans (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount ns) (accept Amount (baSrcIn acc))
+                        (trans (Verdict Amount) (boSrcSum (baOutcomes acc)) (amAddV (baSrcIn a) (atAmount (slmAtt m))) (accept Amount ns)
+                          (trans (Verdict Amount) (boSrcSum (baOutcomes acc)) (boSrcSum (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a))) (amAddV (baSrcIn a) (atAmount (slmAtt m)))
+                            (sym (cong (fun (y : BatchAcc) => boSrcSum (baOutcomes y)) eq))
+                            (cong (fun (w : Verdict Amount) => vdBind Amount Amount w (fun (s : Amount) => amAddV s (atAmount (slmAtt m)))) (hp a refl)))
+                          (sym hs))
+                        (cong (fun (y : BatchAcc) => accept Amount (baSrcIn y)) eq))
+                      (vdAcc BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))) acc h4))
+                  (amAddV (baDstOut a) out) h3)
+              (amAddV (baSrcIn a) (atAmount (slmAtt m))) h2 refl)
+          ok h1)
+      prev h hprev
+def batchStepDstSum : (m : SealMove) -> (ok : Sum Unit Unit) -> (out : Amount) -> (prev : Verdict BatchAcc) ->
+    ((a : BatchAcc) -> Path (Verdict BatchAcc) prev (accept BatchAcc a) -> Path (Verdict Amount) (rlAmtSum (baReleases a)) (accept Amount (baDstOut a))) ->
+    (acc : BatchAcc) -> Path (Verdict BatchAcc) (batchStepPure m ok out prev) (accept BatchAcc acc) ->
+    Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)) :=
+  fun (m : SealMove) (ok : Sum Unit Unit) (out : Amount) (prev : Verdict BatchAcc)
+      (hprev : (a : BatchAcc) -> Path (Verdict BatchAcc) prev (accept BatchAcc a) -> Path (Verdict Amount) (rlAmtSum (baReleases a)) (accept Amount (baDstOut a)))
+      (acc : BatchAcc) (h : Path (Verdict BatchAcc) (batchStepPure m ok out prev) (accept BatchAcc acc)) =>
+    vdBindInv BatchAcc BatchAcc
+      (fun (v : Verdict BatchAcc) =>
+        ((a : BatchAcc) -> Path (Verdict BatchAcc) v (accept BatchAcc a) -> Path (Verdict Amount) (rlAmtSum (baReleases a)) (accept Amount (baDstOut a))) ->
+        Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)))
+      (batchStepAcc m ok out) acc
+      (fun (a : BatchAcc) (h1 : Path (Verdict BatchAcc) (batchStepAcc m ok out a) (accept BatchAcc acc))
+           (hp : (x : BatchAcc) -> Path (Verdict BatchAcc) (accept BatchAcc a) (accept BatchAcc x) -> Path (Verdict Amount) (rlAmtSum (baReleases x)) (accept Amount (baDstOut x))) =>
+        elim (fun (k : Sum Unit Unit) => Path (Verdict BatchAcc) (batchStepAcc m k out a) (accept BatchAcc acc) -> Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)))
+          (fun (u : Unit) (h2 : Path (Verdict BatchAcc) (accept BatchAcc (batchAccOf (baSrcIn a) (baDstOut a) (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes a)) (baReleases a))) (accept BatchAcc acc)) =>
+            (fun (eq : Path BatchAcc (batchAccOf (baSrcIn a) (baDstOut a) (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes a)) (baReleases a)) acc) =>
+              trans (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut a)) (accept Amount (baDstOut acc))
+                (trans (Verdict Amount) (rlAmtSum (baReleases acc)) (rlAmtSum (baReleases a)) (accept Amount (baDstOut a))
+                  (sym (cong (fun (y : BatchAcc) => rlAmtSum (baReleases y)) eq))
+                  (hp a refl))
+                (cong (fun (y : BatchAcc) => accept Amount (baDstOut y)) eq))
+              (vdAcc BatchAcc (batchAccOf (baSrcIn a) (baDstOut a) (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes a)) (baReleases a)) acc h2))
+          (fun (u : Unit) (h2 : Path (Verdict BatchAcc) (batchStepAcc m (inr u) out a) (accept BatchAcc acc)) =>
+            vdBindInv Amount BatchAcc
+              (fun (vs : Verdict Amount) => Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)))
+              (fun (ns : Amount) => vdBind Amount BatchAcc (amAddV (baDstOut a) out) (fun (nd : Amount) => accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a)))))
+              acc
+              (fun (ns : Amount) (h3 : Path (Verdict BatchAcc) (vdBind Amount BatchAcc (amAddV (baDstOut a) out) (fun (nd : Amount) => accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))))) (accept BatchAcc acc)) =>
+                vdBindInv Amount BatchAcc
+                  (fun (vd : Verdict Amount) => Path (Verdict Amount) vd (amAddV (baDstOut a) out) -> Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)))
+                  (fun (nd : Amount) => accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))))
+                  acc
+                  (fun (nd : Amount) (h4 : Path (Verdict BatchAcc) (accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a)))) (accept BatchAcc acc))
+                       (hd : Path (Verdict Amount) (accept Amount nd) (amAddV (baDstOut a) out)) =>
+                    (fun (eq : Path BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))) acc) =>
+                      trans (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount nd) (accept Amount (baDstOut acc))
+                        (trans (Verdict Amount) (rlAmtSum (baReleases acc)) (amAddV (baDstOut a) out) (accept Amount nd)
+                          (trans (Verdict Amount) (rlAmtSum (baReleases acc)) (rlAmtSum (rlCons (rlRel (slmAtt m) out) (baReleases a))) (amAddV (baDstOut a) out)
+                            (sym (cong (fun (y : BatchAcc) => rlAmtSum (baReleases y)) eq))
+                            (cong (fun (w : Verdict Amount) => vdBind Amount Amount w (fun (s : Amount) => amAddV s out)) (hp a refl)))
+                          (sym hd))
+                        (cong (fun (y : BatchAcc) => accept Amount (baDstOut y)) eq))
+                      (vdAcc BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))) acc h4))
+                  (amAddV (baDstOut a) out) h3 refl)
+              (amAddV (baSrcIn a) (atAmount (slmAtt m))) h2)
+          ok h1)
+      prev h hprev
+def batchStepLen : (m : SealMove) -> (r : SealMoves) -> (ok : Sum Unit Unit) -> (out : Amount) -> (prev : Verdict BatchAcc) ->
+    ((a : BatchAcc) -> Path (Verdict BatchAcc) prev (accept BatchAcc a) -> Path Height (boLen (baOutcomes a)) (smLen r)) ->
+    (acc : BatchAcc) -> Path (Verdict BatchAcc) (batchStepPure m ok out prev) (accept BatchAcc acc) ->
+    Path Height (boLen (baOutcomes acc)) (htInc (smLen r)) :=
+  fun (m : SealMove) (r : SealMoves) (ok : Sum Unit Unit) (out : Amount) (prev : Verdict BatchAcc)
+      (hprev : (a : BatchAcc) -> Path (Verdict BatchAcc) prev (accept BatchAcc a) -> Path Height (boLen (baOutcomes a)) (smLen r))
+      (acc : BatchAcc) (h : Path (Verdict BatchAcc) (batchStepPure m ok out prev) (accept BatchAcc acc)) =>
+    vdBindInv BatchAcc BatchAcc
+      (fun (v : Verdict BatchAcc) =>
+        ((a : BatchAcc) -> Path (Verdict BatchAcc) v (accept BatchAcc a) -> Path Height (boLen (baOutcomes a)) (smLen r)) ->
+        Path Height (boLen (baOutcomes acc)) (htInc (smLen r)))
+      (batchStepAcc m ok out) acc
+      (fun (a : BatchAcc) (h1 : Path (Verdict BatchAcc) (batchStepAcc m ok out a) (accept BatchAcc acc))
+           (hp : (x : BatchAcc) -> Path (Verdict BatchAcc) (accept BatchAcc a) (accept BatchAcc x) -> Path Height (boLen (baOutcomes x)) (smLen r)) =>
+        elim (fun (k : Sum Unit Unit) => Path (Verdict BatchAcc) (batchStepAcc m k out a) (accept BatchAcc acc) -> Path Height (boLen (baOutcomes acc)) (htInc (smLen r)))
+          (fun (u : Unit) (h2 : Path (Verdict BatchAcc) (accept BatchAcc (batchAccOf (baSrcIn a) (baDstOut a) (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes a)) (baReleases a))) (accept BatchAcc acc)) =>
+            trans Height (boLen (baOutcomes acc)) (htInc (boLen (baOutcomes a))) (htInc (smLen r))
+              (sym (cong (fun (y : BatchAcc) => boLen (baOutcomes y)) (vdAcc BatchAcc (batchAccOf (baSrcIn a) (baDstOut a) (boCons (batchOutcomeOf (moveOf (slmAtt m) mvAttested (slmDue m)) sNo) (baOutcomes a)) (baReleases a)) acc h2)))
+              (cong htInc (hp a refl)))
+          (fun (u : Unit) (h2 : Path (Verdict BatchAcc) (batchStepAcc m (inr u) out a) (accept BatchAcc acc)) =>
+            vdBindInv Amount BatchAcc
+              (fun (vs : Verdict Amount) => Path Height (boLen (baOutcomes acc)) (htInc (smLen r)))
+              (fun (ns : Amount) => vdBind Amount BatchAcc (amAddV (baDstOut a) out) (fun (nd : Amount) => accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a)))))
+              acc
+              (fun (ns : Amount) (h3 : Path (Verdict BatchAcc) (vdBind Amount BatchAcc (amAddV (baDstOut a) out) (fun (nd : Amount) => accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))))) (accept BatchAcc acc)) =>
+                vdBindInv Amount BatchAcc
+                  (fun (vd : Verdict Amount) => Path Height (boLen (baOutcomes acc)) (htInc (smLen r)))
+                  (fun (nd : Amount) => accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))))
+                  acc
+                  (fun (nd : Amount) (h4 : Path (Verdict BatchAcc) (accept BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a)))) (accept BatchAcc acc)) =>
+                    trans Height (boLen (baOutcomes acc)) (htInc (boLen (baOutcomes a))) (htInc (smLen r))
+                      (sym (cong (fun (y : BatchAcc) => boLen (baOutcomes y)) (vdAcc BatchAcc (batchAccOf ns nd (boCons (batchOutcomeOf (moveOf (slmAtt m) (mvQuoted out) (slmDue m)) sYes) (baOutcomes a)) (rlCons (rlRel (slmAtt m) out) (baReleases a))) acc h4)))
+                      (cong htInc (hp a refl)))
+                  (amAddV (baDstOut a) out) h3)
+              (amAddV (baSrcIn a) (atAmount (slmAtt m))) h2)
+          ok h1)
+      prev h hprev
+def batchFoldSrcSum : (ms : SealMoves) -> (f : SealMove -> Sum Unit Unit) -> (g : SealMove -> Amount) -> (acc : BatchAcc) -> Path (Verdict BatchAcc) (batchFoldPure ms f g) (accept BatchAcc acc) -> Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)) :=
+  fun (ms : SealMoves) (f : SealMove -> Sum Unit Unit) (g : SealMove -> Amount) =>
+    elim (fun (xs : SealMoves) => (acc : BatchAcc) -> Path (Verdict BatchAcc) (batchFoldPure xs f g) (accept BatchAcc acc) -> Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)))
+      (fun (acc : BatchAcc) (h : Path (Verdict BatchAcc) (accept BatchAcc (batchAccOf (amountOf 0) (amountOf 0) boNil rlNil)) (accept BatchAcc acc)) =>
+        (fun (eq : Path BatchAcc (batchAccOf (amountOf 0) (amountOf 0) boNil rlNil) acc) =>
+          trans (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (amountOf 0)) (accept Amount (baSrcIn acc))
+            (sym (cong (fun (y : BatchAcc) => boSrcSum (baOutcomes y)) eq))
+            (cong (fun (y : BatchAcc) => accept Amount (baSrcIn y)) eq))
+          (vdAcc BatchAcc (batchAccOf (amountOf 0) (amountOf 0) boNil rlNil) acc h))
+      (fun (m : SealMove) (r : SealMoves) (ih : (a : BatchAcc) -> Path (Verdict BatchAcc) (batchFoldPure r f g) (accept BatchAcc a) -> Path (Verdict Amount) (boSrcSum (baOutcomes a)) (accept Amount (baSrcIn a))) (acc : BatchAcc) =>
+        batchStepSrcSum m (f m) (g m) (batchFoldPure r f g) ih acc)
+      ms
+def batchFoldDstSum : (ms : SealMoves) -> (f : SealMove -> Sum Unit Unit) -> (g : SealMove -> Amount) -> (acc : BatchAcc) -> Path (Verdict BatchAcc) (batchFoldPure ms f g) (accept BatchAcc acc) -> Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)) :=
+  fun (ms : SealMoves) (f : SealMove -> Sum Unit Unit) (g : SealMove -> Amount) =>
+    elim (fun (xs : SealMoves) => (acc : BatchAcc) -> Path (Verdict BatchAcc) (batchFoldPure xs f g) (accept BatchAcc acc) -> Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)))
+      (fun (acc : BatchAcc) (h : Path (Verdict BatchAcc) (accept BatchAcc (batchAccOf (amountOf 0) (amountOf 0) boNil rlNil)) (accept BatchAcc acc)) =>
+        (fun (eq : Path BatchAcc (batchAccOf (amountOf 0) (amountOf 0) boNil rlNil) acc) =>
+          trans (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (amountOf 0)) (accept Amount (baDstOut acc))
+            (sym (cong (fun (y : BatchAcc) => rlAmtSum (baReleases y)) eq))
+            (cong (fun (y : BatchAcc) => accept Amount (baDstOut y)) eq))
+          (vdAcc BatchAcc (batchAccOf (amountOf 0) (amountOf 0) boNil rlNil) acc h))
+      (fun (m : SealMove) (r : SealMoves) (ih : (a : BatchAcc) -> Path (Verdict BatchAcc) (batchFoldPure r f g) (accept BatchAcc a) -> Path (Verdict Amount) (rlAmtSum (baReleases a)) (accept Amount (baDstOut a))) (acc : BatchAcc) =>
+        batchStepDstSum m (f m) (g m) (batchFoldPure r f g) ih acc)
+      ms
+def batchFoldLen : (ms : SealMoves) -> (f : SealMove -> Sum Unit Unit) -> (g : SealMove -> Amount) -> (acc : BatchAcc) -> Path (Verdict BatchAcc) (batchFoldPure ms f g) (accept BatchAcc acc) -> Path Height (boLen (baOutcomes acc)) (smLen ms) :=
+  fun (ms : SealMoves) (f : SealMove -> Sum Unit Unit) (g : SealMove -> Amount) =>
+    elim (fun (xs : SealMoves) => (acc : BatchAcc) -> Path (Verdict BatchAcc) (batchFoldPure xs f g) (accept BatchAcc acc) -> Path Height (boLen (baOutcomes acc)) (smLen xs))
+      (fun (acc : BatchAcc) (h : Path (Verdict BatchAcc) (accept BatchAcc (batchAccOf (amountOf 0) (amountOf 0) boNil rlNil)) (accept BatchAcc acc)) =>
+        sym (cong (fun (y : BatchAcc) => boLen (baOutcomes y)) (vdAcc BatchAcc (batchAccOf (amountOf 0) (amountOf 0) boNil rlNil) acc h)))
+      (fun (m : SealMove) (r : SealMoves) (ih : (a : BatchAcc) -> Path (Verdict BatchAcc) (batchFoldPure r f g) (accept BatchAcc a) -> Path Height (boLen (baOutcomes a)) (smLen r)) (acc : BatchAcc) =>
+        batchStepLen m r (f m) (g m) (batchFoldPure r f g) ih acc)
+      ms
+-- L1: a batch below pmBatch p gives reject BatchSettle smallBatch.
+def batchSettleSmall : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (b : Batch) -> Path (Sum Unit Unit) (htLe (pmBatch p) (smLen (btMoves b))) (inl unit) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (reject BatchSettle smallBatch) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) (h : Path (Sum Unit Unit) (htLe (pmBatch p) (smLen (btMoves b))) (inl unit)) =>
+    cong
+      (fun (k : Sum Unit Unit) =>
+        batchGuard k smallBatch
+          (fun (u0 : Unit) =>
+            batchGuard (mpcCert (pmMembers p) (pmT p) run (dgBatchSettle ps pd b o) sigs) badCert
+              (fun (u1 : Unit) =>
+                batchGuard (smAllMatch ps pd (btMoves b)) badWitness
+                  (fun (u2 : Unit) =>
+                    batchMoveGuard b
+                      (fun (u3 : Unit) =>
+                        batchSettleFinish (btAt b) o ps pd
+                          (batchFoldPure (btMoves b) (fun (m : SealMove) => amBit (open Amount (slmQuoted m))) (fun (m : SealMove) => open Amount (slmOut m))))))))
+      (sAndNoR (batchMinOk (smLen (btMoves b))) (htLe (pmBatch p) (smLen (btMoves b))) h)
+-- L2: for every Params, a batch of one move (or zero moves) is rejected with smallBatch.
+def batchSettleOne : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (at : Height) -> (m : SealMove) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd (batchOf at (smCons m smNil))) (reject BatchSettle smallBatch) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (at : Height) (m : SealMove) => refl
+def batchSettleZero : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (at : Height) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd (batchOf at smNil)) (reject BatchSettle smallBatch) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (at : Height) => refl
+-- Guard inversions of an accepted batchSettle (size, certificate).
+def batchSettleSize : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (b : Batch) -> (r : BatchSettle) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r) -> Path (Sum Unit Unit) (htLe (pmBatch p) (smLen (btMoves b))) (inr unit) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) (r : BatchSettle) (h : Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r)) =>
+    sAndInvR (batchMinOk (smLen (btMoves b))) (htLe (pmBatch p) (smLen (btMoves b)))
+      (batchGuardInvF (sAnd (batchMinOk (smLen (btMoves b))) (htLe (pmBatch p) (smLen (btMoves b)))) smallBatch
+        (fun (u0 : Unit) =>
+          batchGuard (mpcCert (pmMembers p) (pmT p) run (dgBatchSettle ps pd b o) sigs) badCert
+            (fun (u1 : Unit) =>
+              batchGuard (smAllMatch ps pd (btMoves b)) badWitness
+                (fun (u2 : Unit) =>
+                  batchMoveGuard b
+                    (fun (u3 : Unit) =>
+                      batchSettleFinish (btAt b) o ps pd
+                        (batchFoldPure (btMoves b) (fun (m : SealMove) => amBit (open Amount (slmQuoted m))) (fun (m : SealMove) => open Amount (slmOut m)))))))
+        r h)
+def batchSettleCert : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (b : Batch) -> (r : BatchSettle) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r) -> Path (Sum Unit Unit) (mpcCert (pmMembers p) (pmT p) run (dgBatchSettle ps pd b o) sigs) (inr unit) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) (r : BatchSettle) (h : Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r)) =>
+    (fun (tail : Unit -> Verdict BatchSettle)
+         (hp : Path (Verdict BatchSettle)
+           (batchGuard (sAnd (batchMinOk (smLen (btMoves b))) (htLe (pmBatch p) (smLen (btMoves b)))) smallBatch
+             (fun (u0 : Unit) => batchGuard (mpcCert (pmMembers p) (pmT p) run (dgBatchSettle ps pd b o) sigs) badCert tail))
+           (accept BatchSettle r)) =>
+      batchGuardInvF (mpcCert (pmMembers p) (pmT p) run (dgBatchSettle ps pd b o) sigs) badCert tail r
+        (batchGuardAccept (sAnd (batchMinOk (smLen (btMoves b))) (htLe (pmBatch p) (smLen (btMoves b)))) smallBatch
+          (fun (u0 : Unit) => batchGuard (mpcCert (pmMembers p) (pmT p) run (dgBatchSettle ps pd b o) sigs) badCert tail) r hp))
+      (fun (u1 : Unit) =>
+        batchGuard (smAllMatch ps pd (btMoves b)) badWitness
+          (fun (u2 : Unit) =>
+            batchMoveGuard b
+              (fun (u3 : Unit) =>
+                batchSettleFinish (btAt b) o ps pd
+                  (batchFoldPure (btMoves b) (fun (m : SealMove) => amBit (open Amount (slmQuoted m))) (fun (m : SealMove) => open Amount (slmOut m))))))
       h
-def sealSettleAccepted : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (m : SealMove) -> (r : SealSettle) -> Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r) -> Path SealSettle (sealSettleVal ps pd m (amBit (open Amount (slmQuoted m))) (sealReleaseAmount (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m)))) r :=
-  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (m : SealMove) (r : SealSettle) (h : Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r)) =>
-    (fun (ok : Sum Unit Unit) (out : Unit -> Amount)
-         (hp : Path (Verdict SealSettle) (sealSettleFinish o ps pd m ok out) (accept SealSettle r)) =>
-      vdAcc SealSettle (sealSettleVal ps pd m ok (sealReleaseAmount ok out)) r
-        (vdInvV SealSettle (feEq o (dgSealOutput ok (sealReleaseAmount ok out))) badCert
-          (accept SealSettle (sealSettleVal ps pd m ok (sealReleaseAmount ok out))) r hp))
-      (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m))
-      ((fun (next : Unit -> Verdict SealSettle)
-            (hp : Path (Verdict SealSettle) (sealGuard (mpcCert (pmMembers p) (pmT p) run (dgSealSettle (slmAt m) (slmAtt m) o) sigs) badCert
-              (fun (u : Unit) => sealGuard (slpMatch ps pd (slmAtt m)) badWitness next)) (accept SealSettle r)) =>
-          sealGuardAccept (slpMatch ps pd (slmAtt m)) badWitness next r
-            (sealGuardAccept (mpcCert (pmMembers p) (pmT p) run (dgSealSettle (slmAt m) (slmAtt m) o) sigs) badCert
-              (fun (u : Unit) => sealGuard (slpMatch ps pd (slmAtt m)) badWitness next) r hp))
-        (fun (v : Unit) => sealSettleFinish o ps pd m (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m))) h)
-def sealSettleSrc : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (m : SealMove) -> (r : SealSettle) -> Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r) -> Path (Sealed Amount) (slpCredit (slsSrc r)) (slpCredit ps) :=
-  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (m : SealMove) (r : SealSettle) (h : Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r)) =>
-    (fun (ok : Sum Unit Unit) (out : Amount)
-         (hp : Path SealSettle (sealSettleVal ps pd m ok out) r) =>
-       trans (Sealed Amount) (slpCredit (slsSrc r)) (slpCredit (slsSrc (sealSettleVal ps pd m ok out))) (slpCredit ps)
-         (sym (cong (fun (x : SealSettle) => slpCredit (slsSrc x)) hp))
-         (elim (fun (k : Sum Unit Unit) => Path (Sealed Amount) (slpCredit (slsSrc (sealSettleVal ps pd m k out))) (slpCredit ps))
-           (fun (u : Unit) => refl) (fun (u : Unit) => refl) ok))
-      (amBit (open Amount (slmQuoted m)))
-      (sealReleaseAmount (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m)))
-      (sealSettleAccepted p run o sigs ps pd m r h)
-def sealSettleDst : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (m : SealMove) -> (r : SealSettle) -> Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r) -> Path (Sealed Amount) (slpCredit (slsDst r)) (slpCredit pd) :=
-  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (m : SealMove) (r : SealSettle) (h : Path (Verdict SealSettle) (sealSettle p run o sigs ps pd m) (accept SealSettle r)) =>
-    (fun (ok : Sum Unit Unit) (out : Amount)
-         (hp : Path SealSettle (sealSettleVal ps pd m ok out) r) =>
-       trans (Sealed Amount) (slpCredit (slsDst r)) (slpCredit (slsDst (sealSettleVal ps pd m ok out))) (slpCredit pd)
-         (sym (cong (fun (x : SealSettle) => slpCredit (slsDst x)) hp))
-         (elim (fun (k : Sum Unit Unit) => Path (Sealed Amount) (slpCredit (slsDst (sealSettleVal ps pd m k out))) (slpCredit pd))
-           (fun (u : Unit) => refl) (fun (u : Unit) => refl) ok))
-      (amBit (open Amount (slmQuoted m)))
-      (sealReleaseAmount (amBit (open Amount (slmQuoted m))) (fun (w : Unit) => open Amount (slmOut m)))
-      (sealSettleAccepted p run o sigs ps pd m r h)
+def batchSettleElim : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (b : Batch) -> (r : BatchSettle) -> (Q : BatchSettle -> Type 0) ->
+    ((acc : BatchAcc) ->
+      Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)) ->
+      Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)) ->
+      Path Height (boLen (baOutcomes acc)) (smLen (btMoves b)) ->
+      Path BatchSettle (batchSettleVal (btAt b) ps pd acc) r -> Q r) ->
+    Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r) -> Q r :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) (r : BatchSettle) (Q : BatchSettle -> Type 0)
+      (k : (acc : BatchAcc) ->
+        Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)) ->
+        Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)) ->
+        Path Height (boLen (baOutcomes acc)) (smLen (btMoves b)) ->
+        Path BatchSettle (batchSettleVal (btAt b) ps pd acc) r -> Q r)
+      (h : Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r)) =>
+    (fun (f : SealMove -> Sum Unit Unit) (g : SealMove -> Amount) =>
+      (fun (foldV : Verdict BatchAcc)
+           (heqf : Path (Verdict BatchAcc) (batchFoldPure (btMoves b) f g) foldV)
+           (hp : Path (Verdict BatchSettle)
+             (batchGuard (sAnd (batchMinOk (smLen (btMoves b))) (htLe (pmBatch p) (smLen (btMoves b)))) smallBatch
+               (fun (u0 : Unit) =>
+                 batchGuard (mpcCert (pmMembers p) (pmT p) run (dgBatchSettle ps pd b o) sigs) badCert
+                   (fun (u1 : Unit) =>
+                     batchGuard (smAllMatch ps pd (btMoves b)) badWitness
+                       (fun (u2 : Unit) =>
+                         batchMoveGuard b
+                           (fun (u3 : Unit) => batchSettleFinish (btAt b) o ps pd foldV)))))
+             (accept BatchSettle r)) =>
+        batchFinishElim (fun (res : BatchSettle) => feEq o (dgBatchOutput (bsFlow res) (bsOutcomes res) (bsReleases res))) (btAt b) ps pd Q foldV r
+          (fun (acc : BatchAcc) (hacc : Path (Verdict BatchAcc) foldV (accept BatchAcc acc)) (heq : Path BatchSettle (batchSettleVal (btAt b) ps pd acc) r) =>
+            (fun (hfold : Path (Verdict BatchAcc) (batchFoldPure (btMoves b) f g) (accept BatchAcc acc)) =>
+              k acc
+                (batchFoldSrcSum (btMoves b) f g acc hfold)
+                (batchFoldDstSum (btMoves b) f g acc hfold)
+                (batchFoldLen (btMoves b) f g acc hfold)
+                heq)
+              (trans (Verdict BatchAcc) (batchFoldPure (btMoves b) f g) foldV (accept BatchAcc acc) heqf hacc))
+          (batchMoveGuardAccept b (fun (u3 : Unit) => batchSettleFinish (btAt b) o ps pd foldV) r
+            (batchGuardAccept (smAllMatch ps pd (btMoves b)) badWitness
+              (fun (u2 : Unit) => batchMoveGuard b (fun (u3 : Unit) => batchSettleFinish (btAt b) o ps pd foldV)) r
+              (batchGuardAccept (mpcCert (pmMembers p) (pmT p) run (dgBatchSettle ps pd b o) sigs) badCert
+                (fun (u1 : Unit) => batchGuard (smAllMatch ps pd (btMoves b)) badWitness
+                  (fun (u2 : Unit) => batchMoveGuard b (fun (u3 : Unit) => batchSettleFinish (btAt b) o ps pd foldV))) r
+                (batchGuardAccept (sAnd (batchMinOk (smLen (btMoves b))) (htLe (pmBatch p) (smLen (btMoves b)))) smallBatch
+                  (fun (u0 : Unit) => batchGuard (mpcCert (pmMembers p) (pmT p) run (dgBatchSettle ps pd b o) sigs) badCert
+                    (fun (u1 : Unit) => batchGuard (smAllMatch ps pd (btMoves b)) badWitness
+                      (fun (u2 : Unit) => batchMoveGuard b (fun (u3 : Unit) => batchSettleFinish (btAt b) o ps pd foldV)))) r hp)))))
+        (batchFoldPure (btMoves b) f g) refl)
+      (fun (m : SealMove) => amBit (open Amount (slmQuoted m)))
+      (fun (m : SealMove) => open Amount (slmOut m))
+      h
+-- L4: the credit reserves do not change in an accepted batch.
+def batchSettleSrc : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (b : Batch) -> (r : BatchSettle) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r) -> Path (Sealed Amount) (slpCredit (bsSrc r)) (slpCredit ps) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) (r : BatchSettle) (h : Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r)) =>
+    batchSettleElim p run o sigs ps pd b r (fun (x : BatchSettle) => Path (Sealed Amount) (slpCredit (bsSrc x)) (slpCredit ps))
+      (fun (acc : BatchAcc)
+           (hs : Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)))
+           (hd : Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)))
+           (hl : Path Height (boLen (baOutcomes acc)) (smLen (btMoves b)))
+           (heq : Path BatchSettle (batchSettleVal (btAt b) ps pd acc) r) =>
+        sym (cong (fun (x : BatchSettle) => slpCredit (bsSrc x)) heq))
+      h
+def batchSettleDst : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (b : Batch) -> (r : BatchSettle) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r) -> Path (Sealed Amount) (slpCredit (bsDst r)) (slpCredit pd) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) (r : BatchSettle) (h : Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r)) =>
+    batchSettleElim p run o sigs ps pd b r (fun (x : BatchSettle) => Path (Sealed Amount) (slpCredit (bsDst x)) (slpCredit pd))
+      (fun (acc : BatchAcc)
+           (hs : Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)))
+           (hd : Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)))
+           (hl : Path Height (boLen (baOutcomes acc)) (smLen (btMoves b)))
+           (heq : Path BatchSettle (batchSettleVal (btAt b) ps pd acc) r) =>
+        sym (cong (fun (x : BatchSettle) => slpCredit (bsDst x)) heq))
+      h
+-- L3: the flow of an accepted batch equals the two sums (accepted source
+-- inputs and opened release amounts).
+def batchSettleFlowSrc : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (b : Batch) -> (r : BatchSettle) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r) -> Path (Verdict Amount) (boSrcSum (bsOutcomes r)) (accept Amount (safSrcIn (bsFlow r))) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) (r : BatchSettle) (h : Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r)) =>
+    batchSettleElim p run o sigs ps pd b r (fun (x : BatchSettle) => Path (Verdict Amount) (boSrcSum (bsOutcomes x)) (accept Amount (safSrcIn (bsFlow x))))
+      (fun (acc : BatchAcc)
+           (hs : Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)))
+           (hd : Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)))
+           (hl : Path Height (boLen (baOutcomes acc)) (smLen (btMoves b)))
+           (heq : Path BatchSettle (batchSettleVal (btAt b) ps pd acc) r) =>
+        trans (Verdict Amount) (boSrcSum (bsOutcomes r)) (accept Amount (baSrcIn acc)) (accept Amount (safSrcIn (bsFlow r)))
+          (trans (Verdict Amount) (boSrcSum (bsOutcomes r)) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc))
+            (sym (cong (fun (x : BatchSettle) => boSrcSum (bsOutcomes x)) heq))
+            hs)
+          (cong (fun (x : BatchSettle) => accept Amount (safSrcIn (bsFlow x))) heq))
+      h
+def batchSettleFlowDst : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (b : Batch) -> (r : BatchSettle) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r) -> Path (Verdict Amount) (rlAmtSum (bsReleases r)) (accept Amount (safDstOut (bsFlow r))) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) (r : BatchSettle) (h : Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r)) =>
+    batchSettleElim p run o sigs ps pd b r (fun (x : BatchSettle) => Path (Verdict Amount) (rlAmtSum (bsReleases x)) (accept Amount (safDstOut (bsFlow x))))
+      (fun (acc : BatchAcc)
+           (hs : Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)))
+           (hd : Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)))
+           (hl : Path Height (boLen (baOutcomes acc)) (smLen (btMoves b)))
+           (heq : Path BatchSettle (batchSettleVal (btAt b) ps pd acc) r) =>
+        trans (Verdict Amount) (rlAmtSum (bsReleases r)) (accept Amount (baDstOut acc)) (accept Amount (safDstOut (bsFlow r)))
+          (trans (Verdict Amount) (rlAmtSum (bsReleases r)) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc))
+            (sym (cong (fun (x : BatchSettle) => rlAmtSum (bsReleases x)) heq))
+            hd)
+          (cong (fun (x : BatchSettle) => accept Amount (safDstOut (bsFlow x))) heq))
+      h
+-- L5: one outcome for each move in an accepted batch.
+def batchSettleOutcomesLen : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (b : Batch) -> (r : BatchSettle) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r) -> Path Height (boLen (bsOutcomes r)) (smLen (btMoves b)) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) (r : BatchSettle) (h : Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd b) (accept BatchSettle r)) =>
+    batchSettleElim p run o sigs ps pd b r (fun (x : BatchSettle) => Path Height (boLen (bsOutcomes x)) (smLen (btMoves b)))
+      (fun (acc : BatchAcc)
+           (hs : Path (Verdict Amount) (boSrcSum (baOutcomes acc)) (accept Amount (baSrcIn acc)))
+           (hd : Path (Verdict Amount) (rlAmtSum (baReleases acc)) (accept Amount (baDstOut acc)))
+           (hl : Path Height (boLen (baOutcomes acc)) (smLen (btMoves b)))
+           (heq : Path BatchSettle (batchSettleVal (btAt b) ps pd acc) r) =>
+        trans Height (boLen (bsOutcomes r)) (boLen (baOutcomes acc)) (smLen (btMoves b))
+          (sym (cong (fun (x : BatchSettle) => boLen (bsOutcomes x)) heq))
+          hl)
+      h
 -- S15b (Q-S1-2 (a), Q-S15b-1 (a), Q-S15b-2 (a)): WRK authenticated garbling
 -- primitives on Word (ChaCha20 ccBlockOf H/PRG, Karatsuba GF(2^128) MAC mul
 -- mod x^128 + x^7 + x^2 + x + 1, per-row garble/eval, KOS15/LaAND steps and

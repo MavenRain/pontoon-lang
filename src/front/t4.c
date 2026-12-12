@@ -213,11 +213,11 @@ static int read_box_nat(const Machine *m, const char *def_name, const char *fam_
   return 1;
 }
 
-/* Pin expected Core hashes (verified against domain/domain.lang at c4354bc). */
+/* Pin expected Core hashes (pmFloor re-pinned in S23 per Q-S23-8 (a) after adding pmBatch). */
 #define T4_HASH_PROK    0xfeee5df466f755e8ULL
 #define T4_HASH_SWAP    0x3050772a0e31f6cdULL
 #define T4_HASH_QUOTE   0xb37db457e8f55ae3ULL
-#define T4_HASH_PMFLOOR 0x7596d39c6543182fULL
+#define T4_HASH_PMFLOOR 0xe15c80d9fdd4d0ecULL
 #define T4_HASH_BALLOT  0xcd589fb00f59c27bULL
 #define T4_HASH_HTLE    0xd8a583d9fd5ed533ULL
 

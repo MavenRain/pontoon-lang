@@ -14,7 +14,7 @@ code and zero host imports (`getentropy` seed input only in member mode,
 It comes from lang-template with the tcc-wasm host. The license is MIT OR
 Apache-2.0.
 
-Status: S22 DONE (plan closed; `docs/PLAN.md` section 12). Done: the
+Status: S23 DONE (S24 OPEN for `OI-43`; `docs/PLAN.md` section 12). Done: the
 kernel (`15 type formers: 14 DONE, 1 PARTIAL`), total Wasm writer (`10` T1
 entries in `domain/t1.lang`, `19` WRK party entries in `domain/wrk.lang`, `8`
 sealed-settlement entries in `domain/seal.lang`), `27` base type rows (`32`
@@ -27,8 +27,13 @@ examples), discovery and funding metadata (`server.json` `0.1.0`,
 `openapi.yaml` `3.1.0`, `funding.json` `v1.1.1`, `llms.txt`), offline token
 baseline (`OI-40`), offline `make demo` (`docs/DEMO.md`), 5 candidate
 milestones (`docs/MILESTONES.md`), and the R2 minimality and role gate
-(`31 of 32` base names verified, `Batch` waived under `OI-41`; `13 of 13`
+(`32 of 32` base names verified, `0 waived`, `OI-41` closed; `13 of 13`
 roles). The plan is `docs/PLAN.md`.
+
+In S23, `batchSettle` checks the minimum size and settles distinct moves in
+the guest language. The public outcomes still link deposits to releases by
+recipient, order and amount (`OI-43`). T1 log replay still processes individual
+moves (`OI-44`). See `design/DESIGN.md` section 4.5 and `docs/DEMO.md`.
 
 ## What an agent gets
 
@@ -88,7 +93,7 @@ at height 5 raising pool fees from 30 bps (`keep = 9970`) to 50 bps
 (`keep = 9950`) and raising `t` from 2 to 3, and a fourth deposit settled
 under the new 50 bps fee (`nf=4`, `rel=4`, `rel_amount=489`). Replaying
 `test/pontoond/demo-reused.log` gives `reject reused` (exit 1). `docs/DEMO.md`
-gives the walkthrough, expected outputs, claim map and disclosures (`OI-41`,
+gives the walkthrough, expected outputs, claim map and disclosures (`OI-44`,
 `OI-42`).
 
 ## Tools
@@ -119,7 +124,7 @@ gives the walkthrough, expected outputs, claim map and disclosures (`OI-41`,
 | `SPEC.md`, `docs/STATUS.md`, `docs/VALIDATION.md` | Draft specification, status and validation notes. |
 | `formers/FORMERS.md`, `formers/tcc-wasm.md` | Type formers and host status (15 formers: 14 DONE, 1 PARTIAL). |
 | `docs/host/README.md` | Host kit CLI, 71 diagnostic codes and JSON keys. |
-| `docs/DEMO.md` | Offline demo: commands, log walkthrough, expected outputs, claim map and disclosures (`OI-41`, `OI-42`). |
+| `docs/DEMO.md` | Offline demo: commands, log walkthrough, expected outputs, claim map and disclosures (`OI-44`, `OI-42`). |
 | `docs/MILESTONES.md` | 5 candidate milestones (candidates only; the USER runs any campaign). |
 | `docs/R2-MINIMALITY.md` | R2 base-name minimality table (Table A, 32 rows) and role map (Table B, 13 rows). |
 | `docs/TOKEN-BASELINE.md` | Offline token estimate comparing `pool.lang` and `liq.lang` against Python and Rust (`OI-40`). |

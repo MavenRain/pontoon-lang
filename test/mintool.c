@@ -23,8 +23,6 @@
 #define DEFAULT_TABLE "docs/R2-MINIMALITY.md"
 #define DESIGN_FILE "design/DESIGN.md"
 #define DOMAIN_FILE "domain/domain.lang"
-#define WAIVED_IDX 19u
-#define WAIVED_TEXT "WAIVED (OI-41)"
 
 #define MAX_BASES 64u
 #define MAX_ROLES 32u
@@ -749,18 +747,9 @@ static CheckRes verify_doc(const R2Doc *doc, const BaseList *bl, const RoleList 
       return RES_FAIL;
     }
     if (strstr(r->witness, "WAIVED") != NULL) {
-      if (i != WAIVED_IDX) {
-        set_err(eb, ec, "FAIL r2 minimality: row %lu (%s): waiver not allowed",
-                (unsigned long)(i + 1u), bl->names[i]);
-        return RES_FAIL;
-      }
-      if (strcmp(r->witness, WAIVED_TEXT) != 0) {
-        set_err(eb, ec, "FAIL r2 minimality: row %lu (%s): bad waiver '%s'",
-                (unsigned long)(i + 1u), bl->names[i], r->witness);
-        return RES_FAIL;
-      }
-      waived++;
-      continue;
+      set_err(eb, ec, "FAIL r2 minimality: row %lu (%s): waiver not allowed",
+              (unsigned long)(i + 1u), bl->names[i]);
+      return RES_FAIL;
     }
     {
       char raw[CELL_CAP], file[CELL_CAP], def[NAME_CAP];
@@ -910,7 +899,7 @@ static int run_check(const char *table_path) {
   sym_free(&syms);
   switch (cr) {
     case RES_OK:
-      printf("r2 minimality: %lu of %lu (%lu waived: OI-41); roles: %lu of %lu\n",
+      printf("r2 minimality: %lu of %lu (%lu waived); roles: %lu of %lu\n",
              (unsigned long)used, (unsigned long)bl.count, (unsigned long)waived,
              (unsigned long)doc.nb, (unsigned long)rl.count);
       return 0;
@@ -955,7 +944,7 @@ static int run_negative(const char *kind) {
   free(doc_txt);
 
   if (strcmp(kind, "bad-waiver") == 0) {
-    strcpy(doc.a[0].witness, WAIVED_TEXT);
+    strcpy(doc.a[19].witness, "WAIVED (OI-41)");
   } else if (strcmp(kind, "bad-corpus") == 0) {
     strcpy(doc.a[26].witness, "`domain/domain.lang:pmT`");
   } else if (strcmp(kind, "bad-witness-unused") == 0) {
@@ -994,7 +983,7 @@ static int unit_plantab(void) {
   return bl.count == 32u &&
          strcmp(bl.names[0], "Domain") == 0 &&
          strcmp(bl.names[3], "Wide") == 0 &&
-         strcmp(bl.names[WAIVED_IDX], "Batch") == 0 &&
+         strcmp(bl.names[19], "Batch") == 0 &&
          strcmp(bl.names[22], "Sealed") == 0 &&
          strcmp(bl.names[25], "Verdict") == 0 &&
          strcmp(bl.names[31], "Word") == 0 &&
@@ -1065,7 +1054,7 @@ static int unit_waiver_guard(void) {
   static const char MINI_OK[] =
       "## Table A\n"
       "| # | Name | Witness |\n|---:|---|---|\n"
-      "| 1 | `Domain` | WAIVED (OI-41) |\n"
+      "| 1 | `Batch` | WAIVED (OI-41) |\n"
       "## Table B\n"
       "| # | Role | Name | Kind |\n|---:|---|---|---|\n"
       "| 1 | Relayer | `pontoond` | external |\n";
@@ -1081,11 +1070,11 @@ static int unit_waiver_guard(void) {
   memset(&syms, 0, sizeof syms);
   memset(&fc, 0, sizeof fc);
   bl.count = 1u;
-  strcpy(bl.names[0], "Domain");
+  strcpy(bl.names[0], "Batch");
   rl.count = 1u;
   strcpy(rl.roles[0], "Relayer");
   if (!parse_r2_doc_text(MINI_OK, &doc, err, sizeof err)) return 0;
-  /* Waiver on index 0 (!= WAIVED_IDX) must fail. */
+  /* Waivers are disallowed on every row (OI-41 closed in S23). */
   return verify_doc(&doc, &bl, &rl, &syms, &fc, &used, &waived, err, sizeof err) == RES_FAIL &&
          strstr(err, "waiver not allowed") != NULL;
 }

@@ -12,14 +12,14 @@ def gSet : PoolSet := psCons (poolSpecOf (domainOf 1) (tokenOf 2) gRule) psNil
 def gDep : Depths := dpCons (domainOf 1) (heightOf 6) dpNil
 
 def gPar : Params :=
-  paramsOf gMem (heightOf 2) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (keyOf fxKey1) refl refl
+  paramsOf gMem (heightOf 2) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (keyOf fxKey1) (heightOf 2) refl refl refl
 
 def gPool : Pool := poolOf (domainOf 1) (tokenOf 2) (amountOf 1000) (amountOf 2000) (sharesOf 1000)
 
 def gGen : Genesis := genesisOf gPar (pzCons gPool pzNil) hzNil
 
 def gAm : (t : Nat) -> Amendment :=
-  fun (t : Nat) => amendmentOf gMem (heightOf t) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (keyOf fxKey1) clNil (rootOf 9)
+  fun (t : Nat) => amendmentOf gMem (heightOf t) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (keyOf fxKey1) (heightOf 2) clNil (rootOf 9)
 
 def gCert : Certificate :=
   certificateOf (smAmend (rootOf 9) (heightOf 5)) (csCons (keyOf fxKey1) (sigOf fxAmK1R fxAmK1S) (csCons (keyOf fxKey2) (sigOf fxAmK2R fxAmK2S) csNil))

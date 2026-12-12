@@ -1,6 +1,6 @@
 # pontoon-lang notes for agents
 
-pontoon-lang is at S22 DONE (plan closed; `docs/PLAN.md` section 12). `langc`
+pontoon-lang is at S23 DONE (S24 OPEN for `OI-43`; `docs/PLAN.md` section 12). `langc`
 checks and evaluates the domain types and operations of `design/DESIGN.md`
 (27 base rows / 32 base names and 26 laws: 16 DISCHARGED, 5 ASSUMED,
 2 AT TARGET, 3 EXTERNAL), lowers the 10 T1 entries of `domain/t1.lang` to
@@ -101,7 +101,7 @@ sibling languages for other jobs.
 - `build/mintool {--unit,--check [TABLE],--negative KIND}` (`test/mintool.c`,
   S21): offline C99 verifier for `docs/R2-MINIMALITY.md` linking
   `src/front/plantab.c` read-only. Checks all 32 base names in Table A
-  (`31 of 32`, row 20 `Batch` waived under `OI-41`) and all 13 design section
+  (`32 of 32`, `0 waived`, `OI-41` closed) and all 13 design section
   2 roles in Table B (`13 of 13`). Run by `make check` (`--unit`),
   `test/gate.sh` (`--check`), and `test/review.sh` (5 negatives). Test tool,
   never linked into `langc` or `pontoond`.
@@ -133,7 +133,7 @@ sibling languages for other jobs.
   13 `langc serve` routes with governed x402 v2 tier prices and zero
   hardcoded `payTo`), and `llms.txt` (repository-relative links to finished
   files only, including `README.md` and `AGENTS.md`).
-- `docs/DEMO.md` (offline section 8.5 replay, `OI-41`, `OI-42`) and
+- `docs/DEMO.md` (offline section 8.5 replay, `OI-44`, `OI-42`) and
   `docs/MILESTONES.md` (5 candidate milestones; candidates only, the USER
   runs any campaign).
 

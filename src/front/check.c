@@ -2582,6 +2582,7 @@ static const struct {
 } LAW_FIELDS[] = {
   {"Params", "pmFloor", "REFUSE_FLOOR", "G3 (tMin <= pmT, with tMin = 2)", "design sec 5"},
   {"Params", "pmRange", "REFUSE_FLOOR", "of the price range (each tier in range)", "Q-S0-19 (a)"},
+  {"Params", "pmBatchFloor", "REFUSE_FLOOR", "of the minimum batch size (bMin <= pmBatch, with bMin = 2)", "Q-S23-3 (a)"},
 };
 
 static void law_field(Checker *c, const CtorInfo *ci, uint32_t j) {

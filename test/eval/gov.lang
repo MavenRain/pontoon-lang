@@ -17,7 +17,7 @@ def gMem : Members := mbCons (keyOf fxKey1) (mbCons (keyOf fxKey2) (mbCons (keyO
 def gRule : PoolRule := poolRuleOf (amountOf 30) (amountOf 100000) refl
 def gSet : PoolSet := psCons (poolSpecOf (domainOf 1) (tokenOf 2) gRule) psNil
 def gDep : Depths := dpCons (domainOf 1) (heightOf 6) dpNil
-def gPar : Params := paramsOf gMem (heightOf 2) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (gKey 1) refl refl
+def gPar : Params := paramsOf gMem (heightOf 2) gSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (gKey 1) (heightOf 2) refl refl refl
 def gPool : Pool := poolOf (domainOf 1) (tokenOf 2) (amountOf 1000) (amountOf 2000) (sharesOf 1000)
 def gGen : Nat -> Genesis := fun (h1 : Nat) => genesisOf gPar (pzCons gPool pzNil) (hzCons (holdingOf (domainOf 1) (tokenOf 2) (gKey 1) (sharesOf h1)) (hzCons (holdingOf (domainOf 1) (tokenOf 2) (gKey 2) (sharesOf (natSub 1000 h1))) hzNil))
 def gLen : Pools -> Nat := fun (s : Pools) => elim (fun (u : Pools) => Nat) 0 (fun (x : Pool) (r : Pools) (ih : Nat) => option 0 (fun (n : Nat) => n) (natAdd ih 1)) s
@@ -25,7 +25,7 @@ def gPay1 : Payouts -> Nat := fun (s : Payouts) => elim (fun (u : Payouts) => Na
 -- The amendment rows: signers k1 and k2, the new t, one new price, cl = 1
 -- closes the pool.
 def gClose : Nat -> Closes := fun (cl : Nat) => flagIf (natEq cl 0) clNil (clCons (domainOf 1) (tokenOf 2) clNil)
-def gAm : (t p cl : Nat) -> Amendment := fun (t p cl : Nat) => amendmentOf gMem (heightOf t) gSet gDep (heightOf 10) (pcCons (amountOf p) pcNil) (gKey 1) (gClose cl) (rootOf 9)
+def gAm : (t p cl : Nat) -> Amendment := fun (t p cl : Nat) => amendmentOf gMem (heightOf t) gSet gDep (heightOf 10) (pcCons (amountOf p) pcNil) (gKey 1) (heightOf 2) (gClose cl) (rootOf 9)
 def gCert : (k1 k2 : Nat) -> Certificate := fun (k1 k2 : Nat) => certificateOf (smAmend (rootOf 9) (heightOf 5)) (csCons (gKey k1) (gSig k1) (csCons (gKey k2) (gSig k2) csNil))
 def gAmRun : (h1 k1 k2 t p cl : Nat) -> Verdict GovState := fun (h1 k1 k2 t p cl : Nat) => govReplay (gGen h1) (logCons (enAmend (gAm t p cl) (gCert k1 k2) (heightOf 5)) logNil)
 def amWhy : (h1 k1 k2 t p cl : Nat) -> Nat := fun (h1 k1 k2 t p cl : Nat) => gWhy (gAmRun h1 k1 k2 t p cl)
@@ -53,7 +53,7 @@ def rvPay : (k x y s : Nat) -> Nat := fun (k x y s : Nat) => gOn (fun (g : GovSt
 -- goodQ of test/eval/bridge.lang; ks = 1 gives the wrong source side.
 def gqRule : PoolRule := poolRuleOf (amountOf 9970) (amountOf 1000000) refl
 def gqSet : PoolSet := psCons (poolSpecOf (domainOf 1) (tokenOf 2) gqRule) (psCons (poolSpecOf (domainOf 3) (tokenOf 4) gqRule) psNil)
-def gqPar : Params := paramsOf gMem (heightOf 2) gqSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (gKey 1) refl refl
+def gqPar : Params := paramsOf gMem (heightOf 2) gqSet gDep (heightOf 10) (pcCons (amountOf 5) pcNil) (gKey 1) (heightOf 2) refl refl refl
 def gqPool : (d t : Nat) -> Pool := fun (d t : Nat) => poolOf (domainOf d) (tokenOf t) (amountOf 1000) (amountOf 1000) (sharesOf 1000)
 def gqGen : Genesis := genesisOf gqPar (pzCons (gqPool 1 2) (pzCons (gqPool 3 4) pzNil)) hzNil
 def gqAtt : Attestation := attestationOf (domainOf 1) (tokenOf 2) (heightOf 1) (amountOf 100) (commitmentOf 1) (nullifierOf 4) (domainOf 3) (tokenOf 4) (amountOf 81)

@@ -1,0 +1,223 @@
+-- Batch settlement in kit mode (S23, Q-S23-1 (a) to Q-S23-7 (a), closes OI-41).
+-- Verifies minimum batch size (0, 1, and below pmBatch), accepted batches of 2
+-- and 3, rejected moves inside an accepted batch, badCert, badWitness, stale,
+-- repeated nullifiers (reused), 64-bit digests, overflow (overCap), and
+-- governance amendment of pmBatch.
+def bWhyR : Reason -> Nat :=
+  fun (w : Reason) => elim (fun (k : Reason) => Nat) 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 w
+def bWhy : Verdict BatchSettle -> Nat :=
+  fun (v : Verdict BatchSettle) => elim (fun (t : Verdict BatchSettle) => Nat) (fun (r : BatchSettle) => 0) (fun (w : Reason) => bWhyR w) v
+def bOn : (BatchSettle -> Nat) -> Verdict BatchSettle -> Nat :=
+  fun (f : BatchSettle -> Nat) (v : Verdict BatchSettle) => elim (fun (t : Verdict BatchSettle) => Nat) (fun (r : BatchSettle) => f r) (fun (w : Reason) => 0) v
+def bRelCount : Releases -> Nat :=
+  fun (rs : Releases) => elim (fun (u : Releases) => Nat) 0 (fun (x : Release) (r : Releases) (ih : Nat) => option 0 (fun (n : Nat) => n) (natAdd ih 1)) rs
+
+def bKey1 : Key := keyOf fxKey1
+def bKey2 : Key := keyOf fxKey2
+def bMem : Members := mbCons bKey1 (mbCons bKey2 mbNil)
+def bPar2 : Params := paramsOf bMem (heightOf 2) psNil dpNil (heightOf 10) (pcCons (amountOf 5) pcNil) bKey1 (heightOf 2) refl refl refl
+def bPar3 : Params := paramsOf bMem (heightOf 2) psNil dpNil (heightOf 10) (pcCons (amountOf 5) pcNil) bKey1 (heightOf 3) refl refl refl
+
+def bSpS : SealPool := sealPoolOf (domainOf 1) (tokenOf 2) (seal Amount (amountOf 1000)) (seal Amount (amountOf 2000)) (sharesOf 100)
+def bSpD : SealPool := sealPoolOf (domainOf 3) (tokenOf 4) (seal Amount (amountOf 3000)) (seal Amount (amountOf 4000)) (sharesOf 200)
+
+def bMkAtt : (dm amt nf fl : Nat) -> Attestation :=
+  fun (dm amt nf fl : Nat) =>
+    attestationOf (domainOf dm) (tokenOf 2) (heightOf 2) (amountOf amt) (commitmentOf 3) (nullifierOf nf) (domainOf 3) (tokenOf 4) (amountOf fl)
+def bAtt1 : Attestation := bMkAtt 1 10 1 8
+def bAtt2 : Attestation := bMkAtt 1 5 2 4
+def bAtt3 : Attestation := bMkAtt 1 7 3 5
+def bAttBad : Attestation := bMkAtt 9 5 4 4
+def bAttMax : Attestation := bMkAtt 1 10 5 1
+
+def bSm1 : SealMove := sealMoveOf bAtt1 (seal Amount (amountOf 1)) (seal Amount (amountOf 9)) (heightOf 8) (heightOf 6) refl
+def bSm2 : SealMove := sealMoveOf bAtt2 (seal Amount (amountOf 1)) (seal Amount (amountOf 4)) (heightOf 8) (heightOf 6) refl
+def bSm3Rej : SealMove := sealMoveOf bAtt3 (seal Amount (amountOf 0)) (seal Amount (amountOf 6)) (heightOf 8) (heightOf 6) refl
+def bSm3Acc : SealMove := sealMoveOf bAtt3 (seal Amount (amountOf 1)) (seal Amount (amountOf 6)) (heightOf 8) (heightOf 6) refl
+def bSmBad : SealMove := sealMoveOf bAttBad (seal Amount (amountOf 1)) (seal Amount (amountOf 4)) (heightOf 8) (heightOf 6) refl
+def bSmMax : SealMove := sealMoveOf bAttMax (seal Amount (amountOf 1)) (seal Amount (amountOf 18446744073709551615)) (heightOf 8) (heightOf 6) refl
+def bSm1Mut : SealMove := sealMoveOf bAtt1 (seal Amount (amountOf 1)) (seal Amount (amountOf 10)) (heightOf 8) (heightOf 6) refl
+
+-- Sign with the public fixture keys 1 and 2 and fixture nonce 3.
+def bChallenge : Pt1 -> Fe -> Fe :=
+  fun (pk : Pt1) (msg : Fe) => psChallenge (p1X fxKey3) (p1Y fxKey3) (p1X pk) (p1Y pk) msg
+def bSign : Fe -> Sigs :=
+  fun (msg : Fe) =>
+    (fun (nonce : Fe) =>
+      csCons bKey1 (sigOf fxKey3 (feAdd frMod nonce (bChallenge fxKey1 msg)))
+        (csCons bKey2 (sigOf fxKey3 (feAdd frMod nonce (feFromMont frMod (feMul frMod (natFe 2) (feToMont frMod (bChallenge fxKey2 msg)))))) csNil))
+      (feFromMont frMod (natFe 3))
+def bCertFor : Batch -> Fe -> Sigs :=
+  fun (b : Batch) (out : Fe) => bSign (mpcMsg (heightOf 1) (dgBatchSettle bSpS bSpD b out))
+
+-- Expected public records (flow, outcomes, releases).
+def bFl2 : AssetFlow := assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 15) (domainOf 3) (tokenOf 4) (amountOf 13)
+def bOs2 : BatchOutcomes :=
+  boCons (batchOutcomeOf (moveOf bAtt1 (mvQuoted (amountOf 9)) (heightOf 8)) sYes)
+    (boCons (batchOutcomeOf (moveOf bAtt2 (mvQuoted (amountOf 4)) (heightOf 8)) sYes) boNil)
+def bRs2 : Releases := rlCons (rlRel bAtt1 (amountOf 9)) (rlCons (rlRel bAtt2 (amountOf 4)) rlNil)
+def bOs3Mix : BatchOutcomes :=
+  boCons (batchOutcomeOf (moveOf bAtt1 (mvQuoted (amountOf 9)) (heightOf 8)) sYes)
+    (boCons (batchOutcomeOf (moveOf bAtt3 mvAttested (heightOf 8)) sNo)
+      (boCons (batchOutcomeOf (moveOf bAtt2 (mvQuoted (amountOf 4)) (heightOf 8)) sYes) boNil))
+def bFl3All : AssetFlow := assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 22) (domainOf 3) (tokenOf 4) (amountOf 19)
+def bOs3All : BatchOutcomes :=
+  boCons (batchOutcomeOf (moveOf bAtt1 (mvQuoted (amountOf 9)) (heightOf 8)) sYes)
+    (boCons (batchOutcomeOf (moveOf bAtt2 (mvQuoted (amountOf 4)) (heightOf 8)) sYes)
+      (boCons (batchOutcomeOf (moveOf bAtt3 (mvQuoted (amountOf 6)) (heightOf 8)) sYes) boNil))
+def bRs3All : Releases :=
+  rlCons (rlRel bAtt1 (amountOf 9)) (rlCons (rlRel bAtt2 (amountOf 4)) (rlCons (rlRel bAtt3 (amountOf 6)) rlNil))
+
+-- Batches under test.
+def bBatch0 : Batch := batchOf (heightOf 6) smNil
+def bBatch1 : Batch := batchOf (heightOf 6) (smCons bSm1 smNil)
+def bBatch2 : Batch := batchOf (heightOf 6) (smCons bSm1 (smCons bSm2 smNil))
+def bBatch2Mut : Batch := batchOf (heightOf 6) (smCons bSm1Mut (smCons bSm2 smNil))
+def bBatch3Mix : Batch := batchOf (heightOf 6) (smCons bSm1 (smCons bSm3Rej (smCons bSm2 smNil)))
+def bBatch3All : Batch := batchOf (heightOf 6) (smCons bSm1 (smCons bSm2 (smCons bSm3Acc smNil)))
+def bBatchBadPool : Batch := batchOf (heightOf 6) (smCons bSm1 (smCons bSmBad smNil))
+def bBatchStale : Batch := batchOf (heightOf 8) (smCons bSm1 (smCons bSm2 smNil))
+def bBatchOver : Batch := batchOf (heightOf 6) (smCons bSmMax (smCons bSm2 smNil))
+
+-- Helpers keep Batch/outputs abstract during check so Poseidon2 runs only at eval.
+def bSettleCert : Params -> Batch -> AssetFlow -> BatchOutcomes -> Releases -> Verdict BatchSettle :=
+  fun (p : Params) (b : Batch) (fl : AssetFlow) (os : BatchOutcomes) (rs : Releases) =>
+    (fun (out : Fe) => batchSettle p (heightOf 1) out (bCertFor b out) bSpS bSpD b)
+      (dgBatchOutput fl os rs)
+def bSettleZero : Params -> Batch -> Verdict BatchSettle :=
+  fun (p : Params) (b : Batch) => batchSettle p (heightOf 1) feZero (bCertFor b feZero) bSpS bSpD b
+def bSettleNoSig : Params -> Batch -> Verdict BatchSettle :=
+  fun (p : Params) (b : Batch) => batchSettle p (heightOf 1) feZero csNil bSpS bSpD b
+def bCertWhy : Params -> Batch -> AssetFlow -> BatchOutcomes -> Releases -> Nat :=
+  fun (p : Params) (b : Batch) (fl : AssetFlow) (os : BatchOutcomes) (rs : Releases) =>
+    bWhy (bSettleCert p b fl os rs)
+def bZeroWhy : Params -> Batch -> Nat :=
+  fun (p : Params) (b : Batch) => bWhy (bSettleZero p b)
+
+-- Digest fixtures are independent of the signing helper. Check limb order
+-- and the high bits of all three packed values before hashing.
+def bLawPack : Path Fe
+    (fePack3 18446744073709551615 1311768467463790320 4294967296)
+    (feToMont frMod (fe 0xffffffffw 0xffffffffw 0x9abcdef0w 0x12345678w 0w 1w 0w 0w)) := refl
+def bDigest : Nat -> Batch -> AssetFlow -> BatchOutcomes -> Releases -> Fe :=
+  fun (k : Nat) (b : Batch) (fl : AssetFlow) (os : BatchOutcomes) (rs : Releases) =>
+    elim (fun (x : Sum Unit Unit) => Fe)
+      (fun (u : Unit) => dgBatchOutput fl os rs)
+      (fun (u : Unit) => dgBatchSettle bSpS bSpD b (dgBatchOutput fl os rs))
+      (flagSum (natEq k 1))
+def btOutput2 : Fe := bDigest 0 bBatch2 bFl2 bOs2 bRs2
+def btInput2 : Fe := bDigest 1 bBatch2 bFl2 bOs2 bRs2
+
+-- Source amounts enter the signed input digest before the checked sum.
+-- The largest valid total still settles, the next one gives overCap.
+def bLargeAtt : Nat -> Attestation := fun (amt : Nat) => bMkAtt 1 amt 7 4
+def bLargeBatch : Nat -> Batch :=
+  fun (amt : Nat) => batchOf (heightOf 6) (smCons bSm1
+    (smCons (sealMoveOf (bLargeAtt amt) (seal Amount (amountOf 1)) (seal Amount (amountOf 4))
+      (heightOf 8) (heightOf 6) refl) smNil))
+def btSrcLimit : Nat -> Nat :=
+  fun (amt : Nat) =>
+    bCertWhy bPar2 (bLargeBatch amt)
+      (assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 18446744073709551615) (domainOf 3) (tokenOf 4) (amountOf 13))
+      (boCons (batchOutcomeOf (moveOf bAtt1 (mvQuoted (amountOf 9)) (heightOf 8)) sYes)
+        (boCons (batchOutcomeOf (moveOf (bLargeAtt amt) (mvQuoted (amountOf 4)) (heightOf 8)) sYes) boNil))
+      (rlCons (rlRel bAtt1 (amountOf 9)) (rlCons (rlRel (bLargeAtt amt) (amountOf 4)) rlNil))
+
+-- Lazy branch dispatch via elim on flagSum so eval runs only the chosen case.
+def bCase : Nat -> Verdict BatchSettle :=
+  fun (k : Nat) =>
+    elim (fun (x : Sum Unit Unit) => Verdict BatchSettle)
+      (fun (u : Unit) =>
+        elim (fun (x : Sum Unit Unit) => Verdict BatchSettle)
+          (fun (u : Unit) =>
+            elim (fun (x : Sum Unit Unit) => Verdict BatchSettle)
+              (fun (u : Unit) =>
+                elim (fun (x : Sum Unit Unit) => Verdict BatchSettle)
+                  (fun (u : Unit) =>
+                    elim (fun (x : Sum Unit Unit) => Verdict BatchSettle)
+                      (fun (u : Unit) =>
+                        elim (fun (x : Sum Unit Unit) => Verdict BatchSettle)
+                          (fun (u : Unit) =>
+                            elim (fun (x : Sum Unit Unit) => Verdict BatchSettle)
+                              (fun (u : Unit) =>
+                                elim (fun (x : Sum Unit Unit) => Verdict BatchSettle)
+                                  (fun (u : Unit) =>
+                                    elim (fun (x : Sum Unit Unit) => Verdict BatchSettle)
+                                      (fun (u : Unit) =>
+                                        elim (fun (x : Sum Unit Unit) => Verdict BatchSettle)
+                                          (fun (u : Unit) => bSettleZero bPar2 bBatchOver)
+                                          (fun (u : Unit) => bSettleZero bPar2 bBatchStale)
+                                          (flagSum (natEq k 9)))
+                                      (fun (u : Unit) => bSettleZero bPar2 bBatchBadPool)
+                                      (flagSum (natEq k 8)))
+                                  (fun (u : Unit) => bSettleCert bPar2 bBatch2Mut bFl2 bOs2 bRs2)
+                                  (flagSum (natEq k 7)))
+                              (fun (u : Unit) => bSettleNoSig bPar2 bBatch2)
+                              (flagSum (natEq k 6)))
+                          (fun (u : Unit) => bSettleCert bPar3 bBatch3All bFl3All bOs3All bRs3All)
+                          (flagSum (natEq k 5)))
+                      (fun (u : Unit) => bSettleCert bPar3 bBatch3Mix bFl2 bOs3Mix bRs2)
+                      (flagSum (natEq k 4)))
+                  (fun (u : Unit) => bSettleCert bPar2 bBatch2 bFl2 bOs2 bRs2)
+                  (flagSum (natEq k 3)))
+              (fun (u : Unit) => bSettleNoSig bPar3 bBatch2)
+              (flagSum (natEq k 2)))
+          (fun (u : Unit) => bSettleNoSig bPar2 bBatch1)
+          (flagSum (natEq k 1)))
+      (fun (u : Unit) => bSettleNoSig bPar2 bBatch0)
+      (flagSum (natEq k 0))
+
+def btWhy : Nat -> Nat := fun (k : Nat) => bWhy (bCase k)
+def btSrcIn : Nat -> Nat := fun (k : Nat) => bOn (fun (r : BatchSettle) => amountNat (safSrcIn (bsFlow r))) (bCase k)
+def btDstOut : Nat -> Nat := fun (k : Nat) => bOn (fun (r : BatchSettle) => amountNat (safDstOut (bsFlow r))) (bCase k)
+def btOutLen : Nat -> Nat := fun (k : Nat) => bOn (fun (r : BatchSettle) => heightNat (boLen (bsOutcomes r))) (bCase k)
+def btRelLen : Nat -> Nat := fun (k : Nat) => bOn (fun (r : BatchSettle) => bRelCount (bsReleases r)) (bCase k)
+
+-- Two copies of one move cannot count as two deposits, even with matching
+-- totals and a certificate for both copies. Check nonadjacent reuse as well.
+def bRepeated : SealMoves := smCons bSm1 (smCons bSm1 smNil)
+def bRepeatOut : BatchOutcome := batchOutcomeOf (moveOf bAtt1 (mvQuoted (amountOf 9)) (heightOf 8)) sYes
+def bRepeatRel : Release := rlRel bAtt1 (amountOf 9)
+def btRepeated : Nat -> Nat :=
+  fun (at : Nat) =>
+    bCertWhy bPar2 (batchOf (heightOf at) bRepeated)
+      (assetFlowOf (domainOf 1) (tokenOf 2) (amountOf 20) (domainOf 3) (tokenOf 4) (amountOf 18))
+      (boCons bRepeatOut (boCons bRepeatOut boNil)) (rlCons bRepeatRel (rlCons bRepeatRel rlNil))
+def bReused : SealMove :=
+  sealMoveOf (bMkAtt 1 7 1 5) (seal Amount (amountOf 0)) (seal Amount (amountOf 6)) (heightOf 8) (heightOf 6) refl
+def btReused : Nat -> Nat :=
+  fun (at : Nat) => bZeroWhy bPar3 (batchOf (heightOf at) (smCons bSm1 (smCons bSm2 (smCons bReused smNil))))
+
+-- The batch cannot settle before a move enters. Settlement is still
+-- possible after entry and strictly before the refund deadline.
+def bLater : SealMove :=
+  sealMoveOf bAtt2 (seal Amount (amountOf 1)) (seal Amount (amountOf 4)) (heightOf 8) (heightOf 7) refl
+def btAtHeight : Nat -> Nat :=
+  fun (at : Nat) => bCertWhy bPar2
+    (batchOf (heightOf at) (smCons bSm1 (smCons bLater smNil))) bFl2 bOs2 bRs2
+
+-- Governance amendment of pmBatch (Q-S23-7 (a)): adBatch = 3 accepts, adBatch = 1 rejects smallBatch.
+def bAmCert : Certificate :=
+  certificateOf (smAmend (rootOf 9) (heightOf 5))
+    (csCons bKey1 (sigOf fxAmK1R fxAmK1S) (csCons bKey2 (sigOf fxAmK2R fxAmK2S) csNil))
+def bAmOf : Nat -> Amendment :=
+  fun (bs : Nat) => amendmentOf bMem (heightOf 2) psNil dpNil (heightOf 10) (pcCons (amountOf 5) pcNil) bKey1 (heightOf bs) clNil (rootOf 9)
+def btAmWhy : Nat -> Nat :=
+  fun (bs : Nat) => elim (fun (v : Verdict Params) => Nat) (fun (p : Params) => 0) (fun (w : Reason) => bWhyR w) (govAmend bPar2 (bAmOf bs) bAmCert (heightOf 5))
+def btAmBatch : Nat -> Nat :=
+  fun (bs : Nat) => elim (fun (v : Verdict Params) => Nat) (fun (p : Params) => heightNat (pmBatch p)) (fun (w : Reason) => 0) (govAmend bPar2 (bAmOf bs) bAmCert (heightOf 5))
+
+-- Public checks before opening any outcome.
+def bLawRepeated : Path (Sum Unit Unit) (smDistinct bRepeated) sNo := refl
+def bLawFresh : Path (Sum Unit Unit) (smDistinct (btMoves bBatch3Mix)) sYes := refl
+def bLawEarly : Path (Sum Unit Unit) (smAllDue (heightOf 6) (smCons bSm1 (smCons bLater smNil))) sNo := refl
+def bLawInTime : Path (Sum Unit Unit) (smAllDue (heightOf 7) (smCons bSm1 (smCons bLater smNil))) sYes := refl
+
+-- Compile-time Path checks of the batch floor and small-batch laws.
+def bLawFloor : Path (Sum Unit Unit) (htLe bMin (pmBatch bPar2)) (inr unit) := batchFloor bPar2
+def bLawOne : Path (Verdict BatchSettle) (batchSettle bPar2 (heightOf 1) feZero csNil bSpS bSpD bBatch1) (reject BatchSettle smallBatch) :=
+  batchSettleOne bPar2 (heightOf 1) feZero csNil bSpS bSpD (heightOf 6) bSm1
+def bLawZero : Path (Verdict BatchSettle) (batchSettle bPar2 (heightOf 1) feZero csNil bSpS bSpD bBatch0) (reject BatchSettle smallBatch) :=
+  batchSettleZero bPar2 (heightOf 1) feZero csNil bSpS bSpD (heightOf 6)
+def bLawSmall : Path (Verdict BatchSettle) (batchSettle bPar3 (heightOf 1) feZero csNil bSpS bSpD bBatch2) (reject BatchSettle smallBatch) :=
+  batchSettleSmall bPar3 (heightOf 1) feZero csNil bSpS bSpD bBatch2 refl

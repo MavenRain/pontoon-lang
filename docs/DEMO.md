@@ -86,9 +86,9 @@ against `test/pontoond/expect.txt`.
 | B4 | A reused nullifier gives `reject reused`. | `test/pontoond/demo-reused.log` replays the same genesis with nullifier `101` twice and exits `1` with `reject reused` (`test/pontoond/expect.txt` line 15). |
 | G1, G2, G3 | A t-of-n amendment raises the fee and `t`; replay gives the same `Params` as the fold of `amend`. | `governance.ss_at` is `5`, `governance.amendments` is `1`, `governance.cur` keeps `threshold: 2` and `fee_bps: 9970`, `governance.next` holds `threshold: 3` and `fee_bps: 9950`, and `verdicts[9..11]` settle deposit 4 under `fee_bps: 9950`. |
 
-## Limits and disclosures (`OI-41`, `OI-42`)
+## Limits and disclosures (`OI-44`, `OI-42`)
 
-Disclosure (OI-41): `test/pontoond/demo.log` replays deposits as sequential plaintext T1 log entries (`attest`, `quote`, `release`) rather than a single sealed batch record because `domain/domain.lang` has no `family Batch` carrier (`docs/R2-MINIMALITY.md` row 20, `docs/PLAN.md` section 13, `OI-41`); sealed net-flow settlement is verified separately in `domain/seal.lang` (`seal.wasm`) and `test/sealworker.c`.
+The T1 demo (`test/pontoond/demo.log`) replays `attest`, `quote` and `release` as sequential plaintext entries. T1 has no batch-settlement log record yet (`docs/PLAN.md` section 13, `OI-44`). The guest tests in `test/eval/batch.lang` exercise `batchSettle` and its aggregate asset flow (`OI-41` closed in S23). The `seal.wasm` checks in `domain/seal.lang` and `test/sealworker.c` cover single-move settlement.
 
 Disclosure (OI-42): in the T1 log grammar (`src/pontoond/replay.c`), only `amend` entries carry `am_sig` committee signatures checked against threshold `t` (`govAmendT1`); `attest` and `release` log entries carry no per-entry `Certificate`, so `demo.log` enforces the raised pool fee (`9950`) on deposit 4 and records `governance.next.threshold = 3`, while per-move threshold `t` enforcement is left to a later slice (`docs/PLAN.md` section 13, `OI-42`).
 

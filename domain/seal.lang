@@ -1,6 +1,8 @@
 -- S14b2 sealed-reserve committee module (Q-S14b2-1 (a), Q-S14b2-2 (a), Q-S14b2-3 (a), Q-S14b2-4 (a)).
--- Separate Wasm module (`build/langc --kit build domain/seal.lang -o build/seal.wasm`)
--- keeping `domain/domain.lang`, `domain/t1.lang` and `domain/wrk.lang` frozen. Every
+-- Separate Wasm module (`build/langc --kit build domain/seal.lang -o build/seal.wasm`).
+-- S14b2 kept `domain/domain.lang`, `domain/t1.lang` and `domain/wrk.lang` frozen;
+-- S23 lifted that freeze for `domain/domain.lang` and `domain/t1.lang` (Q-S23-2 (a))
+-- while `wrk.wasm` and `seal.wasm` stayed byte-equal. Every
 -- entry returns `Amount` or `Verdict A` within ENTRY_PARAMS_MAX (64) and IR_OUT_WORDS_MAX
 -- (24) for `pontoond call seal.wasm -` batch execution with zero crypto in `pontoond`.
 def sumAmt : Sum Unit Unit -> Amount :=

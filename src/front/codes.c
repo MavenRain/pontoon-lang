@@ -49,7 +49,7 @@ static const CodeRow HINTS[] = {
   {"REFUSE_DATA", "Remove the law def. Only domain/domain.lang can declare a law def.", "Refusal codes", NULL},
   {"REFUSE_DEPTH", "Keep the T3 TFHE circuit PBS depth within the static depth bound.", "Refusal codes", NULL},
   {"REFUSE_DIV", "Use the operations of the domain on this word. Do not read its value.", "Refusal codes", NULL},
-  {"REFUSE_FLOOR", "Give a Params value that agrees with the threshold floor and the price range.", "Refusal codes", NULL},
+  {"REFUSE_FLOOR", "Set pmT and pmBatch to at least 2 and keep each price in range.", "Refusal codes", NULL},
   {"REFUSE_FORMER", "Use a type former that a program can use.", "Refusal codes", "REFUSE_CELL"},
   {"REFUSE_HISTORY_WRITE", "Do not write the history. A program can only read it.", "Refusal codes", NULL},
   {"REFUSE_KIT", "Use this form only in a kit file with --kit.", "Refusal codes", NULL},

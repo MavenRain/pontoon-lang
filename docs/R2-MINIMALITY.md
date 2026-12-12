@@ -9,7 +9,7 @@ The offline C99 verifier `build/mintool --check docs/R2-MINIMALITY.md` links `sr
 - **Corpus (`Q-S21-1 (a)`):** Permitted witness files are `examples/*.lang`, `examples/skill/*.lang`, and `test/eval/*.lang` (no `..`, no leading `/`, no nested subdirectories outside `examples/skill/`). For `Word` only, a prelude use in `domain/domain.lang` also counts (`docs/PLAN.md` section 4); declarations in `domain/domain.lang` never count for any other name.
 - **Table A, base names (`Q-S21-2 (a)`):** The 32 rows must match the compiled-in base names extracted from `src/front/plantab.c` (`plan_base_at`) in exact order (taking the leading identifier of each backticked type in the Type column, so `Sealed A` yields `Sealed`, `Verdict A` yields `Verdict`, and the `Attested` constructor in the `Move` Meaning column is excluded). Each non-waived row cites `FILE:DEF` in the corpus, and the signature or body of `def DEF` in `FILE` (after stripping `--` comments and excluding `DEF` itself) must contain a direct identifier token equal to the row name.
 - **Wide ops (`Q-S21-4 (a)`):** For `Wide` (row 4, a kit type under `Q-S5-6 (a)`), a direct token use of a `Wide` operation (`wideOf`, `wideMul`, `wideAdd`, `wideEq`, `wideLe`, `wideNarrow`, `wdAdd`, `wdEq`, `wdLe`, `amWide`, `amMul`, `amNarrow`, `shWide`, `shMul`) in the corpus witness def counts as a use of `Wide`.
-- **Waiver guard (`Q-S21-3 (a)`):** Only row 20 (`Batch`, which has no `family Batch` in `domain/domain.lang`) may carry `WAIVED (OI-41)`. Any other row carrying `WAIVED`, or any other waiver text on row 20, fails verification.
+- **Waiver guard (`Q-S21-3 (a)`, closed in S23 under `Q-S23-1 (a)`):** Zero waivers are permitted. Row 20 (`Batch`) is witnessed by `examples/batch.lang:batchPass` (`OI-41` closed in S23). Any row carrying `WAIVED` fails verification.
 - **Table B, design section 2 roles (`Q-S21-2 (a)`):** The 13 rows must match the left cells of `design/DESIGN.md` section 2 (between `## 2.` and `## 3.`) in exact order. Each entry in `Name` is paired with a `Kind` (`base`, `op`, `target`, or `external`): `base` must be one of the 32 compiled-in base names; `op` must be a `def`, `law def`, or `family` declared in `domain/domain.lang`; `target` must be `T2`, `T3`, or `T4`; `external` must be `pontoond` and is allowed only on the `Relayer` row. Path composition maps to base type `Log` and domain op `govReplay` (design section 4 `replay`).
 
 ## Table A
@@ -35,7 +35,7 @@ The offline C99 verifier `build/mintool --check docs/R2-MINIMALITY.md` links `sr
 | 17 | `Attestation` | `examples/bridge.lang:deposit` |
 | 18 | `Release` | `examples/bridge.lang:paid` |
 | 19 | `Move` | `examples/bridge.lang:deposit` |
-| 20 | `Batch` | WAIVED (OI-41) |
+| 20 | `Batch` | `examples/batch.lang:batchPass` |
 | 21 | `MoveEnd` | `examples/bridge.lang:pay` |
 | 22 | `Outcome` | `examples/oneuse.lang:outcomeSet` |
 | 23 | `Sealed` | `examples/base.lang:sealAmount` |

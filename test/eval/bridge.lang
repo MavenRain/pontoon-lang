@@ -26,7 +26,7 @@ def mvA : (amt fl due : Nat) -> Move := fun (amt fl due : Nat) => moveOf (mkAtt 
 def mvQ : (due : Nat) -> Move := fun (due : Nat) => moveOf (mkAtt 10 100 13 81) (mvQuoted (amountOf 81)) (heightOf due)
 -- The pool rules: keep 9970 and the caps cs and cd.
 def qRun : (cs cd : Nat) -> Pool -> Pool -> Move -> Quote -> Nat -> Verdict Legs :=
-  fun (cs cd : Nat) (ps pd : Pool) (m : Move) (q : Quote) (cur : Nat) => option (reject Legs smallBatch) (fun (rs : PoolRule) => option (reject Legs smallBatch) (fun (rd : PoolRule) => quote rs rd ps pd m q (heightOf cur)) (prMake (amountOf 9970) (amountOf cd))) (prMake (amountOf 9970) (amountOf cs))
+  fun (cs cd : Nat) (ps pd : Pool) (m : Move) (q : Quote) (cur : Nat) => option (reject Legs overCap) (fun (rs : PoolRule) => option (reject Legs overCap) (fun (rd : PoolRule) => quote rs rd ps pd m q (heightOf cur)) (prMake (amountOf 9970) (amountOf cd))) (prMake (amountOf 9970) (amountOf cs))
 def qGood : Nat -> Verdict Legs := fun (cur : Nat) => qRun 1000000 1000000 srcP dstP (mvA 100 81 200) goodQ cur
 -- The grid {Attested, Quoted} x {cur < due, due <= cur} x {quote,
 -- release, refund}.

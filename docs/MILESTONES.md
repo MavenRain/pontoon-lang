@@ -5,7 +5,7 @@ These milestones are candidates only; the USER runs any campaign.
 Each candidate below gives its scope, the open item that it closes, the
 deliverable and the acceptance command. No candidate is funded or
 scheduled. No candidate is a part of `make check` today. The open items
-(`OI-20`, `OI-37`, `OI-38`, `OI-40`, `OI-41`, `OI-42`) are in `docs/PLAN.md`
+(`OI-20`, `OI-37`, `OI-38`, `OI-40`, `OI-42`, `OI-43`, `OI-44`) are in `docs/PLAN.md`
 section 13.
 
 ## M1: Live API token counts
@@ -59,18 +59,23 @@ section 13.
   `sealworker eval`, and T2 `share` rows, including rejecting a bad partial
   decryption at `n = 3` without relying on spare partials.
 
-## M5: The `Batch` carrier or the MCP protocol revision
+## M5: Batch recipient unlinkability, T1 batch replay, or the MCP protocol revision
 
-- Scope and open item: closes `OI-41` (and optionally `OI-42`), or closes
-  `OI-38` (`docs/PLAN.md` section 13).
-- Deliverable: either (1) add `family Batch` and batch-settlement replay
-  (and per-move `Certificate` checks for `OI-42`) to `domain/domain.lang`,
-  `domain/t1.lang`, and `src/pontoond/replay.c`, replacing `WAIVED (OI-41)`
-  in `docs/R2-MINIMALITY.md` row 20 with a corpus witness (32 of 32); or
-  (2) update or negotiate `MCP_PROTOCOL_VERSION` `2026-07-28` in
-  `src/mcp.{h,c}`, `test/mcptool.c`, `docs/MCP.md`, and `test/gate.sh` once
-  the specification text is supplied.
-- Acceptance command: for `OI-41`, `build/mintool --check docs/R2-MINIMALITY.md`
-  prints `r2 minimality: 32 of 32 (0 waived); roles: 13 of 13` and `make check`
-  passes; for `OI-38`, `build/mcptool --transport` and `make check` pass
-  the updated MCP protocol rows.
+- Scope and open item: closes `OI-43` (slice S24) and/or `OI-44` (beside
+  `OI-42`), or closes `OI-38` (`docs/PLAN.md` section 13). (`OI-41` is closed
+  in S23: `domain/domain.lang` declares `family Batch` and `batchSettle`, and
+  `build/mintool --check docs/R2-MINIMALITY.md` prints
+  `r2 minimality: 32 of 32 (0 waived); roles: 13 of 13`.)
+- Deliverable: either (1) seal the release recipient and give `bsReleases` an
+  order independent of deposit order, accounting for the amount link through
+  `mvQuoted out` in each public outcome (`OI-43`, slice S24), and/or wire a
+  batch-settlement replay record and `pmBatch`/`adBatch` wire scalars (plus
+  per-move `Certificate` checks for `OI-42`) into `domain/t1.lang` and
+  `src/pontoond/replay.c` (`OI-44`); or (2) update or negotiate
+  `MCP_PROTOCOL_VERSION` `2026-07-28` in `src/mcp.{h,c}`, `test/mcptool.c`,
+  `docs/MCP.md`, and `test/gate.sh` once the specification text is supplied.
+- Acceptance command: for `OI-43`/`OI-44`, `make check` passes the sealed
+  recipient / T1 batch replay rows and `build/mintool --check docs/R2-MINIMALITY.md`
+  prints `r2 minimality: 32 of 32 (0 waived); roles: 13 of 13`; for `OI-38`,
+  `build/mcptool --transport` and `make check` pass the updated MCP protocol
+  rows.

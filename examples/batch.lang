@@ -1,0 +1,8 @@
+-- Batch carrier and batch settlement in guest mode (S23, Q-S23-1 (a), closes OI-41).
+def batchPass : (b : Batch) -> Batch := fun (b : Batch) => b
+
+def batchSettleCall : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (b : Batch) -> Verdict BatchSettle :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (b : Batch) => batchSettle p run o sigs ps pd b
+
+def batchOneRejected : (p : Params) -> (run : Height) -> (o : Fe) -> (sigs : Sigs) -> (ps : SealPool) -> (pd : SealPool) -> (at : Height) -> (m : SealMove) -> Path (Verdict BatchSettle) (batchSettle p run o sigs ps pd (batchOf at (smCons m smNil))) (reject BatchSettle smallBatch) :=
+  fun (p : Params) (run : Height) (o : Fe) (sigs : Sigs) (ps : SealPool) (pd : SealPool) (at : Height) (m : SealMove) => batchSettleOne p run o sigs ps pd at m

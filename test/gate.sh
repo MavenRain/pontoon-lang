@@ -641,19 +641,28 @@ def sPoolRej : Path SealPool (sealPoolStep sSpS (seal Amount (amountOf 0)) (seal
 def sMoveRej : Path SealMove (sealMoveStep sSm (seal Amount (amountOf 0)) (seal Amount (amountOf 85))) sSm :=
   sealMoveRej sSm (seal Amount (amountOf 85))
 def sSmAcc : SealMove := sealMoveStep sSm (seal Amount (amountOf 1)) (seal Amount (amountOf 85))
-def sStRej : SealSettle := sealSettleVal sSpS sSpD sSm sNo (amountOf 0)
-def sStAcc : SealSettle := sealSettleVal sSpS sSpD sSmAcc sYes (amountOf 85)
-def sFlowRej : Path Amount (safSrcIn (slsFlow sStRej)) (amountOf 0) := refl
-def sFlowIn : Path Amount (safSrcIn (slsFlow sStAcc)) (amountOf 100) := refl
-def sFlowOut : Path Amount (safDstOut (slsFlow sStAcc)) (amountOf 85) := refl
-def sRelAcc : Path (Verdict MoveEnd) (release (sloMove (slsOutcome sStAcc)) (heightOf 25)) (accept MoveEnd (released (rlRel sAtt (amountOf 85)))) := refl
-def sRefAcc : Path (Verdict MoveEnd) (refund (sloMove (slsOutcome sStAcc)) (heightOf 25)) (reject MoveEnd badState) := refl
-def sRefRej : Path (Verdict MoveEnd) (refund (sloMove (slsOutcome sStRej)) (heightOf 25)) (accept MoveEnd (refunded (rfRel sAtt))) := refl
-def sPar : Params := paramsOf mbNil (heightOf 2) psNil dpNil (heightOf 10) pcNil (keyOf g1Gen) refl refl
-def sBadCert : Verdict SealSettle := sealSettle sPar (heightOf 1) feZero csNil sSpS sSpD sSmAcc
+def sAtt2 : Attestation :=
+  attestationOf (domainOf 1) (tokenOf 2) (heightOf 5) (amountOf 50) (commitmentOf 7) (nullifierOf 10) (domainOf 3) (tokenOf 4) (amountOf 40)
+def sSm2 : SealMove := sealMoveOf sAtt2 (seal Amount (amountOf 1)) (seal Amount (amountOf 42)) (heightOf 20) (heightOf 15) refl
+def sBoRej : BatchOutcome := batchOutcomeOf (moveOf sAtt mvAttested (heightOf 20)) sNo
+def sBoAcc : BatchOutcome := batchOutcomeOf (moveOf sAtt (mvQuoted (amountOf 85)) (heightOf 20)) sYes
+def sBoAcc2 : BatchOutcome := batchOutcomeOf (moveOf sAtt2 (mvQuoted (amountOf 42)) (heightOf 20)) sYes
+def sStRej : BatchSettle := batchSettleVal (heightOf 15) sSpS sSpD (batchAccOf (amountOf 0) (amountOf 0) (boCons sBoRej boNil) rlNil)
+def sStAcc : BatchSettle := batchSettleVal (heightOf 15) sSpS sSpD (batchAccOf (amountOf 150) (amountOf 127) (boCons sBoAcc (boCons sBoAcc2 boNil)) (rlCons (rlRel sAtt (amountOf 85)) (rlCons (rlRel sAtt2 (amountOf 42)) rlNil)))
+def sFlowRej : Path Amount (safSrcIn (bsFlow sStRej)) (amountOf 0) := refl
+def sFlowIn : Path Amount (safSrcIn (bsFlow sStAcc)) (amountOf 150) := refl
+def sFlowOut : Path Amount (safDstOut (bsFlow sStAcc)) (amountOf 127) := refl
+def sRelAcc : Path (Verdict MoveEnd) (release (boMove sBoAcc) (heightOf 25)) (accept MoveEnd (released (rlRel sAtt (amountOf 85)))) := refl
+def sRefAcc : Path (Verdict MoveEnd) (refund (boMove sBoAcc) (heightOf 25)) (reject MoveEnd badState) := refl
+def sRefRej : Path (Verdict MoveEnd) (refund (boMove sBoRej) (heightOf 25)) (accept MoveEnd (refunded (rfRel sAtt))) := refl
+def sPar : Params := paramsOf mbNil (heightOf 2) psNil dpNil (heightOf 10) pcNil (keyOf g1Gen) (heightOf 2) refl refl refl
+def sBatch1 : Batch := batchOf (heightOf 15) (smCons sSmAcc smNil)
+def sBatch2 : Batch := batchOf (heightOf 15) (smCons sSmAcc (smCons sSm2 smNil))
+def sSmall : Verdict BatchSettle := batchSettle sPar (heightOf 1) feZero csNil sSpS sSpD sBatch1
+def sBadCert : Verdict BatchSettle := batchSettle sPar (heightOf 1) feZero csNil sSpS sSpD sBatch2
 def sKey1 : Key := keyOf fxKey1
 def sKey2 : Key := keyOf fxKey2
-def sCommittee : Params := paramsOf (mbCons sKey1 (mbCons sKey2 mbNil)) (heightOf 2) psNil dpNil (heightOf 10) pcNil sKey1 refl refl
+def sCommittee : Params := paramsOf (mbCons sKey1 (mbCons sKey2 mbNil)) (heightOf 2) psNil dpNil (heightOf 10) pcNil sKey1 (heightOf 2) refl refl refl
 -- Sign with the existing public fixture keys 1 and 2 and fixture nonce 3.
 def sChallenge : Pt1 -> Fe -> Fe :=
   fun (pk : Pt1) (msg : Fe) => psChallenge (p1X fxKey3) (p1Y fxKey3) (p1X pk) (p1Y pk) msg
@@ -663,14 +672,15 @@ def sSign : Fe -> Fe -> Sigs :=
       csCons sKey1 (sigOf fxKey3 (feAdd frMod nonce (sChallenge fxKey1 msg)))
         (csCons sKey2 (sigOf fxKey3 (feAdd frMod nonce (feFromMont frMod (feMul frMod secret2 (feToMont frMod (sChallenge fxKey2 msg)))))) csNil))
       (feFromMont frMod (natFe 3))
-def sOutput : Fe := dgSealOutput sYes (amountOf 85)
-def sSigs : Sigs := sSign (natFe 2) (mpcMsg (heightOf 1) (dgSealSettle (heightOf 15) sAtt sOutput))
-def sCertified : Verdict SealSettle := sealSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD sSmAcc
-def sOtherOut : Verdict SealSettle := sealSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD
-  (sealMoveStep sSm (seal Amount (amountOf 1)) (seal Amount (amountOf 86)))
-def sOtherBit : Verdict SealSettle := sealSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD sSm
-def sCertifiedOut : Amount := elim (fun (v : Verdict SealSettle) => Amount)
-  (fun (r : SealSettle) => safDstOut (slsFlow r)) (fun (why : Reason) => amountOf 0) sCertified
+def sOutput : Fe := dgBatchOutput (bsFlow sStAcc) (bsOutcomes sStAcc) (bsReleases sStAcc)
+def sSigs : Sigs := sSign (natFe 2) (mpcMsg (heightOf 1) (dgBatchSettle sSpS sSpD sBatch2 sOutput))
+def sCertified : Verdict BatchSettle := batchSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD sBatch2
+def sOtherOut : Verdict BatchSettle := batchSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD
+  (batchOf (heightOf 15) (smCons (sealMoveStep sSm (seal Amount (amountOf 1)) (seal Amount (amountOf 86))) (smCons sSm2 smNil)))
+def sOtherBit : Verdict BatchSettle := batchSettle sCommittee (heightOf 1) sOutput sSigs sSpS sSpD
+  (batchOf (heightOf 15) (smCons sSm (smCons sSm2 smNil)))
+def sCertifiedOut : Amount := elim (fun (v : Verdict BatchSettle) => Amount)
+  (fun (r : BatchSettle) => safDstOut (bsFlow r)) (fun (why : Reason) => amountOf 0) sCertified
 EOF
 cat >"$tmp/s14b-guest-ok.lang" <<'EOF'
 def maskStay : Sealed Amount -> Amount -> Sealed Amount :=
@@ -688,10 +698,11 @@ if build/langc --kit check "$tmp/s14b-seal.lang" >/dev/null 2>"$tmp/err" \
    && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sEntEq)" = "reject SealMove stale" ] \
    && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sEntGt)" = "reject SealMove stale" ] \
    && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sEntBad)" = "reject SealMove badState" ] \
-   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sBadCert)" = "reject SealSettle badCert" ] \
-   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sCertifiedOut)" = "amountOf 85" ] \
-   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sOtherOut)" = "reject SealSettle badCert" ] \
-   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sOtherBit)" = "reject SealSettle badCert" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sSmall)" = "reject BatchSettle smallBatch" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sBadCert)" = "reject BatchSettle badCert" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sCertifiedOut)" = "amountOf 127" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sOtherOut)" = "reject BatchSettle badCert" ] \
+   && [ "$(build/langc --kit eval "$tmp/s14b-seal.lang" sOtherBit)" = "reject BatchSettle badCert" ] \
    && build/langc check "$tmp/s14b-guest-ok.lang" >/dev/null 2>"$tmp/err"; then
   s14b_ok=1
 else
@@ -1856,7 +1867,7 @@ hout=$(build/notraptool "$tmp/t1r.wasm" 2>&1) || hst=$?
 build/langc --kit build domain/t1.lang -o "$tmp/t1s.wasm" 2>/dev/null || true
 cmp -s "$tmp/t1r.wasm" "$tmp/t1s.wasm" || { echo "FAIL t1 same bytes: a second build of domain/t1.lang differs"; fail=$((fail + 1)); }
 t1_sha=$(shasum -a 256 "$tmp/t1r.wasm" | awk '{print $1}')
-[ "$t1_sha" = "1ac3af3c333beabc678ce6a27f05348ede77a88a74bc0bbcbee2f880d4d65d5c" ] || { echo "FAIL t1 sha256 drift: got $t1_sha"; fail=$((fail + 1)); }
+[ "$t1_sha" = "d05210feca19e38715aad0294a42977e1a8e323919456397ca5ad89565239e2b" ] || { echo "FAIL t1 sha256 drift: got $t1_sha"; fail=$((fail + 1)); }
 # S11 (Q-S11-1 (a), Q-S11-2 (a)): pontoond check, negative/trap controls,
 # replay fixtures (direct + --step parity, law G2 amend, closes, >16 hybrid)
 # and parse/usage exit codes.
@@ -2450,13 +2461,14 @@ for kind in bad-server bad-openapi-price bad-llms-link bad-funding-channel bad-o
 done
 echo "meta negatives: $meta_neg of 5"
 
-# The R2 minimality and role-map table (S21, Q-S0-3 (a), Q-S21-1 (a) to
-# Q-S21-5 (a)): build/mintool checks all 32 base names in Table A (row 20
-# Batch waived under OI-41) and all 13 design section 2 roles in Table B.
+# The R2 minimality and role-map table (S21, updated S23 under Q-S23-1 (a);
+# Q-S0-3 (a), Q-S21-1 (a) to Q-S21-5 (a)): build/mintool checks all 32 base
+# names in Table A (0 waived, OI-41 closed) and all 13 design section 2 roles
+# in Table B.
 status=0
 build/mintool --check docs/R2-MINIMALITY.md >"$tmp/min-check.out" 2>"$tmp/min-check.err" || status=$?
 cat "$tmp/min-check.out" "$tmp/min-check.err"
-printf '%s\n' "r2 minimality: 31 of 32 (1 waived: OI-41); roles: 13 of 13" >"$tmp/min-check.want"
+printf '%s\n' "r2 minimality: 32 of 32 (0 waived); roles: 13 of 13" >"$tmp/min-check.want"
 if [ "$status" -ne 0 ] || [ -s "$tmp/min-check.err" ] || ! cmp -s "$tmp/min-check.out" "$tmp/min-check.want"; then
   echo "FAIL r2 minimality: exit $status"
   fail=$((fail + 1))
